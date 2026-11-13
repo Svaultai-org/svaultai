@@ -37,6 +37,8 @@ class VaultKeyHierarchy {
   Future<SecretKey> fileContentKey() => _sub('vaultai.file.content.v1');
   Future<SecretKey> memoryKey() => _sub('vaultai.memory.v1');
   Future<SecretKey> walletWrapKey() => _sub('vaultai.wallet.v1');
+  Future<SecretKey> walletBackupWrapKey() => _sub('vaultai.wallet.backup.v1');
+  Future<SecretKey> walletBackupIdKey() => _sub('vaultai.wallet.backup.id.v1');
   Future<SecretKey> displayNameKey() => _sub('vaultai.display.v1');
   Future<SecretKey> semanticLookupKey() =>
       _sub('vaultai.lookup.semantic.v1');

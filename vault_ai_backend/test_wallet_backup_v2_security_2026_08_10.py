@@ -40,6 +40,16 @@ def test_backend_has_no_decrypt_primitive():
     assert "mvk" not in route.WalletBackupV2CreateRequest.model_fields
 
 
+def test_backup_delete_refuses_to_erase_without_an_opaque_proof(monkeypatch):
+    monkeypatch.setattr(route, "get_db", lambda: pytest.fail(
+        "Deletion must not open the database before proof gating"))
+    with pytest.raises(HTTPException) as exc:
+        route.delete_wallet_backup_v2(
+            "synthetic-backup-record", {"vault_id": "synthetic-vault"})
+    assert exc.value.status_code == 410
+    assert exc.value.detail == "wallet_backup_v2_delete_requires_opaque_proof"
+
+
 def test_ciphertext_roundtrip_and_vault_scope(monkeypatch):
     rows = {}
 

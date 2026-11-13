@@ -108,16 +108,10 @@ def read_wallet_backup_v2(backup_record_id: str,
 @router.delete("/vault/wallet-backup-v2/{backup_record_id}")
 def delete_wallet_backup_v2(backup_record_id: str,
                             principal: SessionPrincipal = Depends(verify_trusted_device)):
-    _enabled(write=True)
-    conn = get_db()
-    try:
-        cur = conn.cursor()
-        cur.execute("DELETE FROM wallet_backup_v2_records WHERE vault_id=%s AND backup_record_id=%s",
-                    (principal["vault_id"], backup_record_id))
-        if cur.rowcount != 1:
-            conn.rollback()
-            raise HTTPException(status_code=404, detail="wallet_backup_v2_not_found")
-        conn.commit()
-        return {"backup_record_id": backup_record_id, "deleted": True}
-    finally:
-        conn.close()
+    # This route previously erased an encrypted backup with only a trusted
+    # session. No client uses it. Keep copies intact until a separate action
+    # accepts and consumes a one-time OPAQUE proof for the exact record.
+    raise HTTPException(
+        status_code=410,
+        detail="wallet_backup_v2_delete_requires_opaque_proof",
+    )
