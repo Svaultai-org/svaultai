@@ -15,11 +15,13 @@ from routes import auth_zk_routes
 from routes.chunked_upload_routes import router as chunked_upload_router
 from strict_raw_pin_ingress_gate import (
     FLAG_NAME, LEGACY_LOGIN_FLAG_NAME, LEGACY_ROUTES_FLAG_NAME,
+    LEGACY_BENEFICIARY_FLAG_NAME, BENEFICIARY_PIN_ROUTES,
     LEGACY_PIN_ROUTES, RETIRED_PIN_SENDING_ROUTES,
     RETIRED_RAW_NAME_ROUTES,
     StrictRawPinIngressGate,
     is_legacy_pin_route, require_strict_private_client,
     legacy_pin_login_disabled, legacy_pin_routes_disabled,
+    legacy_beneficiary_pin_routes_disabled,
     strict_raw_pin_ingress_enabled,
 )
 
@@ -205,11 +207,13 @@ def test_login_only_gate_blocks_pre_opaque_login_and_nothing_else(monkeypatch):
 
 
 def test_new_flags_are_default_off_and_leave_strict_flag_unchanged(monkeypatch):
-    for flag in (FLAG_NAME, LEGACY_ROUTES_FLAG_NAME, LEGACY_LOGIN_FLAG_NAME):
+    for flag in (FLAG_NAME, LEGACY_ROUTES_FLAG_NAME, LEGACY_LOGIN_FLAG_NAME,
+                 LEGACY_BENEFICIARY_FLAG_NAME):
         monkeypatch.delenv(flag, raising=False)
     assert strict_raw_pin_ingress_enabled() is False
     assert legacy_pin_routes_disabled() is False
     assert legacy_pin_login_disabled() is False
+    assert legacy_beneficiary_pin_routes_disabled() is False
     reads, starts, _ = asyncio.run(_probe(
         StrictRawPinIngressGate(_inner), "POST", "/auth/login",
     ))
@@ -222,6 +226,81 @@ def test_new_flags_are_default_off_and_leave_strict_flag_unchanged(monkeypatch):
     ))
     assert reads == []
     assert [start["status"] for start in starts] == [426]
+
+
+def test_beneficiary_only_gate_blocks_old_routes_before_body_read(monkeypatch):
+    for flag in (FLAG_NAME, LEGACY_ROUTES_FLAG_NAME, LEGACY_LOGIN_FLAG_NAME):
+        monkeypatch.delenv(flag, raising=False)
+    monkeypatch.setenv(LEGACY_BENEFICIARY_FLAG_NAME, "true")
+    assert BENEFICIARY_PIN_ROUTES == {
+        ("POST", f"/beneficiary/{action}") for action in (
+            "create", "link", "list-mine", "list-inheritances",
+            "request-transfer", "cancel-transfer", "claim-transfer", "delete",
+        )
+    }
+    assert legacy_beneficiary_pin_routes_disabled() is True
+    for method, path in sorted(BENEFICIARY_PIN_ROUTES):
+        for suffix in ("", "/"):
+            reads, starts, body = asyncio.run(_probe(
+                StrictRawPinIngressGate(_inner), method, path + suffix,
+            ))
+            assert reads == []
+            assert [start["status"] for start in starts] == [426]
+            assert json.loads(body)["detail"]["code"] == "client_upgrade_required"
+            assert b"synthetic-pin" not in body
+            assert (b"cache-control", b"no-store") in starts[0]["headers"]
+
+
+def test_beneficiary_only_gate_preserves_private_routes_and_old_other_routes(
+    monkeypatch,
+):
+    for flag in (FLAG_NAME, LEGACY_ROUTES_FLAG_NAME, LEGACY_LOGIN_FLAG_NAME):
+        monkeypatch.delenv(flag, raising=False)
+    monkeypatch.setenv(LEGACY_BENEFICIARY_FLAG_NAME, "true")
+    for method, path in (
+        ("POST", "/beneficiary/zk-create"),
+        ("POST", "/beneficiary/zk-link"),
+        ("POST", "/beneficiary/proof/list-mine"),
+        ("POST", "/beneficiary/proof/delete"),
+        ("POST", "/inheritance/access/request"),
+        ("POST", "/memory/list"),
+        ("POST", "/auth/login"),
+        ("GET", "/beneficiary/create"),
+        ("POST", "/beneficiary/create-extra"),
+    ):
+        reads, starts, body = asyncio.run(_probe(
+            StrictRawPinIngressGate(_inner), method, path,
+        ))
+        assert reads == [True]
+        assert [start["status"] for start in starts] == [200]
+        assert body == b"passed"
+
+
+def test_beneficiary_gate_is_default_off_and_integrated_cors_stays_available(
+    monkeypatch,
+):
+    for flag in (FLAG_NAME, LEGACY_ROUTES_FLAG_NAME, LEGACY_LOGIN_FLAG_NAME,
+                 LEGACY_BENEFICIARY_FLAG_NAME):
+        monkeypatch.delenv(flag, raising=False)
+    reads, starts, body = asyncio.run(_probe(
+        StrictRawPinIngressGate(_inner), "POST", "/beneficiary/claim-transfer",
+    ))
+    assert reads == [True]
+    assert [start["status"] for start in starts] == [200]
+    assert body == b"passed"
+
+    monkeypatch.setenv(LEGACY_BENEFICIARY_FLAG_NAME, "true")
+    reads, starts, body = asyncio.run(_probe(
+        main.app, "POST", "/beneficiary/claim-transfer", headers=(
+            (b"origin", b"https://synthetic.example"),
+            (b"content-type", b"application/json"),
+        ),
+    ))
+    assert reads == []
+    assert [start["status"] for start in starts] == [426]
+    assert (b"access-control-allow-origin", b"https://synthetic.example") \
+        in starts[0]["headers"]
+    assert json.loads(body)["detail"]["code"] == "client_upgrade_required"
 
 
 @pytest.mark.parametrize("method,template", sorted(LEGACY_PIN_ROUTES))

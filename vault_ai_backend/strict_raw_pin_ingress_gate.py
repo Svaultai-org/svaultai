@@ -1,7 +1,8 @@
 """Default-off, body-free cutover fences for the old authentication PIN API.
 
-The login-only switch blocks pre-OPAQUE sign-in. The route-only switch blocks
-every inventoried legacy route while leaving OPAQUE finalize available. The
+The login-only switch blocks pre-OPAQUE sign-in. The beneficiary-only switch
+blocks older inheritance routes. The route-only switch blocks every
+inventoried legacy route while leaving OPAQUE finalize available. The
 original strict switch also rejects incompatible OPAQUE finalize calls.
 All modes decide from ASGI scope alone and never call ``receive`` for a
 blocked request. The proxy and transport can still have received bytes;
@@ -21,6 +22,7 @@ from starlette.routing import compile_path
 FLAG_NAME = "VAULTAI_STRICT_RAW_PIN_INGRESS_ENABLED"
 LEGACY_ROUTES_FLAG_NAME = "VAULTAI_LEGACY_PIN_ROUTES_DISABLED"
 LEGACY_LOGIN_FLAG_NAME = "VAULTAI_LEGACY_PIN_LOGIN_DISABLED"
+LEGACY_BENEFICIARY_FLAG_NAME = "VAULTAI_LEGACY_BENEFICIARY_PIN_ROUTES_DISABLED"
 STRICT_CLIENT_CAPABILITY_HEADER = b"x-svaultai-strict-pin-free-client"
 UPGRADE_DETAIL = {
     "code": "client_upgrade_required",
@@ -106,6 +108,14 @@ LEGACY_PIN_ROUTES: frozenset[tuple[str, str]] = frozenset({
     ("POST", "/vault/delete/confirm"),
 })
 
+# A separate, default-off switch lets the inheritance cutover close the old
+# PIN-bearing endpoints without waiting for every unrelated legacy route.
+# The registered-body-model test covers the source manifest; derive this
+# subset from it so an added beneficiary PIN endpoint enters both fences.
+BENEFICIARY_PIN_ROUTES: frozenset[tuple[str, str]] = frozenset(
+    route for route in LEGACY_PIN_ROUTES if route[1].startswith("/beneficiary/")
+)
+
 # This retired endpoint no longer declares a request body, so it is absent
 # from the registered-body-model inventory above. Older clients still send a
 # PIN on its wire contract; strict mode must reject it before any app read.
@@ -141,6 +151,16 @@ def legacy_pin_routes_disabled() -> bool:
 def legacy_pin_login_disabled() -> bool:
     """Block the pre-OPAQUE login route without affecting other requests."""
     return os.getenv(LEGACY_LOGIN_FLAG_NAME, "false").strip().lower() == "true"
+
+
+def legacy_beneficiary_pin_routes_disabled() -> bool:
+    """Block only old inheritance endpoints before their request body is read."""
+    value = os.getenv(LEGACY_BENEFICIARY_FLAG_NAME, "false").strip().lower()
+    if value in {"1", "true", "yes", "on"}:
+        return True
+    if value in {"", "0", "false", "no", "off"}:
+        return False
+    raise RuntimeError("Invalid legacy beneficiary PIN gate configuration")
 
 
 def _has_strict_private_client_signal(headers) -> bool:
@@ -188,6 +208,11 @@ class StrictRawPinIngressGate:
             strict = strict_raw_pin_ingress_enabled()
             block_routes = strict or legacy_pin_routes_disabled()
             block_login = legacy_pin_login_disabled()
+            block_beneficiary = legacy_beneficiary_pin_routes_disabled()
+            old_beneficiary = (
+                block_beneficiary and
+                (method, path.rstrip("/") or "/") in BENEFICIARY_PIN_ROUTES
+            )
             old_finalize = (
                 strict and
                 method == "POST" and
@@ -199,7 +224,7 @@ class StrictRawPinIngressGate:
                 path.rstrip("/") == "/auth/login"
             )
             if not (
-                old_finalize or old_login or
+                old_finalize or old_login or old_beneficiary or
                 (block_routes and is_legacy_pin_route(method, path))
             ):
                 await self.app(scope, receive, send)
