@@ -291,6 +291,7 @@ class CryptoWalletEnginePage extends StatefulWidget {
   final Listenable? walletAccessChanges;
   final bool walletV2SendEnabled;
   final Future<int> Function()? upgradeLegacyWallets;
+  /// Preparation may run while the older wallet UI remains active.
   final bool Function()? walletUpgradeAccessIsCurrent;
   final Future<int> Function()? finishLegacyWallets;
 

@@ -501,7 +501,10 @@ void main() {
     pending.complete(1);
     await tester.pumpAndSettle();
     expect(calls, 1);
-    expect(find.text('Verified encrypted copies of 1 older wallet. Your originals remain available.'), findsOneWidget);
+    expect(
+        find.text(
+            'Verified encrypted copies of 1 older wallet. Your originals remain available.'),
+        findsOneWidget);
   });
 
   testWidgets('finishing a wallet upgrade requires explicit confirmation',

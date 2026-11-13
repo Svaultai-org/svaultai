@@ -1301,7 +1301,7 @@ const bool kEnableWalletV2UiSend = bool.fromEnvironment(
 const bool kEnableWalletV2UiMigration = bool.fromEnvironment(
   'VAULTAI_ENABLE_WALLET_V2_UI_MIGRATION',
   defaultValue: false,
-) && kEnableWalletV2UiRead;
+);
 // Completing an owner-verified wallet copy retires the older PIN-encrypted
 // wallet row. Keep this separate from preparation and disabled by default.
 const bool kEnableWalletV2UiRetirement = bool.fromEnvironment(
@@ -5716,8 +5716,15 @@ Future<Map<String, dynamic>> _zkHttpGet(
 /// Client-held wallet key access is bound to one unlocked OPAQUE session.
 /// The V2 service stages ciphertext, then verifies local readback before
 /// publishing a new wallet. A stale route cannot keep using the prior MVK.
-WalletV2ActiveClient? _walletV2ClientFor(AppState app) {
-  if (!kEnableWalletV2UiRead) return null;
+WalletV2ActiveClient? _walletV2ClientFor(
+  AppState app, {
+  bool migrationOnly = false,
+}) {
+  if (migrationOnly
+      ? !kEnableWalletV2UiMigration
+      : !kEnableWalletV2UiRead) {
+    return null;
+  }
   final token = app.sessionToken;
   final vaultId = app.vaultId;
   final handle = app.vaultHandle;
@@ -23754,6 +23761,11 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
   Widget _buildCryptoVaultEngineContent(AppState app, bool isMobile) {
     final authToken = app.sessionToken;
     final walletV2 = _walletV2ClientFor(app);
+    // Stage exact, owner-verified V2 copies while the older wallet screens
+    // remain available. Active V2 receive/send only starts after cutover.
+    final walletV2Migration = kEnableWalletV2UiMigration
+        ? walletV2 ?? _walletV2ClientFor(app, migrationOnly: true)
+        : null;
     final hasVaultKey = app.vaultId != null &&
         app.vaultName != null &&
         _VaultCrypto.hasKeyFor(
@@ -23788,7 +23800,7 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
           walletV2: walletV2,
           walletAccessChanges: app,
           walletV2SendEnabled: kEnableWalletV2UiSend,
-          upgradeLegacyWallets: kEnableWalletV2UiMigration && walletV2 != null
+          upgradeLegacyWallets: walletV2Migration != null
               ? () async {
                   final source =
                       await createLocalLegacyPasswordSourceForActiveVault(
@@ -23800,7 +23812,7 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
                     final result = await WalletV2OwnerUpgrade(
                       export: source.export,
                       legacyCodec: source.codec,
-                      wallet: walletV2,
+                      wallet: walletV2Migration,
                       proofProvider: source.proof,
                       accessIsCurrent: source.stillCurrent,
                     ).run(prepareOnly: true);
@@ -23810,6 +23822,7 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
                   }
                 }
               : null,
+          walletUpgradeAccessIsCurrent: walletV2Migration?.accessIsCurrent,
           finishLegacyWallets: kEnableWalletV2UiRetirement && walletV2 != null
               ? () async {
                   final source =
