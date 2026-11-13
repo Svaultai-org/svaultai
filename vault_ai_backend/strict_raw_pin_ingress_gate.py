@@ -113,9 +113,19 @@ RETIRED_PIN_SENDING_ROUTES: frozenset[tuple[str, str]] = frozenset({
     ("POST", "/auth/signup"),
 })
 
+# This compatibility endpoint discards an old client's readable vault name,
+# but its request body still reaches the application unless the strict gate
+# rejects it before ASGI receive. The private client stores the name locally.
+RETIRED_RAW_NAME_ROUTES: frozenset[tuple[str, str]] = frozenset({
+    ("PATCH", "/vault/name"),
+})
+
 _ROUTE_PATTERNS = tuple(
     (method, compile_path(path)[0])
-    for method, path in sorted(LEGACY_PIN_ROUTES | RETIRED_PIN_SENDING_ROUTES)
+    for method, path in sorted(
+        LEGACY_PIN_ROUTES | RETIRED_PIN_SENDING_ROUTES |
+        RETIRED_RAW_NAME_ROUTES
+    )
 )
 
 

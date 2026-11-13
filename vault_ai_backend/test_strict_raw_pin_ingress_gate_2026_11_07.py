@@ -16,6 +16,7 @@ from routes.chunked_upload_routes import router as chunked_upload_router
 from strict_raw_pin_ingress_gate import (
     FLAG_NAME, LEGACY_LOGIN_FLAG_NAME, LEGACY_ROUTES_FLAG_NAME,
     LEGACY_PIN_ROUTES, RETIRED_PIN_SENDING_ROUTES,
+    RETIRED_RAW_NAME_ROUTES,
     StrictRawPinIngressGate,
     is_legacy_pin_route, require_strict_private_client,
     legacy_pin_login_disabled, legacy_pin_routes_disabled,
@@ -44,14 +45,15 @@ def _concrete_path(template: str) -> str:
             .replace("{job_id}", "synthetic-job"))
 
 
-async def _probe(app, method: str, path: str, *, headers=()):
+async def _probe(app, method: str, path: str, *, headers=(),
+                 body_payload=b'{"pin":"synthetic-pin"}'):
     reads = []
     starts = []
     bodies = []
 
     async def receive():
         reads.append(True)
-        return {"type": "http.request", "body": b'{"pin":"synthetic-pin"}',
+        return {"type": "http.request", "body": body_payload,
                 "more_body": False}
 
     async def send(message):
@@ -96,9 +98,23 @@ def test_retired_signup_wire_is_fenced_before_body_read(monkeypatch):
         assert json.loads(body)["detail"]["code"] == "client_upgrade_required"
 
 
+def test_retired_readable_name_wire_is_fenced_before_body_read(monkeypatch):
+    assert RETIRED_RAW_NAME_ROUTES == {("PATCH", "/vault/name")}
+    monkeypatch.setenv(FLAG_NAME, "true")
+    for path in ("/vault/name", "/vault/name/"):
+        reads, starts, body = asyncio.run(_probe(
+            StrictRawPinIngressGate(_inner), "PATCH", path,
+            body_payload=b'{"vault_name":"private synthetic name"}',
+        ))
+        assert reads == []
+        assert [start["status"] for start in starts] == [426]
+        assert json.loads(body)["detail"]["code"] == "client_upgrade_required"
+
+
 @pytest.mark.parametrize(
     "method,template",
-    sorted(LEGACY_PIN_ROUTES | RETIRED_PIN_SENDING_ROUTES),
+    sorted(LEGACY_PIN_ROUTES | RETIRED_PIN_SENDING_ROUTES |
+           RETIRED_RAW_NAME_ROUTES),
 )
 def test_route_only_gate_rejects_old_pin_routes_without_reading_body(
     monkeypatch, method, template,
