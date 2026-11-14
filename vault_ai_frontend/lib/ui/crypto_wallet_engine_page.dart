@@ -804,11 +804,12 @@ class _CryptoWalletEnginePageBody extends StatelessWidget {
   bool asset_moneroLive() => features?.xmrEnabled ?? false;
 
   bool get _hasSendWiring =>
-      _hasReceiveWiring && loadFromAddress != null &&
+      _hasReceiveWiring &&
       (walletV2 != null
           ? walletV2SendEnabled && verifyPin != null &&
               walletV2!.accessIsCurrent()
-          : decryptForVault != null && isVaultKeyAvailable != null);
+          : loadFromAddress != null && decryptForVault != null &&
+              isVaultKeyAvailable != null);
 
   bool get _hasChainSendWiring =>
       _hasReceiveWiring && verifyPin != null &&
@@ -945,31 +946,33 @@ class _CryptoWalletEnginePageBody extends StatelessWidget {
       );
       return;
     }
-    // 2026-07-13 fix: pass the effectiveNetwork so the callback hits
-    // the SAME network-scoped wallet-lookup endpoint the balance /
-    // receive paths use. Previously loadFromAddress was ()->Future,
-    // and the provider called the legacy /crypto/wallet/ETH/receive
-    // endpoint that queries service='ETH' — but the mainnet ETH
-    // wallet is persisted with service='ETH:ethereum_mainnet', so an
-    // existing wallet with a live balance was reported as missing.
+    // Older wallets still use the network-scoped receive lookup. A V2-only
+    // wallet can have no older receive row after migration, so its sender
+    // must come from an exact locally opened V2 account instead.
     final useV2 = walletV2SendEnabled && walletV2 != null;
-    final fromAddress = await loadFromAddress!(effectiveNetwork);
+    String? fromAddress;
     if (useV2) {
       try {
         final identity = await walletV2!.findVerified(
           WalletV2AccountSlot('evm', effectiveNetwork, 'ETH'),
         );
-        if (identity == null ||
-            identity.publicAddress.toLowerCase() !=
-                (fromAddress ?? '').toLowerCase()) {
+        if (!ctx.mounted) return;
+        if (identity == null || !walletV2!.accessIsCurrent()) {
           _showNotReadyBanner(ctx, kCryptoWalletEngineSendNotReadyBanner);
           return;
         }
+        await walletV2!.readSigningSecret(identity);
+        if (!ctx.mounted || !walletV2!.accessIsCurrent()) return;
+        fromAddress = identity.publicAddress;
       } catch (_) {
+        if (!ctx.mounted) return;
         _showNotReadyBanner(ctx, kCryptoWalletEngineSendNotReadyBanner);
         return;
       }
+    } else {
+      fromAddress = await loadFromAddress!(effectiveNetwork);
     }
+    if (!ctx.mounted) return;
     if (fromAddress == null || fromAddress.isEmpty) {
       _showNotReadyBanner(
         ctx,
@@ -982,6 +985,7 @@ class _CryptoWalletEnginePageBody extends StatelessWidget {
     final ethState = liveAssetState['ETH'];
     final isToken =
         assetForPanel == 'USDT_ERC20' || assetForPanel == 'USDC_ERC20';
+    final verifiedSenderAddress = fromAddress;
     double? parseAmount(DashboardAssetLiveState? s) {
       final raw = s?.balanceAmount;
       if (raw == null || raw.isEmpty) return null;
@@ -1018,13 +1022,88 @@ class _CryptoWalletEnginePageBody extends StatelessWidget {
         mainnetSendEnabled: sendEnabled,
         mainnetSendPaused: sendPaused,
         mainnetApprovalSession: mainnetApprovalSession,
-        fetchAvailableBalance: () async => parseAmount(assetState),
-        fetchAvailableBalanceWei: () async => parseBaseUnits(assetState),
-        fetchEthBalance: isToken ? () async => parseAmount(ethState) : null,
-        fetchEthBalanceWei:
-            isToken ? () async => parseBaseUnits(ethState) : null,
+        fetchAvailableBalance: useV2
+            ? () async => (await _readEvmBalance(
+                  asset: assetForPanel,
+                  network: effectiveNetwork,
+                  address: verifiedSenderAddress,
+                ))?.amount
+            : () async => parseAmount(assetState),
+        fetchAvailableBalanceWei: useV2
+            ? () async => (await _readEvmBalance(
+                  asset: assetForPanel,
+                  network: effectiveNetwork,
+                  address: verifiedSenderAddress,
+                ))?.baseUnits
+            : () async => parseBaseUnits(assetState),
+        fetchEthBalance: !isToken
+            ? null
+            : useV2
+                ? () async => (await _readEvmBalance(
+                      asset: 'ETH',
+                      network: effectiveNetwork,
+                      address: verifiedSenderAddress,
+                    ))?.amount
+                : () async => parseAmount(ethState),
+        fetchEthBalanceWei: !isToken
+            ? null
+            : useV2
+                ? () async => (await _readEvmBalance(
+                      asset: 'ETH',
+                      network: effectiveNetwork,
+                      address: verifiedSenderAddress,
+                    ))?.baseUnits
+                : () async => parseBaseUnits(ethState),
       ),
     ).whenComplete(mainnetApprovalSession.clear);
+  }
+
+  Future<({double amount, BigInt baseUnits})?> _readEvmBalance({
+    required String asset,
+    required String network,
+    required String address,
+  }) async {
+    final accessCurrent = walletV2?.accessIsCurrent;
+    if (accessCurrent?.call() != true) return null;
+    try {
+      final body = await apiClient!.getCryptoWalletBalanceNetwork(
+        network: network,
+        asset: asset,
+        authToken: authToken!,
+        address: address,
+      );
+      final returnedAddress = body['publicAddress'];
+      final expectedUnit = asset == 'ETH'
+          ? 'ETH'
+          : asset == 'USDT_ERC20'
+              ? 'USDT'
+              : asset == 'USDC_ERC20'
+                  ? 'USDC'
+                  : null;
+      if (accessCurrent?.call() != true ||
+          expectedUnit == null ||
+          body['balanceStatus'] != 'available' ||
+          body['asset'] != asset ||
+          body['networkId'] != network ||
+          body['chainId'] != kEvmNetworkChainId[network] ||
+          body['unit'] != expectedUnit ||
+          returnedAddress is! String ||
+          returnedAddress.toLowerCase() != address.toLowerCase()) {
+        return null;
+      }
+      final amount = double.tryParse(body['availableAmount']?.toString() ?? '');
+      final base = asset == 'ETH'
+          ? body['spendableBalanceWei']
+          : body['spendableBalanceBaseUnits'];
+      final baseUnits = BigInt.tryParse(base?.toString() ?? '');
+      if (amount == null || !amount.isFinite || amount < 0 ||
+          baseUnits == null || baseUnits < BigInt.zero) {
+        return null;
+      }
+      return (amount: amount, baseUnits: baseUnits);
+    } catch (_) {
+      return null;
+    }
   }
 
   Future<BigInt?> _readChainBalanceBaseUnits({

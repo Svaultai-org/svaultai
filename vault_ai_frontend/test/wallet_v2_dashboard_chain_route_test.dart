@@ -21,6 +21,7 @@ class _ChainApi extends VaultAIClient {
 
   final String asset;
   final String address;
+  bool get evm => asset == 'ETH' || asset == 'USDT_ERC20';
   final List<String> receiveCalls = [];
   final List<String> balanceCalls = [];
   final List<String> balanceAddresses = [];
@@ -29,6 +30,7 @@ class _ChainApi extends VaultAIClient {
   Map<String, dynamic>? trxOverride;
   Map<String, dynamic>? chainOverride;
   bool failChainBalance = false;
+  bool legacyReceiveUnavailable = false;
   int broadcastCalls = 0;
 
   @override
@@ -40,11 +42,13 @@ class _ChainApi extends VaultAIClient {
         'walletEngineEnabled': true,
         'sepoliaReceiveEnabled': true,
         'sepoliaSendEnabled': true,
-        'mainnetReceiveEnabled': false,
-        'mainnetErc20ReceiveEnabled': false,
-        'mainnetSendEnabled': false,
+        'mainnetReceiveEnabled': evm,
+        'mainnetErc20ReceiveEnabled': evm,
+        'mainnetSendEnabled': evm,
         'mainnetSendPaused': false,
-        'defaultNetwork': 'ethereum_sepolia',
+        'defaultNetwork': evm
+            ? 'ethereum_mainnet'
+            : 'ethereum_sepolia',
         'defaultNetworkConfigValid': true,
         'solanaEnabled': asset == 'SOL',
         'solanaReceiveEnabled': asset == 'SOL',
@@ -59,10 +63,15 @@ class _ChainApi extends VaultAIClient {
         'tronUsdtContractConfigured': asset == 'USDT_TRC20',
         'supportedNetworks': [
           'ethereum_sepolia',
+          if (evm) 'ethereum_mainnet',
           asset == 'SOL' ? 'solana_mainnet' : 'tron_mainnet',
         ],
         'supportedAssetsByNetwork': {
           'ethereum_sepolia': ['ETH'],
+          if (evm) 'ethereum_mainnet': [
+            'ETH',
+            if (asset == 'USDT_ERC20') 'USDT_ERC20',
+          ],
           asset == 'SOL' ? 'solana_mainnet' : 'tron_mainnet': [asset],
         },
       };
@@ -74,7 +83,9 @@ class _ChainApi extends VaultAIClient {
     required String authToken,
   }) async {
     receiveCalls.add('$network/$asset');
-    if (asset != this.asset) return {'wallet_engine': 'no_account'};
+    if (asset != this.asset || legacyReceiveUnavailable) {
+      return {'wallet_engine': 'no_account'};
+    }
     return {
       'wallet_engine': 'receive_ready',
       'publicAddress': address,
@@ -107,7 +118,11 @@ class _ChainApi extends VaultAIClient {
       'publicAddress': address,
       'availableAmount': amountByAddress[address] ?? '10',
       'availableBaseUnits': '10000000000',
-      'unit': asset == 'SOL' ? 'SOL' : 'USDT',
+      if (network == 'ethereum_mainnet')
+        'spendableBalanceWei': '10000000000000000000',
+      if (network == 'ethereum_mainnet')
+        'spendableBalanceBaseUnits': '10000000000',
+      'unit': asset == 'SOL' ? 'SOL' : asset == 'ETH' ? 'ETH' : 'USDT',
       if (asset == 'SOL') 'lamports': '10000000000',
       if (asset == 'USDT_TRC20') 'baseUnits': '10000000000',
       if (asset == 'TRX') 'trxBalanceSun': '10000000000',
@@ -173,6 +188,7 @@ WalletV2ActiveClient _walletV2(
   bool Function()? accessIsCurrent,
 }) {
   final solana = asset == 'SOL';
+  final evm = asset == 'ETH';
   return _RouteWalletV2Client(
     codec: WalletV2EnvelopeCodec(SecretKey(List<int>.filled(32, 7))),
     accessIsCurrent: accessIsCurrent ?? () => true,
@@ -184,8 +200,12 @@ WalletV2ActiveClient _walletV2(
             ? [
                 {
                   'wallet_record_id': 'synthetic-wallet-record',
-                  'chain': solana ? 'solana' : 'tron',
-                  'network': solana ? 'solana_mainnet' : 'tron_mainnet',
+                  'chain': evm ? 'evm' : solana ? 'solana' : 'tron',
+                  'network': evm
+                      ? 'ethereum_mainnet'
+                      : solana
+                          ? 'solana_mainnet'
+                          : 'tron_mainnet',
                   'asset': asset,
                   'public_address': address,
                   'wallet_label': 'Synthetic wallet',
@@ -513,6 +533,78 @@ void main() {
     await tester.pumpAndSettle();
     expect(calls, 1);
     expect(find.text('Upgraded 1 wallet to private storage.'), findsOneWidget);
+  });
+
+  for (final asset in ['ETH', 'SOL', 'USDT_TRC20']) {
+    testWidgets('$asset private Send opens without an older receive row',
+        (tester) async {
+      final address = asset == 'ETH'
+          ? '0x1234567890123456789012345678901234567890'
+          : 'synthetic-$asset-address';
+      final api = _ChainApi(asset, address)
+        ..legacyReceiveUnavailable = true;
+      await _pumpDashboard(
+        tester,
+        api: api,
+        walletV2: _walletV2(asset, address),
+      );
+      final priorReceiveCalls = api.receiveCalls.length;
+      final send = find.byKey(Key('crypto_wallet_engine_card_send_btn_$asset'));
+      expect(send, findsOneWidget);
+      await tester.ensureVisible(send);
+      await tester.tap(send);
+      await tester.pumpAndSettle();
+
+      final panel = asset == 'ETH'
+          ? find.byType(CryptoWalletEngineSendPanel)
+          : asset == 'SOL'
+              ? find.byType(CryptoWalletEngineSolanaSendPanel)
+              : find.byType(CryptoWalletEngineTronSendPanel);
+      expect(panel, findsOneWidget);
+      expect(api.receiveCalls.length, priorReceiveCalls,
+          reason: 'Opening a private Send must not look up an older wallet');
+      if (asset == 'ETH') {
+        final ethPanel = tester.widget<CryptoWalletEngineSendPanel>(panel);
+        expect(await ethPanel.fetchAvailableBalance!(), 10);
+        expect(await ethPanel.fetchAvailableBalanceWei!(),
+            BigInt.parse('10000000000000000000'));
+        expect(api.balanceAddresses.last, address);
+        api.chainOverride = {'networkId': 'wrong-network'};
+        expect(await ethPanel.fetchAvailableBalanceWei!(), isNull);
+      }
+      expect(api.broadcastCalls, 0);
+    });
+  }
+
+  testWidgets('private ERC20 Send reads token and gas from the V2 address',
+      (tester) async {
+    const address = '0x1234567890123456789012345678901234567890';
+    final api = _ChainApi('USDT_ERC20', address)
+      ..legacyReceiveUnavailable = true;
+    await _pumpDashboard(
+      tester,
+      api: api,
+      walletV2: _walletV2('ETH', address),
+    );
+    final priorReceiveCalls = api.receiveCalls.length;
+    final send = find.byKey(
+        const Key('crypto_wallet_engine_card_send_btn_USDT_ERC20'));
+    expect(send, findsOneWidget);
+    await tester.ensureVisible(send);
+    await tester.tap(send);
+    await tester.pumpAndSettle();
+
+    final panel = tester.widget<CryptoWalletEngineSendPanel>(
+        find.byType(CryptoWalletEngineSendPanel));
+    expect(panel.fromAddress, address);
+    expect(await panel.fetchAvailableBalanceWei!(), BigInt.from(10000000000));
+    expect(await panel.fetchEthBalanceWei!(),
+        BigInt.parse('10000000000000000000'));
+    expect(api.balanceCalls, contains('ethereum_mainnet/USDT_ERC20'));
+    expect(api.balanceCalls, contains('ethereum_mainnet/ETH'));
+    expect(api.balanceAddresses, everyElement(address));
+    expect(api.receiveCalls.length, priorReceiveCalls);
+    expect(api.broadcastCalls, 0);
   });
 
   for (final asset in ['SOL', 'USDT_TRC20']) {
