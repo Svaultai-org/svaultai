@@ -12,7 +12,9 @@ client-side network tests remain necessary.
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Awaitable, Callable
+from urllib.parse import unquote_to_bytes
 
 from fastapi import HTTPException, Request
 from starlette.responses import JSONResponse
@@ -169,6 +171,38 @@ def _has_strict_private_client_signal(headers) -> bool:
     return values == [b"v1"]
 
 
+def _is_raw_vault_name_field(raw_name: bytes) -> bool:
+    """Match protocol field names only, never a user-content value."""
+    try:
+        name = raw_name.decode("latin1")
+    except (AttributeError, UnicodeError):
+        return False
+    normalized = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", name)
+    normalized = normalized.lower().replace("-", "_")
+    return (normalized in {"vault_name", "vaultname"} or
+            normalized.endswith(("_vault_name", "_vaultname")))
+
+
+def _scope_has_raw_vault_name_field(scope) -> bool:
+    """Inspect ASGI query/header *keys* before any private route body read.
+
+    This cannot prevent a proxy from receiving the wire bytes. It does keep
+    a structural raw-name field from entering an application handler, and it
+    deliberately ignores arbitrary user text and encrypted values.
+    """
+    for name, _value in scope.get("headers", ()):
+        if _is_raw_vault_name_field(name):
+            return True
+    for pair in scope.get("query_string", b"").split(b"&"):
+        raw_key = pair.split(b"=", 1)[0]
+        if not raw_key:
+            continue
+        decoded = unquote_to_bytes(raw_key.replace(b"+", b" "))
+        if _is_raw_vault_name_field(decoded):
+            return True
+    return False
+
+
 def require_strict_private_client(request: Request) -> None:
     """Reject older OPAQUE finalize calls before slot/session mutation.
 
@@ -223,8 +257,11 @@ class StrictRawPinIngressGate:
                 block_login and method == "POST" and
                 path.rstrip("/") == "/auth/login"
             )
+            raw_name_scope = (
+                strict and _scope_has_raw_vault_name_field(scope)
+            )
             if not (
-                old_finalize or old_login or old_beneficiary or
+                old_finalize or old_login or old_beneficiary or raw_name_scope or
                 (block_routes and is_legacy_pin_route(method, path))
             ):
                 await self.app(scope, receive, send)

@@ -113,6 +113,51 @@ def test_retired_readable_name_wire_is_fenced_before_body_read(monkeypatch):
         assert json.loads(body)["detail"]["code"] == "client_upgrade_required"
 
 
+@pytest.mark.parametrize("query,headers", [
+    (b"vault_name=synthetic-name", ()),
+    (b"input_vault%4Eame=synthetic-name", ()),
+    (b"", ((b"x-vault-name", b"synthetic-name"),)),
+    (b"", ((b"x-vaultname", b"synthetic-name"),)),
+])
+def test_strict_scope_rejects_structural_raw_name_before_body(
+    monkeypatch, query, headers,
+):
+    monkeypatch.setenv(FLAG_NAME, "true")
+    reads, starts, body = asyncio.run(_probe(
+        StrictRawPinIngressGate(_inner), "POST", "/auth/zk-login-init",
+        query_string=query, headers=headers,
+        body_payload=b'{"opaque_message":"synthetic"}',
+    ))
+    assert reads == []
+    assert [start["status"] for start in starts] == [426]
+    assert b"synthetic-name" not in body
+    assert json.loads(body)["detail"]["code"] == "client_upgrade_required"
+
+
+def test_strict_scope_allows_name_words_in_user_values(monkeypatch):
+    monkeypatch.setenv(FLAG_NAME, "true")
+    reads, starts, body = asyncio.run(_probe(
+        StrictRawPinIngressGate(_inner), "POST", "/vault/ciphertext/list",
+        query_string=b"prompt=explain+vault_name+fields",
+        headers=((b"x-description", b"a vault name in text"),),
+        body_payload=b'{"question":"what is a vault_name field?"}',
+    ))
+    assert reads == [True]
+    assert [start["status"] for start in starts] == [200]
+    assert body == b"passed"
+
+
+def test_name_scope_fence_is_default_off_for_transition(monkeypatch):
+    monkeypatch.delenv(FLAG_NAME, raising=False)
+    reads, starts, body = asyncio.run(_probe(
+        StrictRawPinIngressGate(_inner), "POST", "/auth/zk-login-init",
+        query_string=b"vaultName=synthetic-name",
+    ))
+    assert reads == [True]
+    assert [start["status"] for start in starts] == [200]
+    assert body == b"passed"
+
+
 @pytest.mark.parametrize(
     "method,template",
     sorted(LEGACY_PIN_ROUTES | RETIRED_PIN_SENDING_ROUTES |
