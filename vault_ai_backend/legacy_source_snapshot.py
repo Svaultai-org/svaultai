@@ -76,6 +76,23 @@ def source_snapshot(
     ).decode("ascii").rstrip("=")
 
 
+def wallet_backup_source_digest(
+    row: dict, *, vault_id: str, record_id: int,
+) -> bytes:
+    """Stable old-backup commitment across generic V2 sidecar staging.
+
+    The item-stage route adds item_type/service/payload ciphertext, so the
+    general source snapshot changes. These old source fields must not change
+    between dedicated backup binding and old-row retirement.
+    """
+    hasher = hashlib.sha256(b"wallet-backup-legacy-source/v1\x00")
+    _feed(hasher, vault_id)
+    _feed(hasher, record_id)
+    for field in ("encrypted_data", "item_type", "service"):
+        _feed(hasher, row.get(field))
+    return hasher.digest()
+
+
 def item_delete_snapshot(
     row: dict, *, vault_id: str, record_id: int,
 ) -> str:

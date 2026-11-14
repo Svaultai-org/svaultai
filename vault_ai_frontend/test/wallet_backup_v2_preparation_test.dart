@@ -51,12 +51,26 @@ class _Server {
   final rows = <String, Map<String, dynamic>>{};
   final writes = <Map<String, dynamic>>[];
   final reads = <String>[];
+  final bindings = <String, Map<String, dynamic>>{};
   bool tamperReadback = false;
   bool losePostResponse = false;
   void Function()? afterPost;
 
   Future<Map<String, dynamic>> post(
       String path, Map<String, dynamic> body) async {
+    if (path.endsWith('/bind-legacy-source')) {
+      final id = path.split('/')[3];
+      expect(rows.containsKey(id), isTrue);
+      expect(body.keys, {'source_item_id', 'source_snapshot'});
+      expect(jsonEncode(body), isNot(contains(_secret)));
+      bindings[id] = Map<String, dynamic>.from(body);
+      return {
+        'backup_record_id': id,
+        'source_item_id': body['source_item_id'],
+        'bound': true,
+        'already_bound': false,
+      };
+    }
     expect(path, '/vault/wallet-backup-v2');
     final wire = jsonEncode(body);
     expect(wire, isNot(contains(_secret)));
@@ -184,6 +198,22 @@ void main() {
     final second = await setup.preparation.prepareAll();
     expect((second.inspected, second.created, second.verified), (1, 0, 1));
     expect(setup.server.writes, hasLength(1));
+  });
+
+  test('retirement preparation binds only the locally verified backup',
+      () async {
+    final setup = await _setup();
+    final first = await setup.preparation.prepareAll(bindForRetirement: true);
+    expect(first.verified, 1);
+    expect(setup.server.writes, hasLength(1));
+    final id = setup.server.writes.single['backup_record_id'] as String;
+    expect(setup.server.bindings[id], {
+      'source_item_id': 42,
+      'source_snapshot': _snapshotA,
+    });
+    await setup.preparation.prepareAll(bindForRetirement: true);
+    expect(setup.server.writes, hasLength(1));
+    expect(setup.server.bindings, hasLength(1));
   });
 
   test(

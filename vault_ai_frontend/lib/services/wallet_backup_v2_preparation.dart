@@ -202,6 +202,7 @@ class WalletBackupV2Preparation {
   /// posted. Sources remain unchanged even on a successful run.
   Future<WalletBackupV2PreparationResult> prepareAll({
     int maxRecords = 5000,
+    bool bindForRetirement = false,
   }) async {
     _checkAccess();
     if (maxRecords <= 0 || maxRecords > 5000) {
@@ -322,6 +323,21 @@ class WalletBackupV2Preparation {
       if (still.sourceSnapshot != source.sourceSnapshot ||
           still.sourceMetadata['item_type'] != itemType) {
         throw const FormatException('Older wallet backup source changed');
+      }
+      if (bindForRetirement) {
+        final binding = await post(
+          '/vault/wallet-backup-v2/$recordId/bind-legacy-source',
+          {
+            'source_item_id': itemId,
+            'source_snapshot': source.sourceSnapshot,
+          },
+        );
+        _checkAccess();
+        if (binding['backup_record_id'] != recordId ||
+            binding['source_item_id'] != itemId ||
+            binding['bound'] != true) {
+          throw const FormatException('Wallet backup source binding failed');
+        }
       }
       verifiedSources[itemId] = await _stableLegacySourceDigest(itemId, still);
       verified++;

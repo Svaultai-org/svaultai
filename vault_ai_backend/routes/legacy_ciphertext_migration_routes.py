@@ -30,6 +30,7 @@ from legacy_source_snapshot import (
     FILE_SOURCE_FIELDS, MAX_SOURCE_CIPHERTEXT_CHARS,
     item_delete_snapshot,
     source_snapshot as legacy_source_snapshot,
+    wallet_backup_source_digest,
 )
 from routes.auth_zk_routes import (
     consume_recent_zk_proof,
@@ -953,6 +954,26 @@ def retire_legacy_item(
             payload.readback_receipt, "i", principal, str(payload.item_id), digest,
         ):
             raise HTTPException(status_code=409, detail="readback_required")
+        if row["item_type"] in SENSITIVE_WALLET_BACKUP_TYPES:
+            backup_type = {
+                "crypto_seed_phrase": "seed_phrase",
+                "crypto_private_key": "private_key",
+                "crypto_recovery_phrase": "recovery_phrase",
+            }[row["item_type"]]
+            cur.execute(
+                "SELECT id FROM wallet_backup_v2_records WHERE vault_id=%s "
+                "AND legacy_source_item_id=%s AND legacy_source_digest=%s "
+                "AND secret_type=%s AND envelope_version='client_mvk_v2' "
+                "FOR SHARE",
+                (str(principal["vault_id"]), payload.item_id,
+                 wallet_backup_source_digest(
+                     row, vault_id=principal["vault_id"],
+                     record_id=payload.item_id,
+                 ), backup_type),
+            )
+            if cur.fetchone() is None:
+                raise HTTPException(status_code=409,
+                                    detail="verified_wallet_backup_binding_required")
         consume_recent_zk_proof(payload.zk_proof_token, principal)
         cur.execute(
             """

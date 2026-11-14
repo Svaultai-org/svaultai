@@ -5778,7 +5778,11 @@ WalletBackupV2Preparation _walletBackupPreparationForSource({
     vaultId: vaultId,
     accessIsCurrent: accessIsCurrent,
     post: (path, body) async {
-      if (path != '/vault/wallet-backup-v2' || !accessIsCurrent()) {
+      if ((path != '/vault/wallet-backup-v2' &&
+              !RegExp(
+                r'^/vault/wallet-backup-v2/wb2_[A-Za-z0-9_-]{43}/bind-legacy-source$',
+              ).hasMatch(path)) ||
+          !accessIsCurrent()) {
         throw StateError('Wallet backup access changed');
       }
       assertPrivateOnlyPinFreeBody(body);
@@ -6408,7 +6412,9 @@ Future<({
               accessIsCurrent: source.stillCurrent,
             )
           : null;
-      final preparedBackups = await backupPreparation?.prepareAll();
+      final preparedBackups = await backupPreparation?.prepareAll(
+        bindForRetirement: true,
+      );
       if (!source.stillCurrent()) throw StateError('Vault session changed');
       final result = await legacy_stage.LegacyContentMigrationStager(
         enabled: true,

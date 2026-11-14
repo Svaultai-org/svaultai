@@ -50,6 +50,27 @@ def test_backup_delete_refuses_to_erase_without_an_opaque_proof(monkeypatch):
     assert exc.value.detail == "wallet_backup_v2_delete_requires_opaque_proof"
 
 
+def test_legacy_source_binding_is_off_before_opening_database(monkeypatch):
+    monkeypatch.setenv("WALLET_BACKUP_V2_READ_ENABLED", "true")
+    monkeypatch.setenv("WALLET_BACKUP_V2_WRITE_ENABLED", "true")
+    monkeypatch.delenv("VAULTAI_ZK_WALLET_BACKUP_SOURCE_BIND_ENABLED",
+                       raising=False)
+    monkeypatch.setattr(route, "require_content_write", lambda _: None)
+    monkeypatch.setattr(route, "require_crypto_access", lambda _: None)
+    monkeypatch.setattr(route, "get_db", lambda: pytest.fail(
+        "Disabled source binding must not open the database"))
+    with pytest.raises(HTTPException) as exc:
+        route.bind_wallet_backup_v2_legacy_source(
+            "wb2_" + "a" * 43,
+            route.WalletBackupV2BindLegacyRequest(
+                source_item_id=42,
+                source_snapshot="A" * 43,
+            ),
+            {"vault_id": "synthetic-vault"},
+        )
+    assert exc.value.status_code == 404
+
+
 def test_ciphertext_roundtrip_and_vault_scope(monkeypatch):
     rows = {}
 
