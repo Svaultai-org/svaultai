@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart' show kDebugMode;
 import '../api_client.dart';
 import 'asset_catalog.dart';
 import 'crypto_wallet_features.dart';
+import 'wallet_v2_active_client.dart';
 
 const String kDashboardReasonAuthExpired = 'auth_expired';
 const String kDashboardReasonDeviceNotTrusted = 'device_not_trusted';
@@ -17,6 +18,28 @@ String _classifyLoaderException(Object e) {
   if (e is DeviceNotTrustedException) return kDashboardReasonDeviceNotTrusted;
   if (e is TimeoutException) return kDashboardReasonReceiveTimeout;
   return 'rpc_error';
+}
+
+bool _matchesPrivateWalletBalance(
+  Map<String, dynamic> body, {
+  required String asset,
+  required String network,
+  required String address,
+}) {
+  final returnedAddress = body['publicAddress'];
+  if (body['asset'] != asset || returnedAddress is! String ||
+      (network.startsWith('ethereum_')
+          ? returnedAddress.toLowerCase() != address.toLowerCase()
+          : returnedAddress != address)) {
+    return false;
+  }
+  if (network == 'ethereum_mainnet') {
+    return body['networkId'] == network && body['chainId'] == 1;
+  }
+  if (network == 'ethereum_sepolia') {
+    return body['network'] == 'Ethereum Sepolia';
+  }
+  return body['network'] == network;
 }
 
 void _walletBalanceDevLog(String message) {
@@ -171,6 +194,8 @@ Future<DashboardAssetLiveState> loadAssetWalletState({
   required String network,
   required String asset,
   RegisteredVaultAsset? registeredAsset,
+  WalletV2ActiveClient? privateWallet,
+  WalletV2AccountSlot? privateWalletSlot,
   bool Function()? responseIsCurrent,
   Duration receiveTimeout = const Duration(seconds: 8),
   Duration balanceTimeout = const Duration(seconds: 10),
@@ -184,17 +209,45 @@ Future<DashboardAssetLiveState> loadAssetWalletState({
 
   Map<String, dynamic> receive;
   try {
-    // A paused verified silver token retains balance/history access. Read its
-    // existing parent address, but never surface a token receive action.
-    final receiveAsset = registeredAsset?.id == kKagAssetId &&
-        registeredAsset?.receiveEnabled == false ? 'ETH' : asset;
-    receive = await apiClient
-        .getCryptoWalletReceiveNetwork(
-          network: network,
-          asset: receiveAsset,
-          authToken: authToken,
-        )
-        .timeout(receiveTimeout);
+    if (privateWallet != null) {
+      // A private wallet's address must come from its exact locally opened
+      // encrypted record. The older Receive endpoint can have no row after
+      // retirement and must not decide whether a V2 wallet exists.
+      if (privateWalletSlot == null ||
+          privateWalletSlot.network != network ||
+          !privateWallet.accessIsCurrent()) {
+        return const DashboardAssetLiveState.reason(
+          reason: 'vault_access_changed',
+        );
+      }
+      final identity = await privateWallet
+          .findVerified(privateWalletSlot)
+          .timeout(receiveTimeout);
+      if (identity == null) return const DashboardAssetLiveState.noWallet();
+      await privateWallet.readSigningSecret(identity).timeout(receiveTimeout);
+      if (!privateWallet.accessIsCurrent() ||
+          (responseIsCurrent != null && !responseIsCurrent())) {
+        return const DashboardAssetLiveState.reason(
+          reason: 'vault_access_changed',
+        );
+      }
+      receive = {
+        'wallet_engine': 'receive_ready',
+        'publicAddress': identity.publicAddress,
+      };
+    } else {
+      // A paused verified silver token retains balance/history access. Read
+      // its existing parent address, but never surface token Receive.
+      final receiveAsset = registeredAsset?.id == kKagAssetId &&
+          registeredAsset?.receiveEnabled == false ? 'ETH' : asset;
+      receive = await apiClient
+          .getCryptoWalletReceiveNetwork(
+            network: network,
+            asset: receiveAsset,
+            authToken: authToken,
+          )
+          .timeout(receiveTimeout);
+    }
   } catch (e) {
     final classified = _classifyLoaderException(e);
     _walletBalanceDevLog(
@@ -257,6 +310,13 @@ Future<DashboardAssetLiveState> loadAssetWalletState({
     );
 
     if (balanceStatus == 'available') {
+      if (privateWallet != null && !_matchesPrivateWalletBalance(
+        balance, asset: asset, network: network, address: address,
+      )) {
+        return DashboardAssetLiveState.reason(
+          reason: 'rpc_error', publicAddress: address,
+        );
+      }
       if (registeredAsset != null &&
           (!registeredAsset.matches(asset, network) ||
            !registeredAsset.validatesBalance(balance, address))) {

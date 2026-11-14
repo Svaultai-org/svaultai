@@ -425,11 +425,12 @@ class _CryptoWalletEngineAssetDetailPageState
         widget.isVaultKeyAvailable != null) || widget.walletV2 != null);
 
   bool get _hasSendWiring =>
-      _hasReceiveWiring && widget.loadFromAddress != null &&
+      _hasReceiveWiring &&
       (widget.walletV2 != null
           ? widget.walletV2SendEnabled && widget.verifyPin != null &&
               widget.walletV2!.accessIsCurrent()
-          : widget.decryptForVault != null &&
+          : widget.loadFromAddress != null &&
+              widget.decryptForVault != null &&
               widget.isVaultKeyAvailable != null);
 
   Future<bool> _verifyV2BackupForAddress(String? address) async {
@@ -769,7 +770,7 @@ class _CryptoWalletEngineAssetDetailPageState
 
 
 
-    if (widget.network == null) {
+    if (widget.network == null && widget.walletV2 == null) {
       await _loadAddressAndBalanceLegacyDefault();
       return;
     }
@@ -779,9 +780,20 @@ class _CryptoWalletEngineAssetDetailPageState
 
     final asset = widget.asset;
     final network = widget.effectiveNetwork;
-    // The legacy shared store is keyed only by asset, not vault. New registered
-    // asset details stay page-local rather than retaining another vault's data.
-    final seq = widget.registeredAsset == null
+    final privateWallet = widget.walletV2;
+    final privateSlot = privateWallet == null
+        ? null
+        : network == 'solana_mainnet' && asset == 'SOL'
+            ? const WalletV2AccountSlot('solana', 'solana_mainnet', 'SOL')
+            : network == 'tron_mainnet' && asset == 'USDT_TRC20'
+                ? const WalletV2AccountSlot('tron', 'tron_mainnet', 'USDT_TRC20')
+                : network == 'monero_mainnet' && asset == 'XMR'
+                    ? const WalletV2AccountSlot('monero', 'monero_mainnet', 'XMR')
+                    : WalletV2AccountSlot('evm', network, 'ETH');
+    // The shared store is keyed only by asset, not vault. Private V2 and new
+    // registered asset details stay page-local so another vault cannot see
+    // their address or balance on a later visit.
+    final seq = widget.registeredAsset == null && privateWallet == null
         ? AssetLiveStore.instance.claimSeq(asset) : null;
 
     if (mounted) {
@@ -811,8 +823,12 @@ class _CryptoWalletEngineAssetDetailPageState
       receiveTimeout: kAssetDetailReceiveTimeout,
       balanceTimeout: kAssetDetailBalanceTimeout,
       registeredAsset: widget.registeredAsset,
-      responseIsCurrent: widget.registeredAsset == null ? null :
-          () => _registeredOperationCurrent(accessGeneration),
+      privateWallet: privateWallet,
+      privateWalletSlot: privateSlot,
+      responseIsCurrent: privateWallet == null && widget.registeredAsset == null
+          ? null
+          : () => _registeredOperationCurrent(accessGeneration) &&
+              identical(widget.walletV2, privateWallet),
     );
 
     if (!_registeredOperationCurrent(accessGeneration)) return;
@@ -899,7 +915,7 @@ class _CryptoWalletEngineAssetDetailPageState
     final api = widget.apiClient;
     final token = widget.authToken;
     if (api == null || token == null || token.isEmpty) return;
-    if (widget.network == null) return;
+    if (widget.network == null && widget.walletV2 == null) return;
     final asset = widget.asset;
     try {
       final body = await api.getCryptoWalletBalanceNetwork(
@@ -1500,7 +1516,8 @@ class _CryptoWalletEngineAssetDetailPageState
     // persisted under service='ETH:ethereum_mainnet' — the exact
     // production bug the user reported.
     String? fromAddress = _address;
-    if (fromAddress == null || fromAddress.isEmpty) {
+    if ((fromAddress == null || fromAddress.isEmpty) &&
+        widget.walletV2 == null) {
       fromAddress = await widget.loadFromAddress!(widget.effectiveNetwork);
     }
     if (!_registeredOperationCurrent(accessGeneration)) return;
