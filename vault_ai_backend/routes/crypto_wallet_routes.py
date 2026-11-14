@@ -919,10 +919,8 @@ def _load_wallet_account_record(
             (vault_id, ITEM_TYPE_WALLET_ACCOUNT, asset),
         )
         row = cur.fetchone()
-        if not row:
-            from zk_migration_flags import ZkMigrationFlags
-            if not ZkMigrationFlags.from_environment(os.environ).wallet_read_enabled:
-                return None
+        from zk_migration_flags import ZkMigrationFlags
+        if ZkMigrationFlags.from_environment(os.environ).wallet_read_enabled:
             from evm_networks import NETWORK_ETHEREUM_SEPOLIA
             base_asset, _, requested_network = asset.partition(":")
             requested_network = requested_network or NETWORK_ETHEREUM_SEPOLIA
@@ -930,17 +928,26 @@ def _load_wallet_account_record(
               wallet_label,migration_state FROM wallet_v2_records
               WHERE vault_id=%s AND UPPER(asset)=UPPER(%s)
                 AND migration_state='v2_verified'
-              ORDER BY created_at DESC LIMIT 32""", (vault_id, base_asset))
-            v2 = next((row for row in cur.fetchall()
-                       if _record_matches_network(row["network"], requested_network)), None)
-            if not v2:
-                return None
-            return {"schema": "crypto_wallet_account_v2", "asset": v2["asset"],
-              "network": v2["network"], "walletLabel": v2["wallet_label"],
-              "publicAddress": v2["public_address"], "walletRecordId": v2["wallet_record_id"],
-              "keyOrigin": KEY_ORIGIN_GENERATED_CLIENT_SIDE,
-              "signingMode": SIGNING_MODE_CLIENT_SIDE,
-              "backupStatus": "wallet_v2_encrypted", "migrationState": v2["migration_state"]}
+              ORDER BY created_at DESC LIMIT 33""", (vault_id, base_asset))
+            v2_rows = cur.fetchall()
+            if len(v2_rows) > 32:
+                raise HTTPException(409, detail="wallet_slot_inventory_ambiguous")
+            matching_v2 = [candidate for candidate in v2_rows
+                           if _record_matches_network(candidate["network"], requested_network)]
+            if len(matching_v2) > 1 or (row is not None and matching_v2):
+                # A verified V2 row must not be shadowed by an older row or
+                # arbitrarily selected among duplicates for receive or send.
+                raise HTTPException(409, detail="wallet_account_source_conflict")
+            if row is None and matching_v2:
+                v2 = matching_v2[0]
+                return {"schema": "crypto_wallet_account_v2", "asset": v2["asset"],
+                  "network": v2["network"], "walletLabel": v2["wallet_label"],
+                  "publicAddress": v2["public_address"], "walletRecordId": v2["wallet_record_id"],
+                  "keyOrigin": KEY_ORIGIN_GENERATED_CLIENT_SIDE,
+                  "signingMode": SIGNING_MODE_CLIENT_SIDE,
+                  "backupStatus": "wallet_v2_encrypted", "migrationState": v2["migration_state"]}
+        if not row:
+            return None
         try:
             return json.loads(row["encrypted_data"])
         except (json.JSONDecodeError, TypeError):
