@@ -75,10 +75,17 @@ class WalletBackupV2PreparationResult {
   final int created;
   final int verified;
 
+  /// Exact old ciphertext and stable plain labels, keyed by the original
+  /// vault_items ID. A generic V2 stage may add sidecars and change its
+  /// source snapshot, so the snapshot alone cannot bind later retirement.
+  /// These digests stay only in this unlocked owner session.
+  final Map<int, String> verifiedLegacySources;
+
   const WalletBackupV2PreparationResult({
     required this.inspected,
     required this.created,
     required this.verified,
+    this.verifiedLegacySources = const {},
   });
 }
 
@@ -123,6 +130,30 @@ class WalletBackupV2Preparation {
     final bytes = await aesGcmWrap(key, utf8.encode(jsonEncode(payload)));
     _checkAccess();
     return base64Url.encode(bytes).replaceAll('=', '');
+  }
+
+  Future<String> _stableLegacySourceDigest(
+    int itemId,
+    LegacyCiphertextSource source,
+  ) async {
+    final itemType = source.sourceMetadata['item_type'];
+    final service = source.sourceMetadata['service'];
+    if (itemType is! String ||
+        !_secretTypeForItem.containsKey(itemType) ||
+        (service != null && service is! String) ||
+        source.ciphertext.isEmpty) {
+      throw const FormatException('Invalid older wallet backup source');
+    }
+    final digest = await Sha256().hash(utf8.encode(jsonEncode([
+      'svaultai-wallet-backup-source/v1',
+      vaultId,
+      itemId,
+      itemType,
+      service,
+      source.ciphertext,
+    ])));
+    _checkAccess();
+    return base64Url.encode(digest.bytes).replaceAll('=', '');
   }
 
   Future<void> _verifyReadback({
@@ -197,6 +228,7 @@ class WalletBackupV2Preparation {
     var inspected = 0;
     var created = 0;
     var verified = 0;
+    final verifiedSources = <int, String>{};
     for (final row in inventory) {
       final itemType = row['item_type'];
       final secretType = _secretTypeForItem[itemType];
@@ -291,10 +323,60 @@ class WalletBackupV2Preparation {
           still.sourceMetadata['item_type'] != itemType) {
         throw const FormatException('Older wallet backup source changed');
       }
+      verifiedSources[itemId] = await _stableLegacySourceDigest(itemId, still);
       verified++;
     }
     return WalletBackupV2PreparationResult(
-        inspected: inspected, created: created, verified: verified);
+      inspected: inspected,
+      created: created,
+      verified: verified,
+      verifiedLegacySources: Map<int, String>.unmodifiable(verifiedSources),
+    );
+  }
+
+  /// Call after generic V2 item staging and immediately before retiring any
+  /// old item. This permits the staged sidecars to change while rejecting an
+  /// old backup edit, label change, insertion, or removal after the dedicated
+  /// wallet backup was verified. No new wallet backup is created here.
+  Future<void> verifyPreparedSourcesUnchanged(
+    WalletBackupV2PreparationResult prepared,
+  ) async {
+    _checkAccess();
+    if (prepared.inspected != prepared.verified ||
+        prepared.verifiedLegacySources.length != prepared.verified) {
+      throw const FormatException('Wallet backup preparation incomplete');
+    }
+    final inventory = await export.listItemsBounded(maxRecords: 5000);
+    _checkAccess();
+    final seen = <int>{};
+    for (final row in inventory) {
+      final type = row['item_type'];
+      if (!_secretTypeForItem.containsKey(type)) continue;
+      final itemId = row['item_id'];
+      final chars = row['ciphertext_chars'];
+      if (itemId is! int ||
+          itemId <= 0 ||
+          !seen.add(itemId) ||
+          chars is! int ||
+          chars <= 0 ||
+          chars > _maxLegacyCiphertextChars ||
+          !prepared.verifiedLegacySources.containsKey(itemId)) {
+        throw const FormatException('Older wallet backup inventory changed');
+      }
+      final source = await export.readItemSource(
+        itemId: itemId,
+        ciphertextChars: chars,
+      );
+      _checkAccess();
+      if (source.sourceMetadata['item_type'] != type ||
+          await _stableLegacySourceDigest(itemId, source) !=
+              prepared.verifiedLegacySources[itemId]) {
+        throw const FormatException('Older wallet backup source changed');
+      }
+    }
+    if (seen.length != prepared.verifiedLegacySources.length) {
+      throw const FormatException('Older wallet backup inventory changed');
+    }
   }
 }
 

@@ -186,6 +186,50 @@ void main() {
     expect(setup.server.writes, hasLength(1));
   });
 
+  test(
+      'generic sidecar staging can change the snapshot without duplicating '
+      'a prepared backup', () async {
+    final setup = await _setup();
+    final prepared = await setup.preparation.prepareAll();
+    expect(prepared.verifiedLegacySources.keys, {42});
+    expect(prepared.verifiedLegacySources[42], hasLength(43));
+    setup.export.laterSource = LegacyCiphertextSource(
+      ciphertext: setup.export.source.ciphertext,
+      sourceSnapshot: _snapshotB,
+      sourceMetadata: const {'item_type': 'crypto_private_key'},
+    );
+    await setup.preparation.verifyPreparedSourcesUnchanged(prepared);
+    expect(setup.server.writes, hasLength(1));
+  });
+
+  test('changed old backup or label stops conversion before retirement',
+      () async {
+    final setup = await _setup();
+    final prepared = await setup.preparation.prepareAll();
+    setup.export.laterSource = LegacyCiphertextSource(
+      ciphertext: '${setup.export.source.ciphertext}X',
+      sourceSnapshot: _snapshotB,
+      sourceMetadata: const {'item_type': 'crypto_private_key'},
+    );
+    await expectLater(
+      setup.preparation.verifyPreparedSourcesUnchanged(prepared),
+      throwsFormatException,
+    );
+    setup.export.laterSource = LegacyCiphertextSource(
+      ciphertext: setup.export.source.ciphertext,
+      sourceSnapshot: _snapshotB,
+      sourceMetadata: const {
+        'item_type': 'crypto_private_key',
+        'service': 'changed label',
+      },
+    );
+    await expectLater(
+      setup.preparation.verifyPreparedSourcesUnchanged(prepared),
+      throwsFormatException,
+    );
+    expect(setup.server.writes, hasLength(1));
+  });
+
   test('a lost stage response verifies the saved copy without duplicating it',
       () async {
     final setup = await _setup();

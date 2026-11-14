@@ -1320,6 +1320,13 @@ const bool kEnableWalletBackupV2Read = bool.fromEnvironment(
   'VAULTAI_ENABLE_WALLET_BACKUP_V2_READ',
   defaultValue: false,
 );
+// Generic saved-item retirement also reaches old seed phrases and keys.
+// Keep that conversion separately off until the dedicated V2 backup copy and
+// its reader have been reviewed for a full owner cutover.
+const bool kEnableSensitiveWalletBackupItemRetire = bool.fromEnvironment(
+  'VAULTAI_ENABLE_SENSITIVE_WALLET_BACKUP_ITEM_RETIRE',
+  defaultValue: false,
+) && kEnableWalletBackupV2Preparation && kEnableWalletBackupV2Read;
 
 bool legacyAuthFallbackPermitted({
   required bool opaqueLookupMissed,
@@ -5750,7 +5757,49 @@ WalletV2ActiveClient? _walletV2ClientFor(AppState app) {
   );
 }
 
-/// Prepare only owner-verified encrypted copies of older wallet backups.
+/// Save only locally verified MVK copies of older sensitive wallet backups.
+/// PIN entry stays on the owner device; the export uses a one-time OPAQUE
+/// proof, and no old record is deleted or made available to the server.
+WalletBackupV2Preparation _walletBackupPreparationForSource({
+  required legacy_export.LegacyCiphertextExportClient export,
+  required legacy_codec.LegacyCiphertextMigrationCodec codec,
+  required SecretKey mvk,
+  required String vaultId,
+  required String token,
+  required bool Function() accessIsCurrent,
+}) {
+  if (!kEnableWalletBackupV2Preparation) {
+    throw StateError('Private wallet backup preparation is disabled');
+  }
+  return WalletBackupV2Preparation(
+    export: export,
+    legacyCodec: codec,
+    mvk: mvk,
+    vaultId: vaultId,
+    accessIsCurrent: accessIsCurrent,
+    post: (path, body) async {
+      if (path != '/vault/wallet-backup-v2' || !accessIsCurrent()) {
+        throw StateError('Wallet backup access changed');
+      }
+      assertPrivateOnlyPinFreeBody(body);
+      final response = await _zkHttpPost(path, body, bearerToken: token);
+      if (!accessIsCurrent()) throw StateError('Vault access changed');
+      return response;
+    },
+    get: (path) async {
+      if (path != '/vault/wallet-backup-v2' &&
+          !RegExp(r'^/vault/wallet-backup-v2/[A-Za-z0-9_-]{16,128}$')
+              .hasMatch(path)) {
+        throw StateError('Invalid wallet backup path');
+      }
+      if (!accessIsCurrent()) throw StateError('Vault access changed');
+      final response = await _zkHttpGet(path, bearerToken: token);
+      if (!accessIsCurrent()) throw StateError('Vault access changed');
+      return response;
+    },
+  );
+}
+
 Future<WalletBackupV2PreparationResult> prepareSensitiveWalletBackupsForOwner(
   AppState app, {
   required Future<String?> Function() promptPin,
@@ -5770,32 +5819,13 @@ Future<WalletBackupV2PreparationResult> prepareSensitiveWalletBackupsForOwner(
   );
   try {
     if (!source.stillCurrent()) throw StateError('Vault access changed');
-    return await WalletBackupV2Preparation(
+    return await _walletBackupPreparationForSource(
       export: source.export,
-      legacyCodec: source.codec,
+      codec: source.codec,
       mvk: mvk,
       vaultId: vaultId,
+      token: token,
       accessIsCurrent: source.stillCurrent,
-      post: (path, body) async {
-        if (path != '/vault/wallet-backup-v2' || !source.stillCurrent()) {
-          throw StateError('Wallet backup access changed');
-        }
-        assertPrivateOnlyPinFreeBody(body);
-        final response = await _zkHttpPost(path, body, bearerToken: token);
-        if (!source.stillCurrent()) throw StateError('Vault access changed');
-        return response;
-      },
-      get: (path) async {
-        if (path != '/vault/wallet-backup-v2' &&
-            !RegExp(r'^/vault/wallet-backup-v2/wb2_[A-Za-z0-9_-]{43}$')
-                .hasMatch(path)) {
-          throw StateError('Invalid wallet backup path');
-        }
-        if (!source.stillCurrent()) throw StateError('Vault access changed');
-        final response = await _zkHttpGet(path, bearerToken: token);
-        if (!source.stillCurrent()) throw StateError('Vault access changed');
-        return response;
-      },
     ).prepareAll();
   } finally {
     source.close();
@@ -6334,7 +6364,8 @@ Future<({
       requireProofLeaseActive: pinLease.requireActive,
     );
     final token = app.sessionToken;
-    if (token == null || !source.stillCurrent()) {
+    final vaultId = app.vaultId;
+    if (token == null || vaultId == null || !source.stillCurrent()) {
       source.close();
       throw StateError('Vault session changed');
     }
@@ -6346,6 +6377,39 @@ Future<({
       allowRetire: finishUpgrade,
     );
     try {
+      // The generic in-place V2 item conversion preserves the original
+      // vault_items ID and its linked records. First make and verify the
+      // dedicated wallet backup copy while the old source snapshot is still
+      // unchanged; recheck its stable old ciphertext after generic staging.
+      final backupInventory = finishUpgrade
+          ? await source.export.listItems()
+          : const <Map<String, dynamic>>[];
+      if (!source.stillCurrent()) throw StateError('Vault session changed');
+      if (backupInventory.any((item) =>
+          item['item_type'] is! String ||
+          (item['item_type'] as String).isEmpty)) {
+        throw StateError('Older saved item type cannot be classified');
+      }
+      final hasOldSensitiveBackup = backupInventory.any((item) => const {
+            'crypto_seed_phrase',
+            'crypto_private_key',
+            'crypto_recovery_phrase',
+          }.contains(item['item_type']));
+      if (hasOldSensitiveBackup && !kEnableSensitiveWalletBackupItemRetire) {
+        throw StateError('Older wallet backup conversion is disabled');
+      }
+      final backupPreparation = hasOldSensitiveBackup
+          ? _walletBackupPreparationForSource(
+              export: source.export,
+              codec: source.codec,
+              mvk: source.codec.mvk,
+              vaultId: vaultId,
+              token: token,
+              accessIsCurrent: source.stillCurrent,
+            )
+          : null;
+      final preparedBackups = await backupPreparation?.prepareAll();
+      if (!source.stillCurrent()) throw StateError('Vault session changed');
       final result = await legacy_stage.LegacyContentMigrationStager(
         enabled: true,
         recoveryEnabled: kEnableLegacyStageRecovery,
@@ -6403,6 +6467,38 @@ Future<({
             ).prepare()
           : 0;
       if (!source.stillCurrent()) throw StateError('Vault session changed');
+      if (preparedBackups != null) {
+        await backupPreparation!.verifyPreparedSourcesUnchanged(
+          preparedBackups,
+        );
+        if (!source.stillCurrent()) throw StateError('Vault session changed');
+        final stagedItemIds = <int>{
+          for (final evidence in result.verifiedReadbacks)
+            if (!evidence.isFile)
+              if (int.tryParse(evidence.recordId) case final int itemId) itemId,
+        };
+        if (!stagedItemIds.containsAll(
+          preparedBackups.verifiedLegacySources.keys,
+        )) {
+          throw StateError('Older wallet backup conversion is incomplete');
+        }
+      } else if (finishUpgrade) {
+        // A sensitive backup may have appeared after the first inventory.
+        // Never retire it through the generic item path without its own copy.
+        final latestItems = await source.export.listItems();
+        if (latestItems.any((item) =>
+            item['item_type'] is! String ||
+            (item['item_type'] as String).isEmpty)) {
+          throw StateError('Older saved item type cannot be classified');
+        }
+        if (latestItems.any((item) => const {
+              'crypto_seed_phrase',
+              'crypto_private_key',
+              'crypto_recovery_phrase',
+            }.contains(item['item_type']))) {
+          throw StateError('Older wallet backup conversion is incomplete');
+        }
+      }
       final retirement = finishUpgrade
           ? await legacy_retire.LegacyContentRetirementCoordinator(
               enabled: true,

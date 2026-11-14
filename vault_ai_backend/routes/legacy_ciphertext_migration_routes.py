@@ -50,6 +50,9 @@ MAX_FILE_EXTRA_V3_BYTES = 256 * 1024
 MAX_FILE_V2_EXTRA_MANIFEST_BYTES = 512 * 1024
 MAX_FILE_V3_EXTRA_MANIFEST_BYTES = 2 * 1024 * 1024
 FILE_EXTRA_V3_FLAG = "VAULTAI_ZK_LEGACY_FILE_EXTRA_V3_ENABLED"
+SENSITIVE_WALLET_BACKUP_TYPES = frozenset({
+    "crypto_seed_phrase", "crypto_private_key", "crypto_recovery_phrase",
+})
 
 
 def _file_extra_limits(version: int) -> tuple[int, int]:
@@ -927,6 +930,17 @@ def retire_legacy_item(
             conn.commit()
             return {"item_id": payload.item_id, "retired": True,
                     "already_retired": True}
+        if not row.get("item_type"):
+            # An old row with an encrypted or missing type cannot be safely
+            # classified as an ordinary saved item on the server.
+            raise HTTPException(status_code=409,
+                                detail="legacy_item_type_unclassified")
+        # These old rows also have a dedicated wallet-backup reader. Require
+        # an explicit second rollout switch so generic saved-item retirement
+        # cannot strand a seed phrase, private key, or recovery phrase before
+        # the owner has verified its separate MVK-encrypted backup copy.
+        if row.get("item_type") in SENSITIVE_WALLET_BACKUP_TYPES:
+            _require_flag("VAULTAI_ZK_SENSITIVE_WALLET_BACKUP_ITEM_RETIRE_ENABLED")
         if row.get("encrypted_data") is None or not _item_v2_complete(row):
             raise HTTPException(status_code=409, detail="item_not_ready")
         digest = _item_digest(row)
