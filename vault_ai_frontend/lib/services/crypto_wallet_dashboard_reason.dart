@@ -223,7 +223,32 @@ Future<DashboardAssetLiveState> loadAssetWalletState({
       final identity = await privateWallet
           .findVerified(privateWalletSlot)
           .timeout(receiveTimeout);
-      if (identity == null) return const DashboardAssetLiveState.noWallet();
+      if (identity == null) {
+        // A missing private copy is not proof that no older wallet exists.
+        // This metadata-only Receive probe carries no PIN or secret and is
+        // used solely to show an upgrade-required state. Never feed its
+        // address into the balance or Send path.
+        final older = await apiClient.getCryptoWalletReceiveNetwork(
+          network: network,
+          asset: asset,
+          authToken: authToken,
+        ).timeout(receiveTimeout);
+        if (!privateWallet.accessIsCurrent() ||
+            (responseIsCurrent != null && !responseIsCurrent())) {
+          return const DashboardAssetLiveState.reason(
+            reason: 'vault_access_changed',
+          );
+        }
+        final olderAddress = older['publicAddress'];
+        if (older['wallet_engine'] == 'receive_ready' &&
+            olderAddress is String && olderAddress.isNotEmpty) {
+          return DashboardAssetLiveState.reason(
+            reason: 'private_wallet_requires_upgrade',
+            publicAddress: olderAddress,
+          );
+        }
+        return const DashboardAssetLiveState.noWallet();
+      }
       await privateWallet.readSigningSecret(identity).timeout(receiveTimeout);
       if (!privateWallet.accessIsCurrent() ||
           (responseIsCurrent != null && !responseIsCurrent())) {

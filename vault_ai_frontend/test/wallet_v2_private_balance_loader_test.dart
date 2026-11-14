@@ -53,6 +53,7 @@ class _BalanceApi extends VaultAIClient {
   int balanceCalls = 0;
   String? requestedAddress;
   Map<String, dynamic> balanceOverride = const {};
+  Map<String, dynamic> receiveResponse = const {'wallet_engine': 'no_account'};
 
   @override
   Future<Map<String, dynamic>> getCryptoWalletReceiveNetwork({
@@ -61,7 +62,7 @@ class _BalanceApi extends VaultAIClient {
     required String authToken,
   }) async {
     receiveCalls++;
-    throw StateError('Older receive row must not be used');
+    return receiveResponse;
   }
 
   @override
@@ -194,11 +195,26 @@ void main() {
     expect(wallet.secretReads, 1);
   });
 
-  test('missing V2 record does not fall back to older receive', () async {
+  test('missing V2 and older records shows no wallet without a balance', () async {
     final api = _BalanceApi();
     final result = await _load(api, _PrivateWallet(exists: false));
     expect(result.kind, DashboardAssetLiveStateKind.noWallet);
-    expect(api.receiveCalls, 0);
+    expect(api.receiveCalls, 1);
+    expect(api.balanceCalls, 0);
+  });
+
+  test('older wallet metadata is hidden until its private copy exists',
+      () async {
+    final api = _BalanceApi()
+      ..receiveResponse = const {
+        'wallet_engine': 'receive_ready',
+        'publicAddress': _address,
+      };
+    final result = await _load(api, _PrivateWallet(exists: false));
+    expect(result.kind, DashboardAssetLiveStateKind.reason);
+    expect(result.backendReason, 'private_wallet_requires_upgrade');
+    expect(result.publicAddress, _address);
+    expect(api.receiveCalls, 1);
     expect(api.balanceCalls, 0);
   });
 
