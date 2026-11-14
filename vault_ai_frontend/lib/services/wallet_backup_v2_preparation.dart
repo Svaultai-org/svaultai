@@ -81,11 +81,21 @@ class WalletBackupV2PreparationResult {
   /// These digests stay only in this unlocked owner session.
   final Map<int, String> verifiedLegacySources;
 
+  /// Only opaque copy identities and ciphertext digests persist between
+  /// owner passes. The final pass reopens each copy before old bytes retire.
+  final Map<int, ({
+    String recordId,
+    String secretType,
+    String sourceSnapshot,
+    String ciphertextDigest,
+  })> verifiedBackups;
+
   const WalletBackupV2PreparationResult({
     required this.inspected,
     required this.created,
     required this.verified,
     this.verifiedLegacySources = const {},
+    this.verifiedBackups = const {},
   });
 }
 
@@ -156,7 +166,7 @@ class WalletBackupV2Preparation {
     return base64Url.encode(digest.bytes).replaceAll('=', '');
   }
 
-  Future<void> _verifyReadback({
+  Future<String> _verifyReadback({
     required String recordId,
     required String secretType,
     required int itemId,
@@ -191,6 +201,7 @@ class WalletBackupV2Preparation {
           jsonEncode(decoded['legacy_record']) != jsonEncode(legacyRecord)) {
         throw const FormatException('Wallet backup readback mismatch');
       }
+      return encoded;
     } catch (_) {
       throw const FormatException('Wallet backup readback mismatch');
     }
@@ -230,6 +241,12 @@ class WalletBackupV2Preparation {
     var created = 0;
     var verified = 0;
     final verifiedSources = <int, String>{};
+    final verifiedBackups = <int, ({
+      String recordId,
+      String secretType,
+      String sourceSnapshot,
+      String ciphertextDigest,
+    })>{};
     for (final row in inventory) {
       final itemType = row['item_type'];
       final secretType = _secretTypeForItem[itemType];
@@ -259,8 +276,9 @@ class WalletBackupV2Preparation {
           secretType);
       _checkAccess();
       final recordId = await _recordId(itemId, source.sourceSnapshot);
+      late final String verifiedCiphertext;
       if (existingIds.contains(recordId)) {
-        await _verifyReadback(
+        verifiedCiphertext = await _verifyReadback(
           recordId: recordId,
           secretType: secretType,
           itemId: itemId,
@@ -279,6 +297,7 @@ class WalletBackupV2Preparation {
         _checkAccess();
         var stageAcknowledged = false;
         var readbackVerified = false;
+        String? recoveredCiphertext;
         try {
           final saved = await post('/vault/wallet-backup-v2', {
             'backup_record_id': recordId,
@@ -295,7 +314,7 @@ class WalletBackupV2Preparation {
         } catch (_) {
           // A lost response or competing retry may already have created the
           // keyed ID. Only an exact local readback can count it as prepared.
-          await _verifyReadback(
+          recoveredCiphertext = await _verifyReadback(
             recordId: recordId,
             secretType: secretType,
             itemId: itemId,
@@ -305,7 +324,7 @@ class WalletBackupV2Preparation {
           readbackVerified = true;
         }
         if (!readbackVerified) {
-          await _verifyReadback(
+          verifiedCiphertext = await _verifyReadback(
             recordId: recordId,
             secretType: secretType,
             itemId: itemId,
@@ -313,6 +332,8 @@ class WalletBackupV2Preparation {
             legacyRecord: legacyRecord,
             expectedCiphertext: ciphertext,
           );
+        } else {
+          verifiedCiphertext = recoveredCiphertext!;
         }
         if (stageAcknowledged) created++;
         existingIds.add(recordId);
@@ -340,6 +361,14 @@ class WalletBackupV2Preparation {
         }
       }
       verifiedSources[itemId] = await _stableLegacySourceDigest(itemId, still);
+      final ciphertextHash = await Sha256().hash(utf8.encode(verifiedCiphertext));
+      _checkAccess();
+      verifiedBackups[itemId] = (
+        recordId: recordId,
+        secretType: secretType,
+        sourceSnapshot: source.sourceSnapshot,
+        ciphertextDigest: base64Url.encode(ciphertextHash.bytes).replaceAll('=', ''),
+      );
       verified++;
     }
     return WalletBackupV2PreparationResult(
@@ -347,6 +376,7 @@ class WalletBackupV2Preparation {
       created: created,
       verified: verified,
       verifiedLegacySources: Map<int, String>.unmodifiable(verifiedSources),
+      verifiedBackups: Map.unmodifiable(verifiedBackups),
     );
   }
 
@@ -359,7 +389,8 @@ class WalletBackupV2Preparation {
   ) async {
     _checkAccess();
     if (prepared.inspected != prepared.verified ||
-        prepared.verifiedLegacySources.length != prepared.verified) {
+        prepared.verifiedLegacySources.length != prepared.verified ||
+        prepared.verifiedBackups.length != prepared.verified) {
       throw const FormatException('Wallet backup preparation incomplete');
     }
     final inventory = await export.listItemsBounded(maxRecords: 5000);
@@ -388,6 +419,30 @@ class WalletBackupV2Preparation {
           await _stableLegacySourceDigest(itemId, source) !=
               prepared.verifiedLegacySources[itemId]) {
         throw const FormatException('Older wallet backup source changed');
+      }
+      final copy = prepared.verifiedBackups[itemId];
+      if (copy == null || copy.secretType != _secretTypeForItem[type] ||
+          copy.recordId != await _recordId(itemId, copy.sourceSnapshot)) {
+        throw const FormatException('Wallet backup copy changed');
+      }
+      final legacyRecord = _validatedLegacyBackup(
+        await legacyCodec.decodeLegacyItem(source.ciphertext),
+        type as String,
+        copy.secretType,
+      );
+      _checkAccess();
+      final ciphertext = await _verifyReadback(
+        recordId: copy.recordId,
+        secretType: copy.secretType,
+        itemId: itemId,
+        sourceSnapshot: copy.sourceSnapshot,
+        legacyRecord: legacyRecord,
+      );
+      final hash = await Sha256().hash(utf8.encode(ciphertext));
+      _checkAccess();
+      if (base64Url.encode(hash.bytes).replaceAll('=', '') !=
+          copy.ciphertextDigest) {
+        throw const FormatException('Wallet backup copy changed');
       }
     }
     if (seen.length != prepared.verifiedLegacySources.length) {

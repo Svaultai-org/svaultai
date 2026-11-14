@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:cryptography/cryptography.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -230,6 +231,49 @@ void main() {
     );
     await setup.preparation.verifyPreparedSourcesUnchanged(prepared);
     expect(setup.server.writes, hasLength(1));
+  });
+
+  test('final retirement pass reopens the exact backup copy', () async {
+    final setup = await _setup();
+    final prepared = await setup.preparation.prepareAll(
+      bindForRetirement: true,
+    );
+    final id = setup.server.writes.single['backup_record_id'] as String;
+    expect(prepared.verifiedBackups.keys, {42});
+    expect(prepared.verifiedBackups[42].toString(), isNot(contains(_secret)));
+    setup.server.reads.clear();
+    await setup.preparation.verifyPreparedSourcesUnchanged(prepared);
+    expect(setup.server.reads, contains('/vault/wallet-backup-v2/$id'));
+
+    // An unchanged old source is insufficient if the dedicated copy changes.
+    setup.server.tamperReadback = true;
+    await expectLater(
+      setup.preparation.verifyPreparedSourcesUnchanged(prepared),
+      throwsFormatException,
+    );
+    setup.server.tamperReadback = false;
+    final original = setup.server.rows[id]!['payload_ciphertext'] as String;
+    final key = await VaultKeyHierarchy(setup.preparation.mvk)
+        .walletBackupWrapKey();
+    final plaintext = await aesGcmUnwrap(
+      key,
+      Uint8List.fromList(base64Url.decode(base64Url.normalize(original))),
+    );
+    final samePayloadWithNewNonce = base64Url
+        .encode(await aesGcmWrap(key, plaintext))
+        .replaceAll('=', '');
+    expect(samePayloadWithNewNonce, isNot(original));
+    setup.server.rows[id]!['payload_ciphertext'] = samePayloadWithNewNonce;
+    await expectLater(
+      setup.preparation.verifyPreparedSourcesUnchanged(prepared),
+      throwsFormatException,
+    );
+    setup.server.rows.remove(id);
+    await expectLater(
+      setup.preparation.verifyPreparedSourcesUnchanged(prepared),
+      throwsStateError,
+    );
+    expect(setup.export.source.sourceSnapshot, _snapshotA);
   });
 
   test('changed old backup or label stops conversion before retirement',
