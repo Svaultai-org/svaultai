@@ -409,6 +409,9 @@ class _CryptoWalletEnginePageState extends State<CryptoWalletEnginePage> {
   }
 
   final AssetLiveStore _liveStore = AssetLiveStore.instance;
+  final Map<String, DashboardAssetLiveState> _privateLiveStates = {};
+  final Map<String, int> _privateLiveSeq = {};
+  int _liveSessionEpoch = 0;
   final CryptoWalletMainnetSendApprovalSession _mainnetSendApprovalSession =
       CryptoWalletMainnetSendApprovalSession();
 
@@ -418,19 +421,36 @@ class _CryptoWalletEnginePageState extends State<CryptoWalletEnginePage> {
   @override
   void initState() {
     super.initState();
+    if (widget.walletV2 != null) _liveStore.clear();
     _liveStore.addListener(_onLiveStoreChanged);
+    widget.walletAccessChanges?.addListener(_onWalletAccessChanged);
     _loadFeatures();
   }
 
   @override
   void didUpdateWidget(covariant CryptoWalletEnginePage oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.walletAccessChanges != widget.walletAccessChanges) {
+      oldWidget.walletAccessChanges?.removeListener(_onWalletAccessChanged);
+      widget.walletAccessChanges?.addListener(_onWalletAccessChanged);
+    }
+    // The app creates another V2 client on ordinary rebuilds. Its old client
+    // remains current for the same vault, but becomes invalid on vault switch.
+    final oldWallet = oldWidget.walletV2;
+    final newWallet = widget.walletV2;
+    final privateSessionChanged = !identical(oldWallet, newWallet) &&
+        !(oldWallet != null && newWallet != null &&
+            oldWallet.accessIsCurrent() && newWallet.accessIsCurrent());
     if (oldWidget.authToken != widget.authToken ||
-        oldWidget.apiClient != widget.apiClient) {
-      setState(() {
-        _features = null;
-        _liveStore.clear();
-      });
+        oldWidget.apiClient != widget.apiClient ||
+        privateSessionChanged ||
+        oldWidget.walletAccessChanges != widget.walletAccessChanges) {
+      _liveSessionEpoch++;
+      _privateLiveStates.clear();
+      _privateLiveSeq.clear();
+      _features = null;
+      _mainnetSendApprovalSession.clear();
+      _liveStore.clear();
       _loadFeatures();
     }
   }
@@ -438,16 +458,45 @@ class _CryptoWalletEnginePageState extends State<CryptoWalletEnginePage> {
   @override
   void dispose() {
     _mainnetSendApprovalSession.clear();
+    widget.walletAccessChanges?.removeListener(_onWalletAccessChanged);
     _liveStore.removeListener(_onLiveStoreChanged);
+    _privateLiveStates.clear();
+    _privateLiveSeq.clear();
     super.dispose();
   }
 
   void _onLiveStoreChanged() {
-    if (mounted) setState(() {});
+    if (mounted && widget.walletV2 == null) setState(() {});
+  }
+
+  void _onWalletAccessChanged() {
+    if (widget.walletV2 == null || widget.walletV2!.accessIsCurrent()) {
+      return;
+    }
+    _liveSessionEpoch++;
+    _privateLiveSeq.clear();
+    final hadPrivateState = _privateLiveStates.isNotEmpty;
+    _privateLiveStates.clear();
+    _mainnetSendApprovalSession.clear();
+    if (mounted && (hadPrivateState || _features != null)) {
+      setState(() => _features = null);
+    }
   }
 
   Map<String, DashboardAssetLiveState> get _liveAssetState =>
-      _liveStore.statesSnapshot;
+      widget.walletV2 == null
+          ? _liveStore.statesSnapshot
+          : widget.walletV2!.accessIsCurrent()
+              ? Map<String, DashboardAssetLiveState>.unmodifiable(
+                  _privateLiveStates)
+              : const <String, DashboardAssetLiveState>{};
+
+  bool _privateAccessMatches(WalletV2ActiveClient? captured) {
+    final active = widget.walletV2;
+    if (captured == null) return active == null;
+    return active != null && captured.accessIsCurrent() &&
+        active.accessIsCurrent();
+  }
 
   void _cvLog(String message) {
     if (!kDebugMode) return;
@@ -455,17 +504,25 @@ class _CryptoWalletEnginePageState extends State<CryptoWalletEnginePage> {
   }
 
   Future<void> _loadFeatures() async {
-    if (widget.apiClient == null || widget.authToken == null) {
+    final client = widget.apiClient;
+    final token = widget.authToken;
+    final privateWallet = widget.walletV2;
+    final epoch = _liveSessionEpoch;
+    if (client == null || token == null ||
+        (privateWallet != null && !privateWallet.accessIsCurrent())) {
       _cvLog('features_skip apiClient_null='
-          '${widget.apiClient == null} '
-          'authToken_null=${widget.authToken == null}');
+          '${client == null} '
+          'authToken_null=${token == null}');
       return;
     }
+    bool responseIsCurrent() => mounted && epoch == _liveSessionEpoch &&
+        identical(widget.apiClient, client) && widget.authToken == token &&
+        _privateAccessMatches(privateWallet);
     try {
-      final body = await widget.apiClient!.getCryptoWalletFeatures(
-        authToken: widget.authToken!,
+      final body = await client.getCryptoWalletFeatures(
+        authToken: token,
       );
-      if (!mounted) return;
+      if (!responseIsCurrent()) return;
       setState(() {
         _features = CryptoWalletFeatures.fromBackend(body);
       });
@@ -484,17 +541,17 @@ class _CryptoWalletEnginePageState extends State<CryptoWalletEnginePage> {
         'tron=${f.tronEnabled} xmr=${f.xmrEnabled}',
       );
 
-      _fanOutInitialLiveRefresh();
+      _fanOutInitialLiveRefresh(epoch);
     } catch (e) {
       _cvLog('features_failed error=${e.runtimeType}');
-      if (!mounted) return;
+      if (!responseIsCurrent()) return;
       setState(() {
         _features = null;
       });
     }
   }
 
-  Future<void> _fanOutInitialLiveRefresh() async {
+  Future<void> _fanOutInitialLiveRefresh(int epoch) async {
     final f = _features;
     if (f == null) {
       _cvLog('fanout_skip features_null=true');
@@ -506,20 +563,27 @@ class _CryptoWalletEnginePageState extends State<CryptoWalletEnginePage> {
         'assets=$assets');
 
     for (final asset in assets) {
-      if (!mounted) return;
+      if (!mounted || epoch != _liveSessionEpoch) return;
       await _refreshLiveAssetState(asset);
     }
     _cvLog('fanout_done assets=$assets');
   }
 
   Future<void> _refreshLiveAssetState(String asset) async {
-    if (widget.apiClient == null || widget.authToken == null) {
+    final client = widget.apiClient;
+    final token = widget.authToken;
+    final privateWallet = widget.walletV2;
+    final epoch = _liveSessionEpoch;
+    if (client == null || token == null) {
       _cvLog('refresh_skip asset=$asset apiClient_null='
-          '${widget.apiClient == null} '
-          'authToken_null=${widget.authToken == null}');
+          '${client == null} '
+          'authToken_null=${token == null}');
       return;
     }
-    if (!mounted) return;
+    bool responseIsCurrent() => mounted && epoch == _liveSessionEpoch &&
+        identical(widget.apiClient, client) && widget.authToken == token &&
+        _privateAccessMatches(privateWallet);
+    if (!responseIsCurrent()) return;
 
     final routeNetwork = networkForAssetRoute(
       asset: asset,
@@ -527,32 +591,56 @@ class _CryptoWalletEnginePageState extends State<CryptoWalletEnginePage> {
       effectiveMainnetNetwork: _effectiveNetwork,
     );
 
-    final seq = _liveStore.claimSeq(asset);
-    _liveStore.applyState(
-      source: 'dashboard',
-      asset: asset,
-      seq: seq,
-      state: const DashboardAssetLiveState.loading(),
-      network: routeNetwork,
-    );
+    final privateSlot = privateWallet == null
+        ? null
+        : routeNetwork == 'solana_mainnet' && asset == 'SOL'
+            ? const WalletV2AccountSlot('solana', 'solana_mainnet', 'SOL')
+            : routeNetwork == 'tron_mainnet' && asset == 'USDT_TRC20'
+                ? const WalletV2AccountSlot('tron', 'tron_mainnet', 'USDT_TRC20')
+                : routeNetwork == 'monero_mainnet' && asset == 'XMR'
+                    ? const WalletV2AccountSlot('monero', 'monero_mainnet', 'XMR')
+                    : WalletV2AccountSlot('evm', routeNetwork, 'ETH');
+    final seq = privateWallet == null
+        ? _liveStore.claimSeq(asset)
+        : (_privateLiveSeq[asset] ?? 0) + 1;
+    if (privateWallet == null) {
+      _liveStore.applyState(
+        source: 'dashboard',
+        asset: asset,
+        seq: seq,
+        state: const DashboardAssetLiveState.loading(),
+        network: routeNetwork,
+      );
+    } else {
+      _privateLiveSeq[asset] = seq;
+      setState(() => _privateLiveStates[asset] =
+          const DashboardAssetLiveState.loading());
+    }
     _cvLog('refresh_started asset=$asset network=$routeNetwork '
         'seq=$seq');
 
     final result = await loadAssetWalletState(
-      apiClient: widget.apiClient!,
-      authToken: widget.authToken!,
+      apiClient: client,
+      authToken: token,
       network: routeNetwork,
       asset: asset,
+      privateWallet: privateWallet,
+      privateWalletSlot: privateSlot,
+      responseIsCurrent: responseIsCurrent,
     );
-    if (!mounted) return;
+    if (!responseIsCurrent()) return;
 
-    _liveStore.applyState(
-      source: 'dashboard',
-      asset: asset,
-      seq: seq,
-      state: result,
-      network: routeNetwork,
-    );
+    if (privateWallet == null) {
+      _liveStore.applyState(
+        source: 'dashboard',
+        asset: asset,
+        seq: seq,
+        state: result,
+        network: routeNetwork,
+      );
+    } else if (_privateLiveSeq[asset] == seq) {
+      setState(() => _privateLiveStates[asset] = result);
+    }
     _cvLog('refresh_done asset=$asset kind=${result.kind.name} seq=$seq');
   }
 

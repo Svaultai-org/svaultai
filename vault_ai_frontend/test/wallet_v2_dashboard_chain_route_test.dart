@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:vault_ai_frontend/api_client.dart';
 import 'package:vault_ai_frontend/l10n/app_localizations.dart';
 import 'package:vault_ai_frontend/services/asset_live_store.dart';
+import 'package:vault_ai_frontend/services/crypto_wallet_dashboard_reason.dart';
 import 'package:vault_ai_frontend/services/crypto_wallet_features.dart';
 import 'package:vault_ai_frontend/services/wallet_v2_active_client.dart';
 import 'package:vault_ai_frontend/services/wallet_v2_migration.dart';
@@ -22,6 +23,9 @@ class _ChainApi extends VaultAIClient {
   final String address;
   final List<String> receiveCalls = [];
   final List<String> balanceCalls = [];
+  final List<String> balanceAddresses = [];
+  final Map<String, String> amountByAddress = {};
+  Future<void> Function(String address)? beforeBalanceReturn;
   Map<String, dynamic>? trxOverride;
   Map<String, dynamic>? chainOverride;
   bool failChainBalance = false;
@@ -94,7 +98,7 @@ class _ChainApi extends VaultAIClient {
       'asset': asset,
       'network': network,
       'publicAddress': address,
-      'availableAmount': '10',
+      'availableAmount': amountByAddress[address] ?? '10',
       'availableBaseUnits': '10000000000',
       'unit': asset == 'SOL' ? 'SOL' : 'USDT',
       if (asset == 'SOL') 'lamports': '10000000000',
@@ -106,6 +110,9 @@ class _ChainApi extends VaultAIClient {
     }
     if (asset == 'TRX' && trxOverride != null) {
       body.addAll(trxOverride!);
+    }
+    if (beforeBalanceReturn != null) {
+      await beforeBalanceReturn!(address);
     }
     return body;
   }
@@ -122,6 +129,10 @@ class _ChainApi extends VaultAIClient {
     broadcastCalls++;
     throw StateError('No transaction may be broadcast in this test');
   }
+}
+
+class _AccessSignal extends ChangeNotifier {
+  void fire() => notifyListeners();
 }
 
 class _RouteWalletV2Client extends WalletV2ActiveClient {
@@ -185,6 +196,7 @@ Future<void> _pumpDashboard(
   required _ChainApi api,
   WalletV2ActiveClient? walletV2,
   bool walletV2SendEnabled = true,
+  bool clearSharedStore = true,
   Future<int> Function()? upgradeLegacyWallets,
   Future<int> Function()? finishLegacyWallets,
 }) async {
@@ -192,7 +204,7 @@ Future<void> _pumpDashboard(
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
-  AssetLiveStore.instance.clear();
+  if (clearSharedStore) AssetLiveStore.instance.clear();
   addTearDown(AssetLiveStore.instance.clear);
   await tester.pumpWidget(
     MaterialApp(
@@ -221,6 +233,221 @@ Future<void> _pumpDashboard(
 }
 
 void main() {
+  testWidgets('private dashboard balance never enters the shared asset store',
+      (tester) async {
+    final api = _ChainApi('SOL', 'private-sol-address');
+    final store = AssetLiveStore.instance;
+    store.clear();
+    store.applyState(
+      source: 'previous-vault',
+      asset: 'SOL',
+      seq: store.claimSeq('SOL'),
+      state: const DashboardAssetLiveState.available(
+        amount: '999', unit: 'SOL', publicAddress: 'previous-vault-address',
+      ),
+    );
+    await _pumpDashboard(
+      tester,
+      api: api,
+      walletV2: _walletV2('SOL', api.address),
+      clearSharedStore: false,
+    );
+    final balance = find.byKey(
+        const Key('crypto_wallet_engine_card_balance_value_SOL'));
+    expect(tester.widget<Text>(balance).data, '10 SOL');
+    expect(AssetLiveStore.instance.statesSnapshot, isEmpty);
+    expect(find.text('999 SOL'), findsNothing);
+    expect(api.receiveCalls, isEmpty);
+  });
+
+  testWidgets('legacy dashboard keeps its existing shared-store behavior',
+      (tester) async {
+    final api = _ChainApi('SOL', 'legacy-sol-address');
+    await _pumpDashboard(tester, api: api);
+    expect(AssetLiveStore.instance.getState('SOL')?.publicAddress,
+        api.address);
+    expect(api.receiveCalls, contains('solana_mainnet/SOL'));
+  });
+
+  testWidgets('changing V2 client clears a loaded balance with the same token',
+      (tester) async {
+    const firstAddress = 'first-private-sol-address';
+    const secondAddress = 'second-private-sol-address';
+    final api = _ChainApi('SOL', firstAddress)
+      ..amountByAddress.addAll({
+        firstAddress: '11',
+        secondAddress: '22',
+      });
+    final secondBalanceGate = Completer<void>();
+    api.beforeBalanceReturn = (address) => address == secondAddress
+        ? secondBalanceGate.future
+        : Future<void>.value();
+    AssetLiveStore.instance.clear();
+    addTearDown(AssetLiveStore.instance.clear);
+    tester.view.physicalSize = const Size(1200, 2400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    var firstVaultCurrent = true;
+
+    Widget dashboard(WalletV2ActiveClient wallet) => MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: CryptoWalletEnginePage(
+              authToken: 'same-synthetic-token',
+              apiClient: api,
+              walletV2: wallet,
+            ),
+          ),
+        );
+
+    await tester.pumpWidget(dashboard(_walletV2(
+      'SOL', firstAddress, accessIsCurrent: () => firstVaultCurrent,
+    )));
+    await tester.pumpAndSettle();
+    final balance = find.byKey(
+        const Key('crypto_wallet_engine_card_balance_value_SOL'));
+    expect(tester.widget<Text>(balance).data, '11 SOL');
+
+    final firstBalanceCalls = api.balanceCalls.length;
+    await tester.pumpWidget(dashboard(_walletV2(
+      'SOL', firstAddress, accessIsCurrent: () => firstVaultCurrent,
+    )));
+    await tester.pumpAndSettle();
+    expect(tester.widget<Text>(balance).data, '11 SOL');
+    expect(api.balanceCalls.length, firstBalanceCalls,
+        reason: 'A new client for the same live vault keeps its state');
+
+    firstVaultCurrent = false;
+    await tester.pumpWidget(dashboard(_walletV2('SOL', secondAddress)));
+    await tester.pumpAndSettle();
+    expect(api.balanceAddresses, contains(secondAddress));
+    expect(balance, findsNothing);
+    expect(find.text('11 SOL'), findsNothing);
+    expect(AssetLiveStore.instance.statesSnapshot, isEmpty);
+
+    secondBalanceGate.complete();
+    await tester.pumpAndSettle();
+    expect(tester.widget<Text>(balance).data, '22 SOL');
+    expect(AssetLiveStore.instance.statesSnapshot, isEmpty);
+  });
+
+  testWidgets('private dashboard rejects a prior vault late balance reply',
+      (tester) async {
+    const firstAddress = 'first-private-sol-address';
+    const secondAddress = 'second-private-sol-address';
+    final api = _ChainApi('SOL', firstAddress)
+      ..amountByAddress.addAll({
+        firstAddress: '11',
+        secondAddress: '22',
+      });
+    final firstBalanceGate = Completer<void>();
+    api.beforeBalanceReturn = (address) => address == firstAddress
+        ? firstBalanceGate.future
+        : Future<void>.value();
+    final accessChanges = _AccessSignal();
+    addTearDown(accessChanges.dispose);
+    AssetLiveStore.instance.clear();
+    addTearDown(AssetLiveStore.instance.clear);
+    tester.view.physicalSize = const Size(1200, 2400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    var firstVaultCurrent = true;
+
+    Widget dashboard(WalletV2ActiveClient wallet) => MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: CryptoWalletEnginePage(
+              authToken: 'same-synthetic-token',
+              apiClient: api,
+              walletV2: wallet,
+              walletAccessChanges: accessChanges,
+            ),
+          ),
+        );
+
+    await tester.pumpWidget(dashboard(_walletV2(
+      'SOL', firstAddress, accessIsCurrent: () => firstVaultCurrent,
+    )));
+    await tester.pumpAndSettle();
+    expect(api.balanceAddresses, contains(firstAddress));
+    expect(AssetLiveStore.instance.statesSnapshot, isEmpty);
+
+    firstVaultCurrent = false;
+    accessChanges.fire();
+    await tester.pump();
+    expect(find.byKey(
+        const Key('crypto_wallet_engine_card_balance_value_SOL')),
+        findsNothing);
+    await tester.pumpWidget(dashboard(_walletV2('SOL', secondAddress)));
+    await tester.pumpAndSettle();
+    final balance = find.byKey(
+        const Key('crypto_wallet_engine_card_balance_value_SOL'));
+    expect(tester.widget<Text>(balance).data, '22 SOL');
+    expect(AssetLiveStore.instance.statesSnapshot, isEmpty);
+
+    firstBalanceGate.complete();
+    await tester.pumpAndSettle();
+    expect(tester.widget<Text>(balance).data, '22 SOL');
+    expect(AssetLiveStore.instance.statesSnapshot, isEmpty);
+    expect(api.receiveCalls, isEmpty);
+  });
+
+  testWidgets('wallet preparation is available in legacy read mode',
+      (tester) async {
+    final api = _ChainApi('SOL', 'synthetic-SOL-address');
+    var calls = 0;
+    await _pumpDashboard(
+      tester,
+      api: api,
+      walletV2: null,
+      walletUpgradeAccessIsCurrent: () => true,
+      upgradeLegacyWallets: () async {
+        calls++;
+        return 1;
+      },
+    );
+    final button =
+        find.byKey(const Key('crypto_wallet_engine_upgrade_wallets_btn'));
+    expect(button, findsOneWidget);
+    expect(find.byKey(const Key('crypto_wallet_engine_card_send_btn_SOL')),
+        findsOneWidget);
+    await tester.ensureVisible(button);
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    expect(calls, 1);
+    expect(
+        find.text(
+            'Verified encrypted copies of 1 older wallet. Your originals remain available.'),
+        findsOneWidget);
+    expect(api.broadcastCalls, 0);
+  });
+
+  testWidgets('wallet preparation refuses an expired vault session',
+      (tester) async {
+    final api = _ChainApi('SOL', 'synthetic-SOL-address');
+    var calls = 0;
+    await _pumpDashboard(
+      tester,
+      api: api,
+      walletUpgradeAccessIsCurrent: () => false,
+      upgradeLegacyWallets: () async {
+        calls++;
+        return 1;
+      },
+    );
+    final button =
+        find.byKey(const Key('crypto_wallet_engine_upgrade_wallets_btn'));
+    await tester.ensureVisible(button);
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    expect(calls, 0);
+    expect(api.broadcastCalls, 0);
+  });
+
   testWidgets('private wallet preparation starts once and reports copies',
       (tester) async {
     final api = _ChainApi('SOL', 'synthetic-SOL-address');
@@ -299,8 +526,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(panelType), findsOneWidget);
       expect(find.byType(CryptoWalletEngineSendPanel), findsNothing);
-      expect(api.receiveCalls, contains('$network/$asset'));
-      expect(api.receiveCalls, isNot(contains('$network/ETH')));
+      expect(api.receiveCalls, isEmpty,
+          reason: 'A private wallet never needs the older receive row');
       if (solana) {
         final panel = tester.widget<CryptoWalletEngineSolanaSendPanel>(
           find.byType(CryptoWalletEngineSolanaSendPanel),
@@ -439,7 +666,7 @@ void main() {
       expect(api.broadcastCalls, 0);
     });
 
-    testWidgets('$asset asset detail hides unmigrated address and Copy', (
+    testWidgets('$asset asset detail hides an absent V2 address and Copy', (
       tester,
     ) async {
       final api = _ChainApi(asset, 'legacy-$asset-address');
@@ -455,12 +682,6 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(
-        find.byKey(
-          const Key('crypto_wallet_engine_asset_detail_address_unverified'),
-        ),
-        findsOneWidget,
-      );
       expect(find.textContaining(api.address), findsNothing);
       expect(
         find.byKey(const Key('crypto_wallet_engine_asset_detail_address_text')),
