@@ -81,8 +81,10 @@ class _BalanceApi extends VaultAIClient {
       'publicAddress': address,
       'balanceStatus': 'available',
       'availableAmount': '2.5',
-      'unit': 'ETH',
-      'spendableBalanceWei': '2500000000000000000',
+      'unit': asset == 'ETH' ? 'ETH' : 'USDT',
+      if (asset == 'ETH')
+        'spendableBalanceWei': '2500000000000000000',
+      if (asset != 'ETH') 'spendableBalanceBaseUnits': '2500000',
       ...balanceOverride,
     };
   }
@@ -102,6 +104,40 @@ Future<DashboardAssetLiveState> _load(
     );
 
 void main() {
+  testWidgets('private token detail gets fresh token and gas balances',
+      (tester) async {
+    final api = _BalanceApi();
+    await tester.pumpWidget(MaterialApp(
+      home: CryptoWalletEngineAssetDetailPage(
+        asset: 'USDT_ERC20',
+        network: 'ethereum_mainnet',
+        authToken: 'synthetic-session',
+        apiClient: api,
+        walletV2: _PrivateWallet(),
+        walletV2SendEnabled: true,
+        verifyPin: (_) async => true,
+      ),
+    ));
+    await tester.pumpAndSettle();
+    final send = find.byKey(
+      const Key('crypto_wallet_engine_asset_detail_send_btn'),
+    );
+    await tester.ensureVisible(send);
+    await tester.tap(send);
+    await tester.pumpAndSettle();
+    final panel = tester.widget<CryptoWalletEngineSendPanel>(
+      find.byType(CryptoWalletEngineSendPanel),
+    );
+    expect(panel.fromAddress, _address);
+    expect(await panel.fetchAvailableBalanceWei!(), BigInt.from(2500000));
+    expect(await panel.fetchEthBalanceWei!(),
+        BigInt.parse('2500000000000000000'));
+    api.balanceOverride = {'networkId': 'ethereum_sepolia'};
+    expect(await panel.fetchAvailableBalanceWei!(), isNull);
+    expect(await panel.fetchEthBalanceWei!(), isNull);
+    expect(api.receiveCalls, 0);
+  });
+
   testWidgets('private asset detail shows and sends from V2-only account',
       (tester) async {
     AssetLiveStore.instance.clear();
@@ -135,6 +171,15 @@ void main() {
     );
     expect(panel.fromAddress, _address);
     expect(api.receiveCalls, 0);
+    expect(await panel.fetchAvailableBalanceWei!(),
+        BigInt.parse('2500000000000000000'));
+    api.balanceOverride = {'spendableBalanceWei': '1000000000000000000'};
+    expect(await panel.fetchAvailableBalanceWei!(),
+        BigInt.parse('1000000000000000000'));
+    api.balanceOverride = {
+      'publicAddress': '0x0000000000000000000000000000000000000000',
+    };
+    expect(await panel.fetchAvailableBalanceWei!(), isNull);
   });
 
   test('V2-only wallet balance uses exact locally opened address', () async {

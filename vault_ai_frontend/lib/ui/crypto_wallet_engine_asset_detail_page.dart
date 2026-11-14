@@ -912,21 +912,37 @@ class _CryptoWalletEngineAssetDetailPageState
   Future<void> _loadRawBalanceIntegers(String address) async {
     if (!_registeredAccessCurrent) return;
     final accessGeneration = _registeredAccessGeneration;
+    final privateWalletAtStart = widget.walletV2;
     final api = widget.apiClient;
     final token = widget.authToken;
     if (api == null || token == null || token.isEmpty) return;
     if (widget.network == null && widget.walletV2 == null) return;
     final asset = widget.asset;
+    final network = widget.effectiveNetwork;
+    if (privateWalletAtStart != null && mounted) {
+      setState(() {
+        _balanceBaseUnits = null;
+        _ethBalanceWei = null;
+      });
+    }
     try {
       final body = await api.getCryptoWalletBalanceNetwork(
-        network: widget.effectiveNetwork,
+        network: network,
         asset: asset,
         authToken: token,
         address: address,
       ).timeout(kAssetDetailBalanceTimeout);
-      if (!_registeredOperationCurrent(accessGeneration)) return;
+      if (!_registeredOperationCurrent(accessGeneration) ||
+          !identical(widget.walletV2, privateWalletAtStart)) {
+        return;
+      }
       final status = (body['balanceStatus'] ?? '').toString();
       if (status != 'available') return;
+      if (privateWalletAtStart != null && !privateWalletBalanceMatches(
+        body, asset: asset, network: network, address: address,
+      )) {
+        return;
+      }
       if (widget.registeredAsset != null &&
           !widget.registeredAsset!.validatesBalance(body, address)) {
         return;
@@ -949,7 +965,10 @@ class _CryptoWalletEngineAssetDetailPageState
         final b = body['baseUnits'] ?? body['availableBaseUnits'];
         if (b != null) primary = BigInt.tryParse(b.toString());
       }
-      if (!_registeredOperationCurrent(accessGeneration)) return;
+      if (!_registeredOperationCurrent(accessGeneration) ||
+          !identical(widget.walletV2, privateWalletAtStart)) {
+        return;
+      }
       setState(() {
         _balanceBaseUnits = primary;
       });
@@ -962,15 +981,21 @@ class _CryptoWalletEngineAssetDetailPageState
       if (_isToken) {
         try {
           final ethBody = await api.getCryptoWalletBalanceNetwork(
-            network: widget.effectiveNetwork,
+            network: network,
             asset: 'ETH',
             authToken: token,
             address: address,
           ).timeout(kAssetDetailBalanceTimeout);
-          if (!_registeredOperationCurrent(accessGeneration)) return;
+          if (!_registeredOperationCurrent(accessGeneration) ||
+              !identical(widget.walletV2, privateWalletAtStart)) {
+            return;
+          }
           final ethStatus =
               (ethBody['balanceStatus'] ?? '').toString();
-          if (ethStatus == 'available') {
+          if (ethStatus == 'available' &&
+              (privateWalletAtStart == null || privateWalletBalanceMatches(
+                ethBody, asset: 'ETH', network: network, address: address,
+              ))) {
             final w = ethBody['spendableBalanceWei'] ??
                 ethBody['confirmedBalanceWei'] ??
                 ethBody['weiAmount'];
@@ -990,14 +1015,21 @@ class _CryptoWalletEngineAssetDetailPageState
         // USDT_TRC20 needs the parent-TRX balance in sun.
         try {
           final trxBody = await api.getCryptoWalletBalanceNetwork(
-            network: widget.effectiveNetwork,
+            network: network,
             asset: 'TRX',
             authToken: token,
             address: address,
           ).timeout(kAssetDetailBalanceTimeout);
+          if (!_registeredOperationCurrent(accessGeneration) ||
+              !identical(widget.walletV2, privateWalletAtStart)) {
+            return;
+          }
           final trxStatus =
               (trxBody['balanceStatus'] ?? '').toString();
-          if (trxStatus == 'available') {
+          if (trxStatus == 'available' &&
+              (privateWalletAtStart == null || privateWalletBalanceMatches(
+                trxBody, asset: 'TRX', network: network, address: address,
+              ))) {
             final sun = trxBody['trxBalanceSun']
                 ?? trxBody['baseUnits']
                 ?? trxBody['availableBaseUnits'];
@@ -1064,6 +1096,62 @@ class _CryptoWalletEngineAssetDetailPageState
         return null;
       }
       return BigInt.tryParse(raw);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<({double amount, BigInt baseUnits})?> _readFreshPrivateEvmBalance({
+    required String asset,
+    required String address,
+    required int accessGeneration,
+  }) async {
+    final privateWallet = widget.walletV2;
+    final api = widget.apiClient;
+    final token = widget.authToken;
+    final network = widget.effectiveNetwork;
+    if (!mounted || privateWallet == null ||
+        !privateWallet.accessIsCurrent() ||
+        !_registeredOperationCurrent(accessGeneration) ||
+        api == null || token == null ||
+        !network.startsWith('ethereum_')) {
+      return null;
+    }
+    try {
+      final body = await api.getCryptoWalletBalanceNetwork(
+        network: network,
+        asset: asset,
+        authToken: token,
+        address: address,
+      ).timeout(kAssetDetailBalanceTimeout);
+      if (!mounted || !identical(widget.walletV2, privateWallet) ||
+          !privateWallet.accessIsCurrent() ||
+          !_registeredOperationCurrent(accessGeneration) ||
+          widget.apiClient != api || widget.authToken != token ||
+          widget.effectiveNetwork != network ||
+          body['balanceStatus'] != 'available' ||
+          !privateWalletBalanceMatches(
+            body, asset: asset, network: network, address: address,
+          )) {
+        return null;
+      }
+      final expectedUnit = asset == 'ETH' ? 'ETH' :
+          erc20AssetSpec(asset)?.symbol;
+      if (expectedUnit == null || body['unit'] != expectedUnit) return null;
+      if (asset != 'ETH' && widget.registeredAsset != null &&
+          !widget.registeredAsset!.validatesBalance(body, address)) {
+        return null;
+      }
+      final amount = double.tryParse('${body['availableAmount']}');
+      final rawBase = asset == 'ETH'
+          ? body['spendableBalanceWei'] ?? body['weiAmount']
+          : body['spendableBalanceBaseUnits'] ?? body['baseUnits'];
+      final baseUnits = BigInt.tryParse('$rawBase');
+      if (amount == null || !amount.isFinite || amount < 0 ||
+          baseUnits == null || baseUnits < BigInt.zero) {
+        return null;
+      }
+      return (amount: amount, baseUnits: baseUnits);
     } catch (_) {
       return null;
     }
@@ -1574,12 +1662,24 @@ class _CryptoWalletEngineAssetDetailPageState
             widget.features?.effectiveMainnetSendEnabled ?? false,
         mainnetSendPaused: widget.features?.mainnetSendPaused ?? false,
         mainnetApprovalSession: _mainnetSendApprovalSession,
-        fetchAvailableBalance: () async {
-          final s = _balance;
-          if (s == null || s.isEmpty) return null;
-          return double.tryParse(s);
-        },
-        fetchAvailableBalanceWei: freshPaxgAuthorization
+        fetchAvailableBalance: useV2
+            ? () async => (await _readFreshPrivateEvmBalance(
+                  asset: widget.asset,
+                  address: reviewedFromAddress,
+                  accessGeneration: accessGeneration,
+                ))?.amount
+            : () async {
+                final s = _balance;
+                if (s == null || s.isEmpty) return null;
+                return double.tryParse(s);
+              },
+        fetchAvailableBalanceWei: useV2
+            ? () async => (await _readFreshPrivateEvmBalance(
+                  asset: widget.asset,
+                  address: reviewedFromAddress,
+                  accessGeneration: accessGeneration,
+                ))?.baseUnits
+            : freshPaxgAuthorization
             ? () => _fetchPaxgSendBalance(
                   address: reviewedFromAddress,
                   accessGeneration: accessGeneration,
@@ -1587,13 +1687,25 @@ class _CryptoWalletEngineAssetDetailPageState
                 )
             : () async => _balanceBaseUnits,
         fetchEthBalance: isToken
-            ? () async {
+            ? useV2
+                ? () async => (await _readFreshPrivateEvmBalance(
+                      asset: 'ETH',
+                      address: reviewedFromAddress,
+                      accessGeneration: accessGeneration,
+                    ))?.amount
+                : () async {
                 final w = _ethBalanceWei;
                 if (w == null) return null;
                 return w / BigInt.from(1000000000000000000);
               }
             : null,
-        fetchEthBalanceWei: freshPaxgAuthorization
+        fetchEthBalanceWei: isToken && useV2
+            ? () async => (await _readFreshPrivateEvmBalance(
+                  asset: 'ETH',
+                  address: reviewedFromAddress,
+                  accessGeneration: accessGeneration,
+                ))?.baseUnits
+            : freshPaxgAuthorization
             ? () => _fetchPaxgSendBalance(
                   address: reviewedFromAddress,
                   accessGeneration: accessGeneration,

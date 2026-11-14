@@ -20,7 +20,7 @@ String _classifyLoaderException(Object e) {
   return 'rpc_error';
 }
 
-bool _matchesPrivateWalletBalance(
+bool privateWalletBalanceMatches(
   Map<String, dynamic> body, {
   required String asset,
   required String network,
@@ -310,7 +310,7 @@ Future<DashboardAssetLiveState> loadAssetWalletState({
     );
 
     if (balanceStatus == 'available') {
-      if (privateWallet != null && !_matchesPrivateWalletBalance(
+      if (privateWallet != null && !privateWalletBalanceMatches(
         balance, asset: asset, network: network, address: address,
       )) {
         return DashboardAssetLiveState.reason(
