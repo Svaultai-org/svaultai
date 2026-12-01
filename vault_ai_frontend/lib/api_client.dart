@@ -1907,37 +1907,10 @@ class VaultAIClient {
     int? cursor,
     int? limit,
   }) async {
-    if (kPrivateOnlyTransportRejectPin) {
-      throw StateError('Use local password analysis in private mode.');
-    }
-    final uri = Uri.parse('$baseUrl/security-center/analyze-passwords');
-    final body = jsonEncode({
-      'vault_name': '',
-      'pin': pin,
-      if (cursor != null) 'cursor': cursor,
-      if (limit != null) 'limit': limit,
-    });
-    final response = await _sessionHttp.post(
-      uri,
-      headers: _defaultHeaders(authToken: authToken, json: true),
-      body: body,
-    );
-
-    if (response.statusCode != 200) {
-      _throwIfAuthExpired(response.statusCode, response.body);
-      _throwIfDeviceNotTrusted(response.statusCode, response.body);
-      throw Exception(_formatBackendError(
-        prefix: 'Analyze passwords failed',
-        statusCode: response.statusCode,
-        responseBody: response.body,
-      ));
-    }
-
-    final decoded = jsonDecode(response.body);
-    if (decoded is! Map<String, dynamic>) {
-      throw Exception('Invalid analyze-passwords response format');
-    }
-    return decoded;
+    // OPAQUE vaults use the on-device Security Center analyzer. The legacy
+    // server analyzer decrypts saved credentials from a transmitted PIN and
+    // must have no callable client transport, even in a non-strict build.
+    throw StateError('Use local password analysis in this vault.');
   }
 
   Future<Map<String, dynamic>> approveDevice({
@@ -4030,37 +4003,10 @@ class VaultAIClient {
     required String pin,
     required String authToken,
   }) async {
-    if (kPrivateOnlyTransportRejectPin) {
-      throw StateError('Legacy server PIN rotation is unavailable in private mode.');
-    }
-    final uri = Uri.parse('$baseUrl/rotate-vault-kdf');
-
-    final response = await _sessionHttp.post(
-      uri,
-      headers: _defaultHeaders(authToken: authToken, json: true),
-      body: jsonEncode({
-        'vault_name': '',
-        'pin': pin,
-      }),
-    );
-
-    if (response.statusCode != 200) {
-      _throwIfAuthExpired(response.statusCode, response.body);
-      _throwIfDeviceNotTrusted(response.statusCode, response.body);
-      _throwIfLockOrFrozen(response.statusCode, response.body);
-      throw Exception(_formatBackendError(
-        prefix: 'Rotate vault KDF failed',
-        statusCode: response.statusCode,
-        responseBody: response.body,
-      ));
-    }
-
-    final decoded = jsonDecode(response.body);
-    if (decoded is! Map<String, dynamic>) {
-      throw Exception('Invalid rotate vault KDF response format');
-    }
-
-    return decoded;
+    // OPAQUE credentials use their own local key lifecycle. The retired
+    // legacy rotation needs a raw PIN on the server and is unavailable to
+    // updated clients before the strict backend cutover.
+    throw StateError('Legacy PIN rotation is no longer available.');
   }
 
   Future<Map<String, dynamic>> wipeOrphanData({

@@ -39,6 +39,35 @@ void main() {
     expect(requests.single.headers['Authorization'], 'Bearer $token');
   });
 
+  test('the retired server password analyzer never sends a PIN', () async {
+    final requests = <http.Request>[];
+    final client = VaultAIClient(
+      baseUrl: 'https://synthetic.invalid',
+      httpClient: MockClient((request) async {
+        requests.add(request);
+        return http.Response('{}', 200);
+      }),
+    );
+
+    await expectLater(
+      client.analyzePasswords(
+        authToken: token,
+        vaultName: 'Synthetic vault',
+        pin: rawPin,
+      ),
+      throwsStateError,
+    );
+    await expectLater(
+      client.rotateVaultKdf(
+        authToken: token,
+        vaultName: 'Synthetic vault',
+        pin: rawPin,
+      ),
+      throwsStateError,
+    );
+    expect(requests, isEmpty);
+  });
+
   test(
       'private session permits read-only wallet metadata and ZK stats, '
       'but blocks legacy PIN actions before the network', () async {
