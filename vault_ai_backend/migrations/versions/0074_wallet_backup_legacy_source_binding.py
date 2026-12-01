@@ -8,8 +8,8 @@ an old sensitive row for retirement until the owner verifies and binds one.
 from alembic import op
 
 
-revision = "0100_wallet_backup_legacy_source_binding"
-down_revision = "0099_private_inheritance_v2_destination_readback"
+revision = "0074_wallet_backup_legacy_source_binding"
+down_revision = "0073_memory_mixed_title_fence"
 branch_labels = None
 depends_on = None
 
