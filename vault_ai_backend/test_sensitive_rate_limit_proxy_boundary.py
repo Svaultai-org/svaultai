@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from starlette.datastructures import Headers
 
 from rate_limit_sensitive import client_ip
+from device_monitor import ip_prefix_from
 
 
 def _request(*, client: str, xff: str, real: str = ""):
@@ -33,3 +34,9 @@ def test_single_hop_boundary_uses_verified_nginx_address(monkeypatch):
     )
     assert client_ip(good) == "192.0.2.4"
     assert client_ip(forged) == "unknown"
+
+
+def test_device_security_metadata_does_not_trust_forged_forwarding(monkeypatch):
+    monkeypatch.delenv("VAULTAI_AUTH_PROXY_HEADER_BOUNDARY", raising=False)
+    forged = _request(client="192.0.2.4", xff="203.0.113.7")
+    assert ip_prefix_from(forged) == "192.0.2.0/24"

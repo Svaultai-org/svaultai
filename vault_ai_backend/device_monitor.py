@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import ipaddress
 import threading
 import time
 from collections import OrderedDict
@@ -12,6 +13,7 @@ from fastapi import HTTPException
 from psycopg2.extras import RealDictCursor
 
 from vault_core import get_db
+from rate_limit_auth import _client_ip as trusted_client_ip
 
 
 logger = logging.getLogger(__name__)
@@ -41,24 +43,14 @@ def _cache_should_skip(key: tuple[str, Optional[str]]) -> bool:
 
 
 def ip_prefix_from(request) -> Optional[str]:
-
-
     try:
-        raw = request.headers.get("x-forwarded-for") or ""
-        ip = raw.split(",", 1)[0].strip() if raw else ""
-        if not ip and getattr(request, "client", None) is not None:
-            ip = (request.client.host or "").strip()
-        if not ip:
+        ip = trusted_client_ip(request)
+        if ip == "unknown":
             return None
-        if ":" in ip:
-            parts = ip.split(":")
-            head = ":".join(p for p in parts[:3] if p) or "::"
-            return f"{head}::/48"
-        parts = ip.split(".")
-        if len(parts) == 4:
-            return f"{parts[0]}.{parts[1]}.{parts[2]}.0/24"
-        return None
-    except Exception:
+        address = ipaddress.ip_address(ip)
+        bits = 48 if address.version == 6 else 24
+        return str(ipaddress.ip_network(f"{address}/{bits}", strict=False))
+    except (ValueError, TypeError):
         return None
 
 
