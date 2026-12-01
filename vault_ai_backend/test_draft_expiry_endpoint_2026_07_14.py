@@ -45,7 +45,8 @@ import pytest
 def _allow_synthetic_tron_expiry_fixtures():
     # Expiry tests use impossible synthetic transaction bytes to isolate the
     # timing rule; validated protobuf samples have separate regression tests.
-    with mock.patch("tron_transfer_validation.validate_signed_transfer"):
+    with (mock.patch("tron_transfer_validation.validate_signed_transfer"),
+          mock.patch("solana_transfer_validation.verify_signed_transfer")):
         yield
 
 import vault_config

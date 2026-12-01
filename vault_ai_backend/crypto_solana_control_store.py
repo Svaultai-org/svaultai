@@ -77,6 +77,7 @@ def register_draft(
     fee_lamports: int,
     recent_blockhash: str,
     last_valid_block_height: int,
+    message_commitment: Optional[bytes] = None,
     ttl_secs: int = 60,
 ) -> Optional[str]:
     """Atomically register a fresh Solana send-draft.
@@ -121,9 +122,9 @@ def register_draft(
                 draft_id, vault_id, network_id, sender_address, asset,
                 destination_address, value_lamports_str,
                 fee_lamports_str, recent_blockhash,
-                last_valid_block_height, expires_at
+                last_valid_block_height, message_commitment, expires_at
             ) VALUES (
-                %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
+                %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
                 NOW() + (INTERVAL '1 second' * %s)
             )
             """,
@@ -134,6 +135,7 @@ def register_draft(
                 str(int(fee_lamports)),
                 recent_blockhash,
                 int(last_valid_block_height),
+                message_commitment,
                 int(ttl_secs),
             ),
         )
@@ -154,6 +156,7 @@ def register_draft_ciphertext_first(
     draft_payload_ciphertext: bytes,
     recent_blockhash: str,
     last_valid_block_height: int,
+    message_commitment: Optional[bytes] = None,
     ttl_secs: int = 60,
 ) -> Optional[str]:
     """Ciphertext-first Solana draft creation.
@@ -216,13 +219,14 @@ def register_draft_ciphertext_first(
                 destination_address, value_lamports_str,
                 fee_lamports_str,
                 recent_blockhash, last_valid_block_height,
+                message_commitment,
                 expires_at,
                 draft_payload_ciphertext
             ) VALUES (
                 %s, %s, %s,
                 NULL, NULL,
                 NULL, NULL, NULL,
-                %s, %s,
+                %s, %s, %s,
                 NOW() + (INTERVAL '1 second' * %s),
                 %s
             )
@@ -230,6 +234,7 @@ def register_draft_ciphertext_first(
             (
                 draft_id, str(vault_id), network_id,
                 recent_blockhash, int(last_valid_block_height),
+                message_commitment,
                 int(ttl_secs), draft_payload_ciphertext,
             ),
         )
@@ -256,7 +261,7 @@ def load_draft_readonly(
             SELECT draft_id, vault_id, network_id, sender_address,
                    asset, destination_address, value_lamports_str,
                    fee_lamports_str, recent_blockhash,
-                   last_valid_block_height, consumed_at,
+                   last_valid_block_height, message_commitment, consumed_at,
                    local_signature, broadcast_outcome,
                    outcome_recorded_at
               FROM crypto_solana_drafts
@@ -280,10 +285,20 @@ def load_draft_readonly(
             "sender_address":          row["sender_address"],
             "asset":                   row["asset"],
             "destination_address":     row["destination_address"],
-            "value_lamports":          int(row["value_lamports_str"]),
-            "fee_lamports":            int(row["fee_lamports_str"]),
+            "value_lamports":          (
+                int(row["value_lamports_str"])
+                if row["value_lamports_str"] is not None else None
+            ),
+            "fee_lamports":            (
+                int(row["fee_lamports_str"])
+                if row["fee_lamports_str"] is not None else None
+            ),
             "recent_blockhash":        row["recent_blockhash"],
             "last_valid_block_height": int(row["last_valid_block_height"]),
+            "message_commitment":     (
+                bytes(row["message_commitment"])
+                if row["message_commitment"] is not None else None
+            ),
             "consumed":                row["consumed_at"] is not None,
             "local_signature":         row["local_signature"],
             "broadcast_outcome":       row["broadcast_outcome"],

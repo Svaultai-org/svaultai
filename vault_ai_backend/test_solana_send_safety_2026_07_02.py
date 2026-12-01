@@ -6,6 +6,16 @@ import os
 import unittest
 from pathlib import Path
 from unittest import mock
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def _allow_synthetic_solana_state_machine_fixtures():
+    # This older suite uses dummy signed wire bytes to isolate idempotency,
+    # limits, and result envelopes. The real signature/message boundary has
+    # its own test_solana_transfer_binding_2026_12_01 coverage.
+    with mock.patch("solana_transfer_validation.verify_signed_transfer"):
+        yield
 
 
 _BACKEND_ROOT = Path(__file__).parent

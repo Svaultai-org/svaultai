@@ -29,7 +29,8 @@ import pytest
 def _allow_synthetic_tron_state_machine_fixtures():
     # The historical state-machine fixtures use dummy raw_data_hex; the real
     # protobuf boundary is verified in test_tron_transfer_validation_2026_12_01.
-    with mock.patch("tron_transfer_validation.validate_signed_transfer"):
+    with (mock.patch("tron_transfer_validation.validate_signed_transfer"),
+          mock.patch("solana_transfer_validation.verify_signed_transfer")):
         yield
 
 import vault_config

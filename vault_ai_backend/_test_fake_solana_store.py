@@ -91,6 +91,7 @@ class FakeSolanaStore:
         fee_lamports: int,
         recent_blockhash: str,
         last_valid_block_height: int,
+        message_commitment: Optional[bytes] = None,
         ttl_secs: int = 60,
     ) -> Optional[str]:
         if self.fail_register:
@@ -120,6 +121,7 @@ class FakeSolanaStore:
                 "fee_lamports":            int(fee_lamports),
                 "recent_blockhash":        recent_blockhash,
                 "last_valid_block_height": int(last_valid_block_height),
+                "message_commitment":     message_commitment,
                 "created_at":              now,
                 "expires_at":              now + int(ttl_secs),
                 "claim_token":             None,
@@ -154,10 +156,17 @@ class FakeSolanaStore:
                 "sender_address":          d["sender_address"],
                 "asset":                   d["asset"],
                 "destination_address":     d["destination_address"],
-                "value_lamports":          int(d["value_lamports"]),
-                "fee_lamports":            int(d["fee_lamports"]),
+                "value_lamports":          (
+                    int(d["value_lamports"])
+                    if d["value_lamports"] is not None else None
+                ),
+                "fee_lamports":            (
+                    int(d["fee_lamports"])
+                    if d["fee_lamports"] is not None else None
+                ),
                 "recent_blockhash":        d["recent_blockhash"],
                 "last_valid_block_height": int(d["last_valid_block_height"]),
+                "message_commitment":     d.get("message_commitment"),
                 "consumed":                d.get("consumed_at") is not None,
                 "local_signature":         d.get("local_signature"),
                 "broadcast_outcome":       d.get("broadcast_outcome"),

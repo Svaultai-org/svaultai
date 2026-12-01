@@ -6123,6 +6123,7 @@ def _solana_send_dispatch(
         build_sol_transfer_message_bytes,
         sol_get_fee_for_message_at_url,
     )
+    from solana_transfer_validation import message_commitment
     import base64 as _base64
     fee_lamports: int = 5000
     fee_source: str = "default_lamports"
@@ -6133,6 +6134,14 @@ def _solana_send_dispatch(
             lamports=lamports,
             recent_blockhash_b58=blockhash_result["blockhash"],
         )
+    except (SolanaRpcError, ValueError):
+        return {
+            "status": "draft_unavailable", "asset": norm,
+            "network": _SOLANA_NETWORK_LABEL,
+            "reason": "invalid_blockhash",
+            "message": "Solana RPC returned an invalid blockhash. Retry.",
+        }
+    try:
         msg_b64 = _base64.b64encode(msg_bytes).decode("ascii")
         rpc_fee = sol_get_fee_for_message_at_url(rpc_url, msg_b64)
         if rpc_fee > 0:
@@ -6143,6 +6152,7 @@ def _solana_send_dispatch(
     except Exception:
         pass
     fee_sol = lamports_to_sol_string(fee_lamports)
+    expected_message_commitment = message_commitment(msg_bytes)
 
     # 2026-07-14 (Round 6 hardening): persist the Solana draft so
     # broadcast can bind the signed transaction to it. Mirrors ETH
@@ -6162,6 +6172,7 @@ def _solana_send_dispatch(
                 draft_payload_ciphertext=_payload_ct,
                 recent_blockhash=str(blockhash_result["blockhash"]),
                 last_valid_block_height=int(last_valid_block_height),
+                message_commitment=expected_message_commitment,
                 ttl_secs=60,
             )
         else:
@@ -6175,6 +6186,7 @@ def _solana_send_dispatch(
                 fee_lamports=int(fee_lamports),
                 recent_blockhash=str(blockhash_result["blockhash"]),
                 last_valid_block_height=int(last_valid_block_height),
+                message_commitment=expected_message_commitment,
                 ttl_secs=60,
             )
     except Exception:
@@ -6383,6 +6395,22 @@ def _solana_broadcast_dispatch(
             "signature": draft.get("local_signature"),
             "reason": "prior_broadcast_crashed_before_outcome",
         }
+
+    from solana_transfer_validation import (
+        InvalidSolanaDraftTransaction, verify_signed_transfer,
+    )
+    try:
+        verify_signed_transfer(
+            signed_tx, draft.get("message_commitment"),
+        )
+    except InvalidSolanaDraftTransaction as exc:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "wallet_engine": "signed_tx_draft_mismatch",
+                "message": "The signed Solana transaction differs from the draft. Re-draft and re-sign.",
+            },
+        ) from exc
 
     # 2026-07-14 (Round 9): authoritative pre-broadcast block-height
     # expiry check. Same shared helper as `_get_solana_draft_expiry`
