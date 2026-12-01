@@ -1322,7 +1322,10 @@ Future<SecretKey> _ephemeralLegacyContentKey({
     pinSaltBase64: salt,
     iterations: iterations,
   );
-  if (!accessIsCurrent()) throw StateError('Vault access changed');
+  if (!accessIsCurrent()) {
+    key.destroy();
+    throw StateError('Vault access changed');
+  }
   return key;
 }
 

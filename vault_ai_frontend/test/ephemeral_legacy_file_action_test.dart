@@ -39,7 +39,7 @@ EphemeralLegacyFileAction _action({
 void main() {
   test('inline file opens locally with one proof and no PIN request body',
       () async {
-    final key = SecretKey(List<int>.filled(32, 7));
+    final key = SecretKeyData(List<int>.filled(32, 7));
     final expected = Uint8List.fromList(List<int>.generate(72, (i) => i));
     final box = await AesGcm.with256bits().encrypt(
       expected, secretKey: key, nonce: List<int>.filled(12, 3),
@@ -120,6 +120,7 @@ void main() {
     expect(derives, 1);
     expect(sent.length, 3);
     expect(action.isOpen, isFalse);
+    expect(key.isDestroyed, isTrue);
     await expectLater(action.proof(), throwsStateError);
   });
 
@@ -177,18 +178,45 @@ void main() {
     expect(cancelled.isOpen, isFalse);
 
     var current = true;
+    final lateKey = SecretKeyData(List<int>.filled(32, 7));
     final lost = EphemeralLegacyFileAction(
       promptPin: () async => _pin,
       verifyPin: (_) async => _proof,
       deriveKey: (_) async {
         current = false;
-        return SecretKey(List<int>.filled(32, 7));
+        return lateKey;
       },
       accessIsCurrent: () => current,
     );
     await expectLater(lost.open(), throwsStateError);
     expect(lost.isOpen, isFalse);
+    expect(lateKey.isDestroyed, isTrue);
     await expectLater(lost.proof(), throwsStateError);
+  });
+
+  test('closing during key derivation destroys a late result', () async {
+    final pending = Completer<SecretKey>();
+    final deriveStarted = Completer<void>();
+    final lateKey = SecretKeyData(List<int>.filled(32, 12));
+    final unrelatedMvk = SecretKeyData(List<int>.filled(32, 13));
+    final action = EphemeralLegacyFileAction(
+      promptPin: () async => _pin,
+      verifyPin: (_) async => _proof,
+      deriveKey: (_) {
+        deriveStarted.complete();
+        return pending.future;
+      },
+      accessIsCurrent: () => true,
+    );
+    final opening = action.open();
+    await deriveStarted.future;
+    action.close();
+    pending.complete(lateKey);
+    await expectLater(opening, throwsStateError);
+    expect(lateKey.isDestroyed, isTrue);
+    expect(unrelatedMvk.isDestroyed, isFalse);
+    expect(await unrelatedMvk.extractBytes(), hasLength(32));
+    unrelatedMvk.destroy();
   });
 
   test('owner can cancel an expired-lease renewal without a second proof',

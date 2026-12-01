@@ -1,6 +1,7 @@
-// A single owner-approved older-file read. The PIN is used only to obtain an
-// OPAQUE action proof and derive the old content key on this device. Neither
-// value is installed in the vault-wide PIN/key caches.
+// A single owner-approved older-content action. The PIN is used only to
+// obtain an OPAQUE action proof and derive the old content key on this device.
+// This action owns and destroys that key; neither it nor the PIN is installed
+// in the vault-wide caches.
 
 import 'package:cryptography/cryptography.dart' show SecretKey;
 
@@ -44,8 +45,10 @@ final class EphemeralLegacyFileAction {
       final proof = rejectPinShapedZkProof(await verifyPin(pin));
       _requireCurrent();
       final key = await deriveKey(pin);
-      _requireCurrent();
       _key = key;
+      // Own the key before rechecking the session so a late derivation is
+      // destroyed by the catch/close path even after a vault switch.
+      _requireCurrent();
       _firstProof = proof;
       return key;
     } catch (_) {
@@ -97,6 +100,8 @@ final class EphemeralLegacyFileAction {
   void close() {
     _closed = true;
     _firstProof = null;
+    final key = _key;
     _key = null;
+    key?.destroy();
   }
 }
