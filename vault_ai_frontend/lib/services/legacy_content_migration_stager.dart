@@ -57,6 +57,7 @@ class LegacyStageResult {
   final int itemsVerified;
   final int filesVerified;
   final int itemsDeferredForSize;
+  final int itemsDeferredForUnreadableSource;
   final int filesDeferredForSize;
   final int filesDeferredForUnreadableSource;
   final int filesDeferredForExtraLegacyData;
@@ -68,6 +69,7 @@ class LegacyStageResult {
     required this.itemsVerified,
     required this.filesVerified,
     this.itemsDeferredForSize = 0,
+    this.itemsDeferredForUnreadableSource = 0,
     this.filesDeferredForSize = 0,
     this.filesDeferredForUnreadableSource = 0,
     this.filesDeferredForExtraLegacyData = 0,
@@ -145,6 +147,7 @@ class LegacyContentMigrationStager {
     var itemsVerified = 0;
     var filesVerified = 0;
     var itemsDeferredForSize = 0;
+    var itemsDeferredForUnreadableSource = 0;
     var filesDeferredForSize = 0;
     var filesDeferredForUnreadableSource = 0;
     var filesDeferredForExtraLegacyData = 0;
@@ -157,9 +160,15 @@ class LegacyContentMigrationStager {
           itemsDeferredForSize++;
           continue;
         }
-        if (await _stageItem(item, verifiedReadbacks.add)) {
-          itemsVerified++;
-          onProgress?.call(itemsVerified, filesVerified);
+        try {
+          if (await _stageItem(item, verifiedReadbacks.add)) {
+            itemsVerified++;
+            onProgress?.call(itemsVerified, filesVerified);
+          }
+        } on _UnreadableLegacyItemSource {
+          // Only a local, pre-write decode failure can be deferred. Keep the
+          // original row and continue preparing later records for this owner.
+          itemsDeferredForUnreadableSource++;
         }
       }
       onPhase?.call(LegacyStagePhase.itemsComplete);
@@ -214,6 +223,7 @@ class LegacyContentMigrationStager {
         itemsVerified: itemsVerified,
         filesVerified: filesVerified,
         itemsDeferredForSize: itemsDeferredForSize,
+        itemsDeferredForUnreadableSource: itemsDeferredForUnreadableSource,
         filesDeferredForSize: filesDeferredForSize,
         filesDeferredForUnreadableSource: filesDeferredForUnreadableSource,
         filesDeferredForExtraLegacyData: filesDeferredForExtraLegacyData,
@@ -295,7 +305,13 @@ class LegacyContentMigrationStager {
       final id = record['item_id'];
       if (id is! int || id <= 0) rethrow;
       await _resetItemStageAfterFreshExport(id);
-      return _stageItemOnce(await _freshItemRecord(id), onVerified);
+      try {
+        return await _stageItemOnce(await _freshItemRecord(id), onVerified);
+      } on _UnreadableLegacyItemSource {
+        // A proof-bound reset already changed the V2 sidecar. Do not report
+        // this as an ordinary untouched-source deferral.
+        throw StateError('Legacy item became unreadable after stage reset');
+      }
     }
   }
 
@@ -311,29 +327,46 @@ class LegacyContentMigrationStager {
       ciphertextChars: chars,
     );
     final metadata = source.sourceMetadata;
-    final itemType = await _itemLabel(
-      metadata['item_type'],
-      metadata['item_type_ciphertext'],
-    );
+    late final String itemType;
+    try {
+      itemType = await _itemLabel(
+        metadata['item_type'],
+        metadata['item_type_ciphertext'],
+      );
+    } on FormatException {
+      throw const _UnreadableLegacyItemSource();
+    }
     // Wallet-engine accounts have a dedicated migration and reader contract.
     // Generic saved-item V2 staging would obstruct that cutover.
     if (itemType == 'crypto_wallet_account') return false;
-    final service = await _itemLabel(
-      metadata['service'],
-      metadata['service_ciphertext'],
-    );
+    late final String service;
+    try {
+      service = await _itemLabel(
+        metadata['service'],
+        metadata['service_ciphertext'],
+      );
+    } on FormatException {
+      throw const _UnreadableLegacyItemSource();
+    }
     final legacy = source.ciphertext;
     var expectedSnapshot = source.sourceSnapshot;
     final readPath = '/vault/legacy-ciphertext/migrate/item-staged/$id';
     var readback = await request('GET', readPath);
     if (readback.statusCode == 409 &&
         _detailCode(readback) == 'item_not_staged') {
-      final staged = await codec.stageItem(
-        itemId: id,
-        itemType: itemType,
-        service: service,
-        legacyCiphertext: legacy,
-      );
+      late final StagedLegacyItem staged;
+      try {
+        staged = await codec.stageItem(
+          itemId: id,
+          itemType: itemType,
+          service: service,
+          legacyCiphertext: legacy,
+        );
+      } on FormatException {
+        throw const _UnreadableLegacyItemSource();
+      } on SecretBoxAuthenticationError {
+        throw const _UnreadableLegacyItemSource();
+      }
       final response = await request(
         'POST',
         '/vault/legacy-ciphertext/migrate/item-stage',
@@ -789,6 +822,10 @@ class _StageConflict implements Exception {
 
 class _ExtraLegacyFileData implements Exception {
   const _ExtraLegacyFileData();
+}
+
+class _UnreadableLegacyItemSource implements Exception {
+  const _UnreadableLegacyItemSource();
 }
 
 bool _hasExtraLegacyFileData(MigrationReply reply) =>

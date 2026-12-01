@@ -14,6 +14,7 @@ bool localPinVerifierRetirementReady(
   LegacyRetirementResult retired,
 ) =>
     staged.itemsDeferredForSize == 0 &&
+    staged.itemsDeferredForUnreadableSource == 0 &&
     staged.filesDeferredForSize == 0 &&
     staged.filesDeferredForUnreadableSource == 0 &&
     staged.filesDeferredForExtraLegacyData == 0 &&

@@ -39,6 +39,11 @@ void main() {
         const LegacyStageResult(
           itemsVerified: 2,
           filesVerified: 1,
+          itemsDeferredForUnreadableSource: 1,
+        ),
+        const LegacyStageResult(
+          itemsVerified: 2,
+          filesVerified: 1,
           filesDeferredForUnreadableSource: 1,
         ),
         const LegacyStageResult(

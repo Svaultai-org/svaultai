@@ -6561,6 +6561,8 @@ Future<void> _stageLegacyContentBestEffort({
       'items_verified': stageResult.itemsVerified,
       'files_verified': stageResult.filesVerified,
       'items_deferred_for_size': stageResult.itemsDeferredForSize,
+      'items_deferred_for_unreadable_source':
+          stageResult.itemsDeferredForUnreadableSource,
       'files_deferred_for_size': stageResult.filesDeferredForSize,
       'files_deferred_for_unreadable_source':
           stageResult.filesDeferredForUnreadableSource,
@@ -15830,6 +15832,7 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
       final result = completion.stage;
       if (!mounted) return;
       final deferred = result.itemsDeferredForSize +
+          result.itemsDeferredForUnreadableSource +
           result.filesDeferredForSize +
           result.filesDeferredForUnreadableSource +
           result.filesDeferredForExtraLegacyData;

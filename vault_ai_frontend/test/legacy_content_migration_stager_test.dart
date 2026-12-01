@@ -238,6 +238,111 @@ void main() {
     expect(calls.any((call) => call.contains('retire')), isFalse);
   });
 
+  test('unreadable old items are preserved while a later item is verified',
+      () async {
+    final valid = await _legacyEncrypt(utf8.encode('{"value":"synthetic"}'));
+    final corrupt = base64.encode(List<int>.filled(32, 9));
+    final codec = LegacyCiphertextMigrationCodec(
+      legacyKey: _legacyKey, mvk: _mvk,
+    );
+    final staged = await codec.stageItem(
+      itemId: 11, itemType: 'note', service: 'Later item',
+      legacyCiphertext: valid,
+    );
+    final requests = <String>[];
+    final exportCalls = <String>[];
+    final result = await LegacyContentMigrationStager(
+      enabled: true,
+      export: _export(
+        itemRows: <Map<String, dynamic>>[
+          {'item_id': 9, 'ciphertext_chars': valid.length,
+           'item_type': null, 'service': 'Unreadable label'},
+          {'item_id': 10, 'ciphertext_chars': corrupt.length,
+           'item_type': 'note', 'service': 'Unreadable ciphertext'},
+          {'item_id': 11, 'ciphertext_chars': valid.length,
+           'item_type': 'note', 'service': 'Later item'},
+        ],
+        fileRows: const [],
+        itemCiphertexts: {9: valid, 10: corrupt, 11: valid},
+        fileCiphertexts: const {},
+        calls: exportCalls,
+      ),
+      codec: codec,
+      request: (method, path, [body]) async {
+        requests.add('$method $path');
+        if (path.endsWith('/10')) {
+          return const MigrationReply(409, {'detail': 'item_not_staged'});
+        }
+        expect(path, '/vault/legacy-ciphertext/migrate/item-staged/11');
+        expect(method, 'GET');
+        return MigrationReply(200, {
+          'item_id': 11, ...staged.toStageBody(),
+          'source_snapshot': _snapshotA,
+        });
+      },
+    ).stageAndVerify();
+    expect(result.itemsVerified, 1);
+    expect(result.itemsDeferredForUnreadableSource, 2);
+    expect(result.filesVerified, 0);
+    expect(requests, <String>[
+      'GET /vault/legacy-ciphertext/migrate/item-staged/10',
+      'GET /vault/legacy-ciphertext/migrate/item-staged/11',
+    ]);
+    expect(exportCalls.any((path) => path.contains('retire')), isFalse);
+  });
+
+  test('item becoming unreadable after stage reset aborts the batch',
+      () async {
+    final valid = await _legacyEncrypt(utf8.encode('{"value":"current"}'));
+    final stale = await _legacyEncrypt(utf8.encode('{"value":"stale"}'));
+    final corrupt = base64.encode(List<int>.filled(32, 9));
+    final codec = LegacyCiphertextMigrationCodec(
+      legacyKey: _legacyKey, mvk: _mvk,
+    );
+    final oldStage = await codec.stageItem(
+      itemId: 9, itemType: 'note', service: 'Synthetic title',
+      legacyCiphertext: stale,
+    );
+    final rows = <Map<String, dynamic>>[{
+      'item_id': 9, 'ciphertext_chars': valid.length,
+      'item_type': 'note', 'service': 'Synthetic title',
+    }];
+    final ciphertexts = <int, String>{9: valid};
+    var reset = false;
+    final stager = LegacyContentMigrationStager(
+      enabled: true,
+      recoveryEnabled: true,
+      export: _export(
+        itemRows: rows,
+        fileRows: const [],
+        itemCiphertexts: ciphertexts,
+        fileCiphertexts: const {},
+        calls: <String>[],
+      ),
+      codec: codec,
+      request: (method, path, [body]) async {
+        if (method == 'GET' && path.endsWith('/item-staged/9')) {
+          return reset
+              ? const MigrationReply(409, {'detail': 'item_not_staged'})
+              : MigrationReply(200, {
+                  'item_id': 9, ...oldStage.toStageBody(),
+                  'source_snapshot': _snapshotA,
+                });
+        }
+        expect(path, '/vault/legacy-ciphertext/migrate/item-reset-stage');
+        expect(method, 'POST');
+        reset = true;
+        ciphertexts[9] = corrupt;
+        rows.single['ciphertext_chars'] = corrupt.length;
+        return const MigrationReply(200, {
+          'item_id': 9, 'stage_reset': true,
+        });
+      },
+    );
+    await expectLater(stager.stageAndVerify(), throwsStateError);
+    expect(reset, isTrue);
+  });
+
   test('an expired proof lease can renew inside the same staging pass',
       () async {
     var now = DateTime.utc(2026, 11, 7);
