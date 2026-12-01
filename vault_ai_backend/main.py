@@ -16513,6 +16513,15 @@ async def chat_endpoint(
                 vault_id,
             )
 
+        try:
+            from vault_brain_indexer import reindex_stale_chunks_for_vault
+            await reindex_stale_chunks_for_vault(vault_id=vault_id, key=key)
+        except Exception:
+            logger.exception(
+                "[CHAT-DEBUG] local_chunk_reindex failed vault=%s",
+                vault_id,
+            )
+
                                                         
         try:
             from vault_relationship_graph import (
@@ -18054,11 +18063,11 @@ async def chat_endpoint(
                                                     
         try:
             from vault_chat_planner_pipeline import run_pipeline as _p2_run
-            from semantic_embedder import embed_text as _p2_embed_text
+            from brain_embedder import embed_for_brain as _p2_embed_text
 
             async def _p2_embed(t: str):
                 try:
-                    return await _p2_embed_text(client, t)
+                    return await _p2_embed_text(client, t, key=key)
                 except Exception:
                     return None
 
@@ -18142,7 +18151,7 @@ async def chat_endpoint(
                         vault_id=vault_id,
                         message=decrypted_message or "",
                         key=key,
-                        embed_fn=_p2_brain_embed(client),
+                        embed_fn=_p2_brain_embed(client, key=key),
                         coverage=_p2_brain_coverage,
                         pending_file_present=(
                             get_pending_named_file_for_session(
@@ -18299,7 +18308,7 @@ async def chat_endpoint(
                     vault_id=vault_id,
                     message=decrypted_message or "",
                     key=key,
-                    embed_fn=_brain_embed(client),
+                    embed_fn=_brain_embed(client, key=key),
                     coverage=_brain_coverage,
                     pending_file_present=(
                         get_pending_named_file_for_session(
@@ -19537,7 +19546,7 @@ async def chat_endpoint(
                             vault_id=vault_id,
                             message=decrypted_message or "",
                             key=key,
-                            embed_fn=_cred_brain_embed(client),
+                            embed_fn=_cred_brain_embed(client, key=key),
                             coverage=_cred_brain_coverage,
                             pending_file_present=(
                                 get_pending_named_file_for_session(

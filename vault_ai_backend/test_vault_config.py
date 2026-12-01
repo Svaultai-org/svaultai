@@ -429,7 +429,7 @@ class BrainTunablesFromConfigTests(unittest.TestCase):
     def test_brain_embedder_constants_match_config(self) -> None:
         from brain_embedder import EMBED_MODEL, EMBED_DIM, MAX_INPUT_CHARS
         cfg = vault_config.ai()
-        self.assertEqual(EMBED_MODEL, cfg.embedding_model)
+        self.assertEqual(EMBED_MODEL, "local:hmac-token-v1")
         self.assertEqual(EMBED_DIM, cfg.embedding_dim)
         self.assertEqual(MAX_INPUT_CHARS, cfg.brain_query_embed_cap_chars)
 
@@ -440,7 +440,7 @@ class BrainTunablesFromConfigTests(unittest.TestCase):
         ai = vault_config.ai()
         brain = vault_config.brain()
         self.assertEqual(EMBEDDING_DIM, ai.embedding_dim)
-        self.assertEqual(EMBED_MODEL, ai.embedding_model)
+        self.assertEqual(EMBED_MODEL, "local:hmac-token-v1")
         self.assertEqual(DEFAULT_INDEXER_BATCH, brain.indexer_batch)
 
 

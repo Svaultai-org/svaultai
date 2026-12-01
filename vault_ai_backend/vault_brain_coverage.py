@@ -6,6 +6,8 @@ import logging
 from dataclasses import dataclass, field
 from typing import Optional
 
+from vault_brain_indexer import EMBED_MODEL
+
 
 logger = logging.getLogger(__name__)
 
@@ -176,6 +178,7 @@ def _query_brain_coverage(vault_id: str) -> BrainCoverage:
                         COUNT(*)                                  AS total_chunks,
                         COUNT(*) FILTER (
                             WHERE c.embedding IS NOT NULL
+                              AND c.embedding_model = %s
                         )                                         AS embedded_chunks
                     FROM vault_content_chunks c
                     WHERE c.vault_id = %s
@@ -201,7 +204,7 @@ def _query_brain_coverage(vault_id: str) -> BrainCoverage:
                     )                                             AS files_with_unembedded
                 FROM per_file
                 """,
-                (vault_id,),
+                (EMBED_MODEL, vault_id),
             )
             row = cur.fetchone() or (0, 0, 0, 0, 0, 0, 0)
             chunks_total          = int(row[0] or 0)

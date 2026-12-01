@@ -35,6 +35,28 @@ def test_query_embedding_factory_preserves_local_fallback():
     client.embeddings.create.assert_not_awaited()
 
 
+def test_brain_chunk_and_query_use_same_vault_keyed_local_space():
+    client = mock.Mock()
+    client.embeddings.create = mock.AsyncMock(
+        side_effect=AssertionError("provider must not receive vault text"),
+    )
+    key = b"synthetic-vault-key"
+    chunk = asyncio.run(embed_for_brain(
+        client, "bank account statement", key=key,
+    ))
+    query = asyncio.run(make_query_embed_fn(client, key=key)(
+        "money and finance",
+    ))
+    other_vault = asyncio.run(embed_for_brain(
+        client, "bank account statement", key=b"other-key",
+    ))
+    from vault_embedding import cosine_similarity, EMBEDDING_DIM
+    assert len(chunk) == len(query) == EMBEDDING_DIM
+    assert chunk != other_vault
+    assert cosine_similarity(chunk, query) > 0
+    client.embeddings.create.assert_not_awaited()
+
+
 def test_brain_embedder_logging_never_contains_plaintext():
     tree = ast.parse(
         (Path(__file__).parent / "brain_embedder.py").read_text(

@@ -14,11 +14,11 @@ try:
     from vault_config import ai as _ai_cfg, brain as _brain_cfg
     _a = _ai_cfg()
     EMBEDDING_DIM = _a.embedding_dim
-    EMBED_MODEL = _a.embedding_model
+    EMBED_MODEL = "local:hmac-token-v1"
     DEFAULT_INDEXER_BATCH = _brain_cfg().indexer_batch
 except Exception:
     EMBEDDING_DIM = 1536
-    EMBED_MODEL = "text-embedding-3-small"
+    EMBED_MODEL = "local:hmac-token-v1"
                                                                          
                                                          
     DEFAULT_INDEXER_BATCH = 8
@@ -62,11 +62,11 @@ async def index_chunks_for_file(
             SELECT chunk_id, chunk_index, encrypted_chunk_text
             FROM vault_content_chunks
             WHERE vault_id = %s AND file_id = %s
-              AND embedding IS NULL
+              AND (embedding IS NULL OR embedding_model IS DISTINCT FROM %s)
             ORDER BY chunk_index ASC
             LIMIT %s
             """,
-            (vault_id, file_id, int(batch_limit)),
+            (vault_id, file_id, EMBED_MODEL, int(batch_limit)),
         )
         rows = cur.fetchall() or []
     finally:
@@ -180,10 +180,41 @@ def _short(s: str) -> str:
     return s[:8] + "…" if len(s) > 8 else s
 
 
+async def reindex_stale_chunks_for_vault(
+    *, vault_id: str, key: bytes, batch_limit: int = DEFAULT_INDEXER_BATCH,
+) -> IndexerReport:
+    """Move one legacy file's old vectors into the local keyed space."""
+    if not vault_id or not key:
+        return IndexerReport(error="no_scope_or_key")
+    from vault_core import get_db
+    from brain_embedder import make_query_embed_fn
+    conn = get_db()
+    try:
+        cur = conn.cursor()
+        cur.execute(
+            """SELECT file_id FROM vault_content_chunks
+               WHERE vault_id = %s
+                 AND (embedding IS NULL OR embedding_model IS DISTINCT FROM %s)
+               ORDER BY file_id, chunk_index LIMIT 1""",
+            (vault_id, EMBED_MODEL),
+        )
+        row = cur.fetchone()
+    finally:
+        conn.close()
+    if not row:
+        return IndexerReport()
+    return await index_chunks_for_file(
+        vault_id=vault_id, file_id=str(row[0]), key=key,
+        embed_fn=make_query_embed_fn(None, key=key),
+        batch_limit=batch_limit,
+    )
+
+
 __all__ = [
     "EMBEDDING_DIM",
     "EMBED_MODEL",
     "DEFAULT_INDEXER_BATCH",
     "IndexerReport",
     "index_chunks_for_file",
+    "reindex_stale_chunks_for_vault",
 ]

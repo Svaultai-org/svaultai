@@ -718,6 +718,7 @@ def _semantic_search(
 
 
     from vault_core import get_db
+    from vault_brain_indexer import EMBED_MODEL
     vec_literal = "[" + ",".join(f"{x:.7f}" for x in vector) + "]"
     conn = get_db()
     try:
@@ -725,7 +726,7 @@ def _semantic_search(
                                                                     
         max_distance = 1.0 - float(min_similarity)
         excl = tuple(excluded_chunk_ids or ())
-        params = [vec_literal, vault_id, vec_literal,
+        params = [vec_literal, vault_id, EMBED_MODEL, vec_literal,
                   max_distance, vec_literal]
         excl_sql = ""
         if excl:
@@ -741,6 +742,7 @@ def _semantic_search(
             FROM vault_content_chunks
             WHERE vault_id = %s
               AND embedding IS NOT NULL
+              AND embedding_model = %s
               AND (embedding <=> %s::vector) <= %s
             {excl_sql}ORDER BY embedding <=> %s::vector ASC
             LIMIT %s
@@ -771,6 +773,7 @@ def _semantic_search_per_file(
 
 
     from vault_core import get_db
+    from vault_brain_indexer import EMBED_MODEL
     vec_literal = "[" + ",".join(f"{x:.7f}" for x in vector) + "]"
     max_distance = 1.0 - float(min_similarity)
     excl_chunks = tuple(excluded_chunk_ids or ())
@@ -779,9 +782,13 @@ def _semantic_search_per_file(
     where_clauses = [
         "vault_id = %s",
         "embedding IS NOT NULL",
+        "embedding_model = %s",
         "(embedding <=> %s::vector) <= %s",
     ]
-    params: list = [vec_literal, vault_id, vec_literal, max_distance]
+    params: list = [
+        vec_literal, vec_literal, vault_id, EMBED_MODEL,
+        vec_literal, max_distance,
+    ]
     if excl_chunks:
         where_clauses.append("chunk_id::text NOT IN %s")
         params.append(excl_chunks)

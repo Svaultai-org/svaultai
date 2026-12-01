@@ -6,6 +6,8 @@ import logging
 from dataclasses import dataclass, field
 from typing import Optional
 
+from vault_brain_indexer import EMBED_MODEL
+
 
 logger = logging.getLogger(__name__)
 
@@ -128,12 +130,13 @@ def _compute_understanding(vault_id: str, file_id: str) -> str:
                 """
                 SELECT
                     COUNT(*)                          AS n_chunks,
-                    COUNT(*) FILTER (WHERE embedding IS NOT NULL)
+                    COUNT(*) FILTER (WHERE embedding IS NOT NULL
+                                      AND embedding_model = %s)
                                                       AS n_embedded
                 FROM vault_content_chunks
                 WHERE vault_id = %s AND file_id = %s
                 """,
-                (vault_id, file_id),
+                (EMBED_MODEL, vault_id, file_id),
             )
             crow = cur.fetchone() or (0, 0)
             n_chunks   = int(crow[0] or 0)
@@ -185,7 +188,8 @@ def _aggregate_understanding(vault_id: str) -> UnderstandingSummary:
                     SELECT
                         c.file_id,
                         COUNT(*)                                   AS n_chunks,
-                        COUNT(*) FILTER (WHERE c.embedding IS NOT NULL)
+                        COUNT(*) FILTER (WHERE c.embedding IS NOT NULL
+                                          AND c.embedding_model = %s)
                                                                    AS n_embedded
                     FROM vault_content_chunks c
                     WHERE c.vault_id = %s
@@ -228,7 +232,7 @@ def _aggregate_understanding(vault_id: str) -> UnderstandingSummary:
                     COUNT(*) FILTER (WHERE status = 'unsupported')  AS unsupported
                 FROM bucketed
                 """,
-                (vault_id, vault_id),
+                (EMBED_MODEL, vault_id, vault_id),
             )
             row = cur.fetchone() or (0, 0, 0, 0, 0, 0, 0, 0)
         except Exception:

@@ -158,6 +158,9 @@ def _process_one_chunking_job(
 
                                                                 
     embed_fn = get_embedder()
+    if embed_fn is None or getattr(embed_fn, "__svaultai_builtin__", False):
+        from brain_embedder import make_query_embed_fn
+        embed_fn = make_query_embed_fn(None, key=key)
     if embed_fn is not None and chunks:
         try:
             from vault_brain_indexer import index_chunks_for_file
