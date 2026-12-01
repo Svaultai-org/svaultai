@@ -3,6 +3,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vault_ai_frontend/ui/chat/ask_brain_handoff.dart';
 import 'package:vault_ai_frontend/ui/chat/chat_models.dart';
+import 'package:vault_ai_frontend/services/zk_pin_free_file_session.dart';
 
 void main() {
   group('askBrainUserPromptLabel', () {
@@ -35,6 +36,71 @@ void main() {
   });
 
   group('buildAskBrainHandoff', () {
+    test('Files to Ask Brain older card uses a signed proof-bound reader', () {
+      final card = buildAskBrainHandoff(
+        fileId: 'older-photo',
+        fileName: 'beach.jpg',
+        mimeType: 'image/jpeg',
+        proofBoundLegacyFile: true,
+      ).last;
+      expect(card.kind, ChatMessage.kVaultFile);
+      expect(card.payload?['pin_free_chat_file'], isTrue);
+      expect(card.payload?['zk_private_chat_v2'], isNull);
+      expect(
+        chooseVaultFileReadRoute(
+          v2Available: false,
+          requireReadyV2: card.payload?['zk_private_chat_v2'] == true,
+          requirePinFreeChat: card.payload?['pin_free_chat_file'] == true,
+          strictPinFreeFiles: true,
+          signedPrivateChatOffered: false,
+          signedLegacyDownloadOffered: true,
+        ),
+        VaultFileReadRoute.proofBoundLegacy,
+      );
+    });
+
+    test(
+      'older Ask Brain card fails closed without a signed download offer',
+      () {
+        final card = buildAskBrainHandoff(
+          fileId: 'older-audio',
+          fileName: 'memo.m4a',
+          proofBoundLegacyFile: true,
+        ).last;
+        expect(
+          () => chooseVaultFileReadRoute(
+            v2Available: false,
+            requireReadyV2: card.payload?['zk_private_chat_v2'] == true,
+            requirePinFreeChat: card.payload?['pin_free_chat_file'] == true,
+            strictPinFreeFiles: true,
+            signedPrivateChatOffered: false,
+            signedLegacyDownloadOffered: false,
+          ),
+          throwsStateError,
+        );
+      },
+    );
+
+    test('V2 Ask Brain card cannot fall back to an older file', () {
+      final card = buildAskBrainHandoff(
+        fileId: 'v2-video',
+        fileName: 'video.mp4',
+        privateFileV2: true,
+      ).last;
+      expect(card.payload?['zk_private_chat_v2'], isTrue);
+      expect(
+        () => chooseVaultFileReadRoute(
+          v2Available: false,
+          requireReadyV2: card.payload?['zk_private_chat_v2'] == true,
+          requirePinFreeChat: false,
+          strictPinFreeFiles: true,
+          signedPrivateChatOffered: false,
+          signedLegacyDownloadOffered: true,
+        ),
+        throwsStateError,
+      );
+    });
+
     test('produces a user bubble naming the file', () {
       final msgs = buildAskBrainHandoff(
         fileId: 'file-abc',

@@ -5,6 +5,7 @@ library;
 
 import 'zk_private_chat.dart';
 import 'zk_private_chat_index.dart';
+import 'zk_general_chat_bridge.dart';
 
 enum ZkChatEntryRoute { privateChat, unavailable, legacy }
 
@@ -39,6 +40,7 @@ class ZkPrivateChatFlow {
   final Future<ZkPrivateChatIndex> Function() loadIndex;
   final Future<String> Function(String, List<ZkGeneralChatTurn>) sendGeneral;
   final bool Function() accessIsCurrent;
+  final String? vaultName;
   final List<ZkGeneralChatTurn> _generalHistory = [];
   ZkLocalChatRecord? _selection;
   List<ZkLocalChatRecord> _previousMatches = const [];
@@ -48,6 +50,7 @@ class ZkPrivateChatFlow {
     required this.loadIndex,
     required this.sendGeneral,
     required this.accessIsCurrent,
+    this.vaultName,
   });
 
   void clear() {
@@ -99,7 +102,12 @@ class ZkPrivateChatFlow {
     _checkAccess();
     final keepPrivateContext = _lastTurnWasPrivate &&
         ZkLocalChatRouter.referencesPreviousPrivateResult(prompt);
-    final effectiveForcePrivate = forcePrivate || keepPrivateContext;
+    // The broad local router recognizes vault lookups; it is not an egress
+    // policy for arbitrary user text. Only clearly general prompts may leave
+    // the device. Ambiguous prompts still get a local index lookup.
+    final effectiveForcePrivate = forcePrivate ||
+        keepPrivateContext ||
+        !isClearlyGeneralChatPrompt(prompt, vaultName: vaultName);
     final preliminary = ZkLocalChatRouter.resolve(
       prompt: prompt,
       savedItems: const [],

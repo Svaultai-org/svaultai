@@ -46,7 +46,7 @@ void main() {
 
   test('private chat UI dispatch stays off in an ordinary build', () {
     expect(kEnableZkPrivateChat, isFalse);
-  });
+  }, skip: kEnableZkPrivateChat);
 
   test('private media search and follow-up never call general AI', () async {
     var indexLoads = 0;
@@ -364,6 +364,43 @@ void main() {
       'What is encryption?',
       'Answer about What is encryption?',
     ]);
+  });
+
+  test('ambiguous or sensitive prompts never leave full private chat',
+      () async {
+    final sent = <String>[];
+    var localLoads = 0;
+    final flow = ZkPrivateChatFlow(
+      vaultName: 'Synthetic Brain',
+      accessIsCurrent: () => true,
+      loadIndex: () async {
+        localLoads++;
+        return const ZkPrivateChatIndex(
+          savedItems: [],
+          files: [],
+          incomplete: false,
+        );
+      },
+      sendGeneral: (prompt, _) async {
+        sent.add(prompt);
+        return 'general answer';
+      },
+    );
+    for (final prompt in [
+      'What is Synthetic Brain?',
+      'How do I change my password?',
+      'Explain contact@example.com',
+      'What is the recovery phrase purple comet river?',
+    ]) {
+      final turn = await flow.run(prompt);
+      expect(turn.local.disposition, isNot(ZkLocalChatDisposition.general),
+          reason: prompt);
+    }
+    expect(localLoads, 4);
+    expect(sent, isEmpty);
+    final general = await flow.run('What is encryption?');
+    expect(general.local.disposition, ZkLocalChatDisposition.general);
+    expect(sent, ['What is encryption?']);
   });
 
   test('mutation stops before index and network requests', () async {

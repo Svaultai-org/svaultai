@@ -17766,25 +17766,9 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
       assetType: file.assetType,
       relativePath: file.relativePath,
       sizeBytes: file.fileSize,
-    ).map((message) {
-      if (!file.v2Available || message.kind != ChatMessage.kVaultFile) {
-        return message;
-      }
-      return _Msg(
-        message.role,
-        message.text,
-        kind: message.kind,
-        fileId: message.fileId,
-        fileName: message.fileName,
-        mimeType: message.mimeType,
-        payload: <String, dynamic>{
-          ...?message.payload,
-          'zk_private_chat_v2': true,
-        },
-        attachments: message.attachments,
-        createdAt: message.createdAt,
-      );
-    }).toList();
+      privateFileV2: file.v2Available,
+      proofBoundLegacyFile: !file.v2Available && kRequirePinFreeZkFiles,
+    );
 
     setState(() {
       selectedSection = _DashboardSection.chat;
@@ -19221,11 +19205,15 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
           allowDisabledRoute:
               pinFreeLegacyDownloadOffered && !requireReadyV2,
         );
-    if ((requirePinFreeChat || signedPrivateChatOfferedForToken(authToken)) &&
-        !availableV2) {
-      if (!pinFreeLegacyDownloadOffered) {
-        throw StateError('Private file access changed. Sign in again.');
-      }
+    final readRoute = chooseVaultFileReadRoute(
+      v2Available: availableV2,
+      requireReadyV2: requireReadyV2,
+      requirePinFreeChat: requirePinFreeChat,
+      strictPinFreeFiles: pinFreeZkFile,
+      signedPrivateChatOffered: signedPrivateChatOfferedForToken(authToken),
+      signedLegacyDownloadOffered: pinFreeLegacyDownloadOffered,
+    );
+    if (readRoute == VaultFileReadRoute.proofBoundLegacy) {
       return _fetchPinFreeChatLegacyFile(
         client: client,
         vaultName: vaultName,
@@ -19235,13 +19223,7 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
         fallbackMime: fallbackMime,
       );
     }
-    if (!availableV2 && pinFreeZkFile && !requireReadyV2) {
-      throw StateError('This file needs private migration before opening.');
-    }
-    if (requireReadyV2 && !availableV2) {
-      throw StateError('Private file changed. Refresh and try again.');
-    }
-    if (availableV2) {
+    if (readRoute == VaultFileReadRoute.v2) {
       final v2 = await client.downloadAvailableV2File(
         authToken: authToken,
         fileId: fileId,
@@ -22539,6 +22521,7 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
           message: prompt,
           history: history,
         ),
+        vaultName: app.vaultName,
       );
     }
     try {
