@@ -518,6 +518,20 @@ def _delete_file_impl(payload: FileDeleteRequest, vault_id: str,
 
         conn.commit()
 
+        # The extracted-text trigger debits its stored bytes in the delete
+        # transaction. Debit the source file's separately counted bytes too.
+        if row["file_size"]:
+            try:
+                from billing import bump_account_total_bytes, get_account_id_for_vault
+                account_id = get_account_id_for_vault(vault_id)
+                if account_id is not None:
+                    bump_account_total_bytes(account_id, -int(row["file_size"]))
+            except Exception:
+                logger.warning(
+                    "account storage debit failed after file delete vault=%s",
+                    vault_id, exc_info=True,
+                )
+
 
         try:
             from vault_tool_result_cache import invalidate_for_event

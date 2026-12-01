@@ -123,16 +123,23 @@ def _delete_vault_row(vault_id: str) -> bool:
     try:
         cur = conn.cursor()
         cur.execute(
-            "DELETE FROM vaults WHERE vault_id = %s",
+            "DELETE FROM vaults WHERE vault_id = %s RETURNING account_id",
             (vault_id,),
         )
         deleted = cur.rowcount > 0
+        deleted_vault = cur.fetchone() if deleted else None
         if deleted:
             for table in _V2_TABLES_WITHOUT_VAULT_FK:
                 cur.execute(
                     f"DELETE FROM {table} WHERE vault_id = %s",
                     (vault_id,),
                 )
+            # Child file DELETE triggers cannot update the parent vault after
+            # its cascading deletion. Reconcile the account in this same
+            # transaction, before another vault can reserve new storage.
+            if deleted_vault is not None and deleted_vault[0] is not None:
+                from storage_quota import sync_account_storage_total
+                sync_account_storage_total(cur, str(deleted_vault[0]))
         conn.commit()
         return deleted
     except Exception:

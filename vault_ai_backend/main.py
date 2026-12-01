@@ -8931,12 +8931,49 @@ def save_uploaded_file(
     else:
         stored_extracted_text = None
         extracted_text_encrypted = False
+    derivative_bytes = len(stored_extracted_text.encode("utf-8")) if stored_extracted_text else 0
 
     is_zk_upload = filename_ciphertext_bytes is not None
 
     conn = get_db()
     try:
         cursor = conn.cursor(cursor_factory=RealDictCursor)
+        # Reserve the source file and its stored text in the same transaction
+        # as the row insert. The database trigger charges extracted_text on
+        # INSERT (and every later worker rewrite); this reserves file_size
+        # first so the trigger sees the full projected account usage.
+        from storage_quota import account_usage_for_update, sync_account_storage_total
+        cursor.execute(
+            "SELECT account_id, total_bytes FROM vaults WHERE vault_id = %s FOR UPDATE",
+            (vault_id,),
+        )
+        quota_vault = cursor.fetchone()
+        if quota_vault is None:
+            raise HTTPException(status_code=404, detail="Vault not found")
+        quota_account_id = quota_vault["account_id"]
+        if quota_account_id is not None:
+            quota_account_id = str(quota_account_id)
+            quota_limit, quota_used = account_usage_for_update(cursor, quota_account_id)
+        else:
+            quota_limit = int(MAX_VAULT_BYTES)
+            quota_used = int(quota_vault["total_bytes"])
+        projected = quota_used + file_size + derivative_bytes
+        if projected > quota_limit or derivative_bytes > 16 * 1024 * 1024:
+            raise HTTPException(
+                status_code=413,
+                detail={
+                    "code": "vault_storage_limit_exceeded",
+                    "used_bytes": quota_used,
+                    "projected_bytes": projected,
+                    "limit_bytes": quota_limit,
+                },
+            )
+        cursor.execute(
+            "UPDATE vaults SET total_bytes = total_bytes + %s WHERE vault_id = %s",
+            (file_size, vault_id),
+        )
+        if quota_account_id is not None:
+            sync_account_storage_total(cursor, quota_account_id)
         if is_zk_upload:
             # ZK ciphertext-first: readable legacy columns are NULL
             # from the initial INSERT. Server-inferred fields
@@ -9041,8 +9078,6 @@ def save_uploaded_file(
         import_id=import_id,
         file_size=file_size,
     )
-
-    bump_vault_total_bytes(vault_id, file_size)
 
                                                                      
     if background_tasks is not None:

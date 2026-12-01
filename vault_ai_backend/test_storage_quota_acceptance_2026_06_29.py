@@ -277,12 +277,14 @@ class TestSavePathsReachCounter(unittest.TestCase):
             ),
         )
 
-    def test_save_uploaded_file_calls_bump(self) -> None:
+    def test_save_uploaded_file_reserves_in_insert_transaction(self) -> None:
                                                                     
                       
         import main
         src = inspect.getsource(main.save_uploaded_file)
-        self.assertIn("bump_vault_total_bytes", src)
+        self.assertIn("account_usage_for_update", src)
+        self.assertIn("sync_account_storage_total", src)
+        self.assertIn("UPDATE vaults SET total_bytes = total_bytes + %s", src)
 
 
 class TestQuotaGatesBeforeWrite(unittest.TestCase):
