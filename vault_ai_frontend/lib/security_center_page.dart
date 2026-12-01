@@ -161,10 +161,14 @@ class _SecurityCenterPageState extends State<SecurityCenterPage> {
       if (!mounted || app.sessionToken != token || app.vaultId != vaultId) {
         return;
       }
-      setState(() => _sensitiveBackupStatus = result.verified == 0
-          ? 'No older saved wallet secrets need preparation.'
-          : 'Checked ${result.verified} private cop${result.verified == 1 ? 'y' : 'ies'}. '
-              'Your original records remain saved.');
+      setState(() => _sensitiveBackupStatus = result.deferredUnreadable > 0
+          ? 'Verified ${result.verified} of ${result.inspected} older wallet backups. '
+              '${result.deferredUnreadable} could not be read; their encrypted originals remain saved. '
+              'Upgrade is incomplete.'
+          : result.verified == 0
+              ? 'No older saved wallet secrets need preparation.'
+              : 'Checked ${result.verified} private cop${result.verified == 1 ? 'y' : 'ies'}. '
+                  'Your original records remain saved.');
     } catch (_) {
       if (mounted && app.sessionToken == token && app.vaultId == vaultId) {
         setState(() => _sensitiveBackupStatus =

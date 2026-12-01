@@ -6039,7 +6039,7 @@ Future<WalletBackupV2PreparationResult> prepareSensitiveWalletBackupsForOwner(
       vaultId: vaultId,
       token: token,
       accessIsCurrent: source.stillCurrent,
-    ).prepareAll();
+    ).prepareAll(deferUnreadableSource: true);
   } finally {
     source.close();
   }

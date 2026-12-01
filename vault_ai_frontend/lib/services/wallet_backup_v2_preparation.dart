@@ -74,6 +74,7 @@ class WalletBackupV2PreparationResult {
   final int inspected;
   final int created;
   final int verified;
+  final int deferredUnreadable;
 
   /// Exact old ciphertext and stable plain labels, keyed by the original
   /// vault_items ID. A generic V2 stage may add sidecars and change its
@@ -94,6 +95,7 @@ class WalletBackupV2PreparationResult {
     required this.inspected,
     required this.created,
     required this.verified,
+    this.deferredUnreadable = 0,
     this.verifiedLegacySources = const {},
     this.verifiedBackups = const {},
   });
@@ -214,10 +216,14 @@ class WalletBackupV2Preparation {
   Future<WalletBackupV2PreparationResult> prepareAll({
     int maxRecords = 5000,
     bool bindForRetirement = false,
+    bool deferUnreadableSource = false,
   }) async {
     _checkAccess();
     if (maxRecords <= 0 || maxRecords > 5000) {
       throw const FormatException('Invalid wallet backup limit');
+    }
+    if (bindForRetirement && deferUnreadableSource) {
+      throw const FormatException('Retirement requires every wallet backup');
     }
     final inventory = await export.listItemsBounded(maxRecords: maxRecords);
     _checkAccess();
@@ -240,6 +246,7 @@ class WalletBackupV2Preparation {
     var inspected = 0;
     var created = 0;
     var verified = 0;
+    var deferredUnreadable = 0;
     final verifiedSources = <int, String>{};
     final verifiedBackups = <int, ({
       String recordId,
@@ -270,10 +277,26 @@ class WalletBackupV2Preparation {
           !_sourceSnapshotPattern.hasMatch(source.sourceSnapshot)) {
         throw const FormatException('Older wallet backup source changed');
       }
-      final legacyRecord = _validatedLegacyBackup(
-          await legacyCodec.decodeLegacyItem(source.ciphertext),
-          itemType as String,
-          secretType);
+      // Only a local decode/shape failure may be deferred during the
+      // copy-only pass. Inventory, export, stage, readback, and source-change
+      // failures still stop the pass. The original old row is untouched.
+      late final Map<String, dynamic> legacyRecord;
+      try {
+        legacyRecord = _validatedLegacyBackup(
+            await legacyCodec.decodeLegacyItem(source.ciphertext),
+            itemType as String,
+            secretType);
+      } on FormatException {
+        _checkAccess();
+        if (!deferUnreadableSource) rethrow;
+        deferredUnreadable++;
+        continue;
+      } on SecretBoxAuthenticationError {
+        _checkAccess();
+        if (!deferUnreadableSource) rethrow;
+        deferredUnreadable++;
+        continue;
+      }
       _checkAccess();
       final recordId = await _recordId(itemId, source.sourceSnapshot);
       late final String verifiedCiphertext;
@@ -375,6 +398,7 @@ class WalletBackupV2Preparation {
       inspected: inspected,
       created: created,
       verified: verified,
+      deferredUnreadable: deferredUnreadable,
       verifiedLegacySources: Map<int, String>.unmodifiable(verifiedSources),
       verifiedBackups: Map.unmodifiable(verifiedBackups),
     );
@@ -388,7 +412,8 @@ class WalletBackupV2Preparation {
     WalletBackupV2PreparationResult prepared,
   ) async {
     _checkAccess();
-    if (prepared.inspected != prepared.verified ||
+    if (prepared.deferredUnreadable != 0 ||
+        prepared.inspected != prepared.verified ||
         prepared.verifiedLegacySources.length != prepared.verified ||
         prepared.verifiedBackups.length != prepared.verified) {
       throw const FormatException('Wallet backup preparation incomplete');

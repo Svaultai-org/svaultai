@@ -48,6 +48,40 @@ class _Export extends LegacyCiphertextExportClient {
   }
 }
 
+class _MultipleExport extends LegacyCiphertextExportClient {
+  _MultipleExport(this.sources, {this.failReadId})
+      : super(
+          post: (_, __) async => throw StateError('Unexpected export request'),
+          proofProvider: () async => 'synthetic-proof',
+        );
+
+  final Map<int, LegacyCiphertextSource> sources;
+  final int? failReadId;
+
+  @override
+  Future<List<Map<String, dynamic>>> listItemsBounded({
+    required int maxRecords,
+  }) async => [
+        for (final entry in sources.entries)
+          {
+            'item_id': entry.key,
+            'item_type': entry.value.sourceMetadata['item_type'],
+            'ciphertext_chars': entry.value.ciphertext.length,
+          },
+      ];
+
+  @override
+  Future<LegacyCiphertextSource> readItemSource({
+    required int itemId,
+    required int ciphertextChars,
+  }) async {
+    if (itemId == failReadId) throw StateError('Synthetic export failure');
+    final source = sources[itemId]!;
+    expect(ciphertextChars, source.ciphertext.length);
+    return source;
+  }
+}
+
 class _Server {
   final rows = <String, Map<String, dynamic>>{};
   final writes = <Map<String, dynamic>>[];
@@ -168,6 +202,101 @@ Future<
 }
 
 void main() {
+  test('copy-only owner pass defers unreadable backup and prepares next row',
+      () async {
+    final setup = await _setup();
+    final broken = LegacyCiphertextSource(
+      ciphertext: 'not-base64',
+      sourceSnapshot: _snapshotA,
+      sourceMetadata: const {'item_type': 'crypto_private_key'},
+    );
+    final export = _MultipleExport({42: broken, 43: setup.export.source});
+    final preparation = WalletBackupV2Preparation(
+      export: export,
+      legacyCodec: setup.preparation.legacyCodec,
+      mvk: setup.preparation.mvk,
+      vaultId: 'synthetic-vault',
+      post: setup.server.post,
+      get: setup.server.get,
+      accessIsCurrent: () => true,
+    );
+    final result = await preparation.prepareAll(deferUnreadableSource: true);
+    expect((result.inspected, result.created, result.verified,
+        result.deferredUnreadable), (2, 1, 1, 1));
+    expect(result.verifiedBackups.keys, {43});
+    expect(setup.server.writes, hasLength(1));
+    expect(broken.ciphertext, 'not-base64');
+    await expectLater(
+      preparation.verifyPreparedSourcesUnchanged(result),
+      throwsFormatException,
+    );
+    await expectLater(
+      preparation.prepareAll(
+        bindForRetirement: true,
+        deferUnreadableSource: true,
+      ),
+      throwsFormatException,
+    );
+  });
+
+  test('strict retirement and export failures never defer an unreadable row',
+      () async {
+    final setup = await _setup();
+    final broken = LegacyCiphertextSource(
+      ciphertext: 'not-base64',
+      sourceSnapshot: _snapshotA,
+      sourceMetadata: const {'item_type': 'crypto_private_key'},
+    );
+    WalletBackupV2Preparation withExport(_MultipleExport export) =>
+        WalletBackupV2Preparation(
+          export: export,
+          legacyCodec: setup.preparation.legacyCodec,
+          mvk: setup.preparation.mvk,
+          vaultId: 'synthetic-vault',
+          post: setup.server.post,
+          get: setup.server.get,
+          accessIsCurrent: () => true,
+        );
+    await expectLater(
+      withExport(_MultipleExport({42: broken, 43: setup.export.source}))
+          .prepareAll(bindForRetirement: true),
+      throwsFormatException,
+    );
+    await expectLater(
+      withExport(_MultipleExport(
+        {42: broken, 43: setup.export.source},
+        failReadId: 42,
+      )).prepareAll(deferUnreadableSource: true),
+      throwsStateError,
+    );
+    expect(setup.server.writes, isEmpty);
+  });
+
+  test('copy-only pass defers an authentication-failed old ciphertext',
+      () async {
+    final setup = await _setup();
+    final altered = base64.decode(setup.export.source.ciphertext);
+    altered[15] ^= 1;
+    final broken = LegacyCiphertextSource(
+      ciphertext: base64.encode(altered),
+      sourceSnapshot: _snapshotA,
+      sourceMetadata: const {'item_type': 'crypto_private_key'},
+    );
+    final preparation = WalletBackupV2Preparation(
+      export: _MultipleExport({42: broken, 43: setup.export.source}),
+      legacyCodec: setup.preparation.legacyCodec,
+      mvk: setup.preparation.mvk,
+      vaultId: 'synthetic-vault',
+      post: setup.server.post,
+      get: setup.server.get,
+      accessIsCurrent: () => true,
+    );
+    final result = await preparation.prepareAll(deferUnreadableSource: true);
+    expect((result.deferredUnreadable, result.verified), (1, 1));
+    expect(setup.server.writes, hasLength(1));
+    expect(result.verifiedBackups.keys, {43});
+  });
+
   test('all three supported sensitive backup types stay encrypted on wire',
       () async {
     for (final backup in <({String category, String secretType})>[
