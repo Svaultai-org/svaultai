@@ -61,6 +61,9 @@ class Connection:
     def commit(self):
         self.database.commit()
 
+    def rollback(self):
+        self.database.rollback()
+
     def close(self):
         # Match pooled PostgreSQL close: unsuccessful batches are rolled back.
         self.database.rollback()
@@ -107,8 +110,18 @@ class MemoryMigrationPreservationTests(unittest.TestCase):
         self.reader_db = patch.object(reader, "get_db", self.connection)
         self.migration_db.start()
         self.reader_db.start()
+        self.read_proof = patch.object(
+            migration, "require_recent_zk_proof_on_cursor", return_value=None,
+        )
+        self.write_proof = patch.object(
+            migration, "consume_recent_zk_proof_on_cursor", return_value=None,
+        )
+        self.read_proof.start()
+        self.write_proof.start()
 
     def tearDown(self):
+        self.write_proof.stop()
+        self.read_proof.stop()
         self.reader_db.stop()
         self.migration_db.stop()
         self.flags.stop()
@@ -129,7 +142,7 @@ class MemoryMigrationPreservationTests(unittest.TestCase):
         self.database.commit()
 
     def apply(self, rows, marker=migration.MEMORY_PAYLOAD_FORMAT, table="vault_ai_memory"):
-        body = {"table": table, "rows": rows}
+        body = {"table": table, "rows": rows, "zk_proof_token": "synthetic-proof"}
         if marker is not None:
             body["memory_payload_format"] = marker
         return self.client.post("/vault/metadata-migration/apply-batch", json=body)
@@ -199,7 +212,7 @@ class MemoryMigrationPreservationTests(unittest.TestCase):
         before = dict(self.database.execute("SELECT * FROM vault_ai_memory").fetchone())
         self.assertEqual(self.apply([self.row()]).json(),
                          {"applied": 0, "skipped": 1})
-        batch = self.client.get("/vault/metadata-migration/next-batch").json()
+        batch = self.client.post("/vault/metadata-migration/next-batch", json={"zk_proof_token": "synthetic-proof"}).json()
         self.assertEqual(batch["table"], "")
         after = dict(self.database.execute("SELECT * FROM vault_ai_memory").fetchone())
         self.assertEqual(after, before)
@@ -260,14 +273,14 @@ class MemoryMigrationPreservationTests(unittest.TestCase):
         self.database.execute("UPDATE vault_ai_memory SET memory_key = NULL WHERE id = 2")
         self.database.commit()
         path = "/vault/metadata-migration/next-batch?limit=1"
-        first = self.client.get(path).json()
+        first = self.client.post(path, json={"zk_proof_token": "synthetic-proof"}).json()
         self.assertEqual(first["remaining_estimate"], 2)
         self.assertEqual(first["rows"][0]["plaintext"], {
             "memory_key": "Synthetic title", "memory_value": "SYNTHETIC-MEMORY-CANARY-2819",
             "memory_normalized_key": "synthetic title",
         })
         self.assertEqual(self.apply([self.row(first["rows"][0]["row_id"])]).json()["applied"], 1)
-        second = self.client.get(path).json()
+        second = self.client.post(path, json={"zk_proof_token": "synthetic-proof"}).json()
         self.assertEqual(second["remaining_estimate"], 1)
         self.assertEqual(second["rows"][0]["row_id"], 2)
         self.assertEqual(second["rows"][0]["plaintext"], {
@@ -275,7 +288,7 @@ class MemoryMigrationPreservationTests(unittest.TestCase):
             "memory_normalized_key": "synthetic title",
         })
         self.assertEqual(self.apply([self.row(2)]).json()["applied"], 1)
-        finished = self.client.get(path)
+        finished = self.client.post(path, json={"zk_proof_token": "synthetic-proof"})
         self.assertEqual(finished.status_code, 200)
         self.assertEqual(finished.json()["table"], "")
         self.assertEqual(len(self.client.get("/vault/ciphertext/vault-ai-memory").json()), 2)

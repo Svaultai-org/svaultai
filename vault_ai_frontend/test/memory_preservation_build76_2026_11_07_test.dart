@@ -68,6 +68,10 @@ class _MigrationStore {
 
   Future<Map<String, dynamic>> post(String path, Map<String, dynamic> body,
       {String? bearerToken}) async {
+    if (path.endsWith('/next-batch')) {
+      expect(body['zk_proof_token'], 'synthetic-proof');
+      return get(path, bearerToken: bearerToken);
+    }
     attempts
         .add(Map<String, dynamic>.from(jsonDecode(jsonEncode(body)) as Map));
     if (table == 'vault_ai_memory') {
@@ -102,6 +106,7 @@ class _MigrationStore {
           sessionToken: 'synthetic-migration-token',
           get: get,
           post: post,
+          proofProvider: () async => 'synthetic-proof',
           maxBatchesPerRun: maxBatches);
 }
 
@@ -268,6 +273,7 @@ void main() {
         mvk: ZkActiveMvk.current()!,
         sessionToken: 'synthetic-migration-token',
         maxBatchesPerRun: 1,
+        proofProvider: () async => 'synthetic-proof',
         get: (path, {bearerToken}) async {
           if (path.endsWith('/memory-capabilities')) {
             return {
@@ -298,6 +304,21 @@ void main() {
           };
         },
         post: (path, body, {bearerToken}) async {
+          if (path.endsWith('/next-batch')) {
+            return {
+              'table': 'vault_ai_memory',
+              'rows': [
+                {
+                  'row_id': 'owned-memory-1',
+                  'plaintext': {
+                    'memory_key': _title,
+                    'memory_value': _value,
+                    'memory_normalized_key': _title.toLowerCase(),
+                  }
+                }
+              ],
+            };
+          }
           expect(path, '/vault/metadata-migration/apply-batch');
           expect(body['memory_payload_format'], memoryMigrationPayloadFormat);
           applied = Map<String, dynamic>.from(body);

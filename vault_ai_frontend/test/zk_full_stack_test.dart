@@ -21,9 +21,6 @@ void main() {
     test('runOnce completes when server returns empty batch', () async {
       Future<Map<String, dynamic>> fakeGet(String path,
           {String? bearerToken}) async {
-        if (path.contains('next-batch')) {
-          return {'table': '', 'rows': [], 'remaining_estimate': 0};
-        }
         if (path.contains('status')) {
           return {
             'completed_tables': ['uploaded_files', 'vault_items',
@@ -39,13 +36,16 @@ void main() {
         String path,
         Map<String, dynamic> body, {
         String? bearerToken,
-      }) async => {'applied': 0, 'skipped': 0};
+      }) async => path.contains('next-batch')
+          ? {'table': '', 'rows': [], 'remaining_estimate': 0}
+          : {'applied': 0, 'skipped': 0};
 
       final client = MetadataMigrationClient(
         mvk: SecretKey(Uint8List(32)),
         sessionToken: 'unused',
         post: fakePost,
         get: fakeGet,
+        proofProvider: () async => 'synthetic-proof',
       );
       final result = await client.runOnce();
       expect(result.completed, isTrue);
@@ -54,13 +54,26 @@ void main() {
 
     test('runOnce encrypts rows and posts ciphertext', () async {
       final calls = <Map<String, dynamic>>[];
-      int getCount = 0;
+      int batchCount = 0;
 
       Future<Map<String, dynamic>> fakeGet(String path,
           {String? bearerToken}) async {
-        getCount++;
+        return {
+          'completed_tables': [],
+          'pending_tables': ['uploaded_files'],
+          'completed_at': null,
+        };
+      }
+
+      Future<Map<String, dynamic>> fakePost(
+        String path,
+        Map<String, dynamic> body, {
+        String? bearerToken,
+      }) async {
         if (path.contains('next-batch')) {
-          if (getCount == 1) {
+          expect(body['zk_proof_token'], 'synthetic-proof');
+          batchCount++;
+          if (batchCount == 1) {
             return {
               'table': 'uploaded_files',
               'rows': [
@@ -77,18 +90,7 @@ void main() {
           }
           return {'table': '', 'rows': [], 'remaining_estimate': 0};
         }
-        return {
-          'completed_tables': [],
-          'pending_tables': ['uploaded_files'],
-          'completed_at': null,
-        };
-      }
-
-      Future<Map<String, dynamic>> fakePost(
-        String path,
-        Map<String, dynamic> body, {
-        String? bearerToken,
-      }) async {
+        expect(body['zk_proof_token'], 'synthetic-proof');
         calls.add(body);
         return {'applied': 1, 'skipped': 0};
       }
@@ -100,6 +102,7 @@ void main() {
         sessionToken: 'unused',
         post: fakePost,
         get: fakeGet,
+        proofProvider: () async => 'synthetic-proof',
       );
       final result = await client.runOnce();
       expect(result.batchesApplied, 1);

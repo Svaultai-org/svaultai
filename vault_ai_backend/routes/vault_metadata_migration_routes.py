@@ -40,6 +40,10 @@ from auth_local import (
     SessionPrincipal,
 )
 from device_gate import verify_trusted_device
+from routes.auth_zk_routes import (
+    consume_recent_zk_proof_on_cursor,
+    require_recent_zk_proof_on_cursor,
+)
 from vault_core import get_db
 
 
@@ -153,6 +157,10 @@ class NextBatchResponse(BaseModel):
     completed_tables: list[str]
 
 
+class NextBatchRequest(BaseModel):
+    zk_proof_token: str = Field(..., min_length=1, max_length=128)
+
+
 class ApplyBatchRow(BaseModel):
     row_id: Any = Field(..., description="Primary-key value (int or text).")
     ciphertext: dict[str, str] = Field(
@@ -163,6 +171,7 @@ class ApplyBatchRow(BaseModel):
 class ApplyBatchRequest(BaseModel):
     table: str = Field(..., min_length=1, max_length=64)
     rows: list[ApplyBatchRow]
+    zk_proof_token: str = Field(..., min_length=1, max_length=128)
     memory_payload_format: Optional[str] = Field(None, max_length=32)
 
 
@@ -194,11 +203,13 @@ def memory_migration_capabilities(
     }
 
 
-@router.get(
+@router.post(
     "/vault/metadata-migration/next-batch",
     response_model=NextBatchResponse,
 )
 def next_batch(
+    payload: NextBatchRequest,
+    response: Response,
     principal: SessionPrincipal = Depends(verify_trusted_device),
     limit: int = BATCH_SIZE_DEFAULT,
 ) -> NextBatchResponse:
@@ -211,6 +222,10 @@ def next_batch(
     conn = get_db()
     try:
         cur = conn.cursor(cursor_factory=RealDictCursor)
+        require_recent_zk_proof_on_cursor(
+            payload.zk_proof_token, principal, cur,
+        )
+        response.headers["Cache-Control"] = "no-store"
         _ensure_state_row(cur, principal["vault_id"])
         cur.execute(
             "SELECT * FROM vault_metadata_migration_state WHERE vault_id = %s",
@@ -359,6 +374,11 @@ def apply_batch(
                 raise HTTPException(
                     status_code=400, detail="memory_aggregate_envelope_required",
                 )
+    elif any(
+        set(row.ciphertext) - set(spec.ciphertext_columns)
+        for row in payload.rows
+    ):
+        raise HTTPException(status_code=400, detail="unknown_ciphertext_column")
 
     applied = 0
     skipped = 0
@@ -366,6 +386,9 @@ def apply_batch(
     conn = get_db()
     try:
         cur = conn.cursor()
+        consume_recent_zk_proof_on_cursor(
+            payload.zk_proof_token, principal, cur,
+        )
         # Each file may take an advisory lock; use one order for batched
         # backfills so concurrent clients cannot lock A/B in reverse order.
         rows = (sorted(payload.rows, key=lambda row: str(row.row_id))
@@ -376,7 +399,11 @@ def apply_batch(
                 raw_val = row.ciphertext.get(ct_col)
                 if raw_val is None:
                     continue
-                ct_map[ct_col] = _b64url_decode(raw_val, name=ct_col)
+                envelope = _b64url_decode(raw_val, name=ct_col)
+                if len(envelope) < 29 or envelope[0] != 1:
+                    raise HTTPException(status_code=400,
+                                        detail="invalid_ciphertext_envelope")
+                ct_map[ct_col] = envelope
 
             if not ct_map:
                 skipped += 1
@@ -400,6 +427,15 @@ def apply_batch(
             plaintext_not_null_parts = " OR ".join(
                 f"{col} IS NOT NULL" for col in spec.plaintext_columns
             )
+            # The client encrypts exactly the source fields it received.
+            # Check that shape in the same UPDATE that clears plaintext, so
+            # an omitted or concurrently changed field can never be erased.
+            source_shape = " AND ".join(
+                f"{plain} IS {'NOT ' if cipher in ct_map else ''}NULL"
+                for plain, cipher in zip(
+                    spec.plaintext_columns, spec.ciphertext_columns,
+                )
+            ) if spec.table != "vault_ai_memory" else "TRUE"
 
             params: list[Any] = [
                 *ct_map.values(),
@@ -422,12 +458,6 @@ def apply_batch(
                     "SELECT pg_advisory_xact_lock(hashtext(%s), hashtext(%s))",
                     (principal["vault_id"], row.row_id),
                 )
-                from routes.file_v2_routes import (
-                    invalidate_unverified_legacy_stage_for_file_mutation,
-                )
-                invalidate_unverified_legacy_stage_for_file_mutation(
-                    cur, principal["vault_id"], row.row_id,
-                )
             cur.execute(
                 f"""
                 UPDATE {spec.table}
@@ -435,15 +465,26 @@ def apply_batch(
                  WHERE {spec.id_column} = %s
                    AND vault_id = %s
                    AND ({plaintext_not_null_parts})
+                   AND ({source_shape})
                    {preserve_existing_payload}
                 """,
                 params,
             )
             if cur.rowcount == 1:
+                if spec.table == "uploaded_files":
+                    from routes.file_v2_routes import (
+                        invalidate_unverified_legacy_stage_for_file_mutation,
+                    )
+                    invalidate_unverified_legacy_stage_for_file_mutation(
+                        cur, principal["vault_id"], row.row_id,
+                    )
                 applied += 1
             else:
                 skipped += 1
         conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
     finally:
         conn.close()
 

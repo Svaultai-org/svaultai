@@ -3193,7 +3193,7 @@ class AppState extends ChangeNotifier {
         runZkPinGateMigrationBestEffort(
           pinGateRequested: scheduleZkMigrationAfterUnlock,
           opaqueRestored: zkRestore != null,
-          scheduleMetadata: () => _scheduleMetadataMigration(app: this),
+          scheduleMetadata: () => _scheduleMetadataMigration(app: this, pin: pin),
           scheduleContent: () => _scheduleLegacyContentStage(app: this, pin: pin),
           onScheduleFailure: (failure) => _legacyStageDiagnostic(
             failure == ZkPinGateMigrationScheduleFailure.metadata
@@ -5671,7 +5671,7 @@ WalletV2ActiveClient? _walletV2ClientFor(AppState app) {
 /// unwrap. This helper only publishes when a live MVK is already
 /// visible (i.e. the caller went through a ZK path); legacy vaults
 /// have no MVK and this helper safely no-ops for them.
-void _scheduleMetadataMigration({required AppState app}) {
+void _scheduleMetadataMigration({required AppState app, required String pin}) {
   final token = app.sessionToken;
   final vaultName = app.vaultName;
   final vaultId = app.vaultId;
@@ -5686,6 +5686,7 @@ void _scheduleMetadataMigration({required AppState app}) {
     sessionToken: token,
     post: _zkHttpPost,
     get: _zkHttpGet,
+    proofProvider: () => _zkActionProof(app, token, pin),
   ));
 }
 
@@ -6765,7 +6766,7 @@ Future<bool> _deriveKeyAndUnlock({
   app.markUnlocked();
 
   _refreshSessionListsBestEffort(app);
-  _scheduleMetadataMigration(app: app);
+  _scheduleMetadataMigration(app: app, pin: pin);
   return true;
 }
 
@@ -7180,7 +7181,7 @@ class _LoginPageState extends State<LoginPage> with RouteAware {
         // if the login itself failed. Swallow-and-log so the user
         // still lands on /chat.
         try {
-          _scheduleMetadataMigration(app: app);
+          _scheduleMetadataMigration(app: app, pin: pin);
           if (!kPrivateOnlyUnlockEnabled) {
             _scheduleLegacyContentStage(app: app, pin: pin);
           }
@@ -8227,7 +8228,7 @@ class _UnlockPageState extends State<UnlockPage> {
         // must not surface as a raw Dart exception (the old
         // "Null check operator used on a null value" symptom).
         try {
-          _scheduleMetadataMigration(app: app);
+          _scheduleMetadataMigration(app: app, pin: pin);
           if (!kPrivateOnlyUnlockEnabled) {
             _scheduleLegacyContentStage(app: app, pin: pin);
           }

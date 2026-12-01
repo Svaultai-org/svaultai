@@ -1,7 +1,7 @@
 // Client-side lazy metadata migration.
 //
 // After successful vault unlock, the client polls
-// /vault/metadata-migration/next-batch, encrypts each row's legacy
+// /vault/metadata-migration/next-batch with a fresh OPAQUE proof, encrypts each row's legacy
 // plaintext metadata locally under the appropriate vault-scoped
 // subkey, and posts /vault/metadata-migration/apply-batch. The
 // server writes the ciphertext columns. Memory source fields stay intact
@@ -62,6 +62,7 @@ class MetadataMigrationClient {
   final String sessionToken;
   final HttpJsonPost post;
   final HttpJsonGet get;
+  final Future<String> Function() proofProvider;
   final int maxBatchesPerRun;
 
   MetadataMigrationClient({
@@ -69,6 +70,7 @@ class MetadataMigrationClient {
     required this.sessionToken,
     required this.post,
     required this.get,
+    required this.proofProvider,
     this.maxBatchesPerRun = 20,
   });
 
@@ -83,8 +85,13 @@ class MetadataMigrationClient {
 
     try {
       for (var i = 0; i < maxBatchesPerRun; i++) {
-        final batch = await get(
+        final proof = await proofProvider();
+        if (proof.isEmpty) {
+          throw StateError('Private migration proof is unavailable');
+        }
+        final batch = await post(
           '/vault/metadata-migration/next-batch',
+          {'zk_proof_token': proof},
           bearerToken: sessionToken,
         ).timeout(const Duration(seconds: 12));
 
@@ -179,6 +186,7 @@ class MetadataMigrationClient {
             'table': table,
             if (table == 'vault_ai_memory')
               'memory_payload_format': memoryMigrationPayloadFormat,
+            'zk_proof_token': proof,
             'rows': ciphertextRows,
           },
           bearerToken: sessionToken,
@@ -290,6 +298,7 @@ Future<MigrationRunResult> runMetadataMigrationBestEffort({
   required String sessionToken,
   required HttpJsonPost post,
   required HttpJsonGet get,
+  required Future<String> Function() proofProvider,
 }) async {
   try {
     final client = MetadataMigrationClient(
@@ -297,6 +306,7 @@ Future<MigrationRunResult> runMetadataMigrationBestEffort({
       sessionToken: sessionToken,
       post: post,
       get: get,
+      proofProvider: proofProvider,
     );
     return await client.runOnce();
   } catch (err) {

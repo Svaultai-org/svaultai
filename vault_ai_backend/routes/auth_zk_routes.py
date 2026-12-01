@@ -2002,6 +2002,23 @@ def _recent_proof_belongs_to_session(
         return False
 
 
+def require_recent_zk_proof_on_cursor(
+    proof_token: str,
+    principal: SessionPrincipal,
+    cur: Any,
+) -> None:
+    """Authorize a read with an unconsumed, session-bound OPAQUE proof."""
+    if not _recent_proof_belongs_to_session(proof_token, principal):
+        raise HTTPException(status_code=401, detail=GENERIC_ZK_AUTH_ERROR)
+    cur.execute(
+        "SELECT 1 FROM vault_zk_login_slots WHERE slot_id=%s "
+        "AND vault_id=%s AND expires_at>NOW()",
+        (proof_token, principal["vault_id"]),
+    )
+    if cur.fetchone() is None:
+        raise HTTPException(status_code=401, detail=GENERIC_ZK_AUTH_ERROR)
+
+
 def consume_recent_zk_proof(
     proof_token: str,
     principal: SessionPrincipal,
