@@ -196,6 +196,17 @@ def test_empty_fenced_vault_rejects_older_memory_insert_on_postgres():
             cur.execute("SELECT COUNT(*) FROM vault_ai_memory WHERE vault_id=%s",
                         (vault_id,))
             assert cur.fetchone()[0] == 0
+            cur.execute(
+                """INSERT INTO vault_ai_memory
+                   (vault_id,memory_type,payload_ciphertext,
+                    memory_lookup_hash,memory_record_id)
+                   VALUES (%s,'note',%s,%s,%s)""",
+                (vault_id, b"\x01" + b"n" * 40, b"h" * 32,
+                 f"synthetic-{uuid4()}"),
+            )
+            cur.execute("SELECT COUNT(*) FROM vault_ai_memory WHERE vault_id=%s",
+                        (vault_id,))
+            assert cur.fetchone()[0] == 1
     finally:
         conn.rollback()
         conn.close()
