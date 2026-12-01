@@ -160,7 +160,6 @@ void main() {
       await expectLater(
         client.saveGeneratedLoginDraftCiphertext(
           authToken: token,
-          pin: pin,
           draftId: 'synthetic-draft',
           service: 'Saved login',
           fields: {'username': 'synthetic-user'},

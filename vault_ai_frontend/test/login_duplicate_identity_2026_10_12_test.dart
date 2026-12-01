@@ -11,6 +11,8 @@ import 'package:vault_ai_frontend/l10n/app_localizations.dart';
 import 'package:vault_ai_frontend/logins_page.dart';
 import 'package:vault_ai_frontend/services/vault_key_hierarchy.dart';
 import 'package:vault_ai_frontend/services/zk_active_mvk.dart';
+import 'package:vault_ai_frontend/services/session_termination.dart' as session;
+import 'package:vault_ai_frontend/services/zk_pin_free_item_read_session.dart';
 
 const client = VaultAIClient(baseUrl: 'http://127.0.0.1:9');
 
@@ -51,6 +53,17 @@ class Fixture {
       if (lockDuringInventoryRead) ZkActiveMvk.clear();
       return http.Response(jsonEncode({'items': legacy}), 200);
     }
+    if (request.method == 'GET' && path == '/vault/items/metadata') {
+      if (lockDuringInventoryRead) ZkActiveMvk.clear();
+      return http.Response(jsonEncode({
+        'records': [for (final row in legacy) {
+          'item_id': row['id'], 'item_type': row['item_type'],
+          'service': row['service'], 'is_legacy': true,
+        }],
+        'has_more': false,
+        'next_after_item_id': legacy.isEmpty ? 0 : legacy.last['id'],
+      }), 200);
+    }
     writes.add(request);
     if (request.method == 'POST' && path == '/vault/ciphertext/vault-items') {
       if (rejectCiphertextWrite) {
@@ -84,7 +97,13 @@ class Fixture {
   Future<T> run<T>(Future<T> Function() action) =>
       http.runWithClient(action, () => MockClient(respond));
 
-  void unlock() => ZkActiveMvk.set(mvk: mvk, vaultId: 'synthetic', vaultHandle: 'synthetic');
+  void unlock() {
+    session.SessionTermination.instance.bindSession('synthetic');
+    ZkPinFreeItemReadSession.instance.bind(
+      sessionToken: 'synthetic', offered: true,
+    );
+    ZkActiveMvk.set(mvk: mvk, vaultId: 'synthetic', vaultHandle: 'synthetic');
+  }
 }
 
 Future<Map<String, dynamic>> read({String? id}) => client.getVaultSecureItem(
@@ -95,10 +114,14 @@ Future<Map<String, dynamic>> edit({String? id, bool create = false, String title
 Future<Map<String, dynamic>> remove({String? id}) => client.deleteVaultSecureItem(
     vaultName: '', service: 'Duplicate', itemType: 'login', pin: 'synthetic', authToken: 'synthetic', itemId: id);
 Future<Map<String, dynamic>> draft(String id) => client.saveGeneratedLoginDraftCiphertext(
-    authToken: 'synthetic', pin: 'synthetic', draftId: id, service: 'Duplicate', fields: {'password': 'new-synthetic'});
+    authToken: 'synthetic', draftId: id, service: 'Duplicate', fields: {'password': 'new-synthetic'});
 
 void main() {
-  tearDown(ZkActiveMvk.clear);
+  tearDown(() {
+    ZkActiveMvk.clear();
+    ZkPinFreeItemReadSession.instance.clear();
+    session.SessionTermination.instance.resetForTests();
+  });
 
   test('inventory keeps distinct ciphertext and legacy IDs with identical titles', () async {
     final f = Fixture()..unlock();
@@ -216,6 +239,15 @@ void main() {
     await f.row(11, draft: 'original');
     await expectLater(f.run(() => draft('different')), throwsA(isA<SavedItemConflictException>()));
     expect(f.writes, isEmpty);
+  });
+
+  test('generated draft without private inventory stays retryable and never sends PIN', () async {
+    final f = Fixture()..unlock();
+    ZkPinFreeItemReadSession.instance.clear();
+    await expectLater(f.run(() => draft('not-saved')),
+        throwsA(isA<GeneratedLoginPrivateInventoryUnavailable>()));
+    expect(f.writes, isEmpty);
+    expect(f.rows, isEmpty);
   });
 
   test('same draft retry after lost finalize reuses ID without a second write', () async {

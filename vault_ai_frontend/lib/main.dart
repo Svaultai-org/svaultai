@@ -19661,11 +19661,9 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
       throw StateError('generated_login_draft_incomplete');
     }
     try {
-      final pin = await _VaultCrypto.currentPinOrThrow();
       await VaultAIClient(baseUrl: backendBaseUrl)
           .saveGeneratedLoginDraftCiphertext(
         authToken: token,
-        pin: pin,
         draftId: draftId,
         service: service,
         fields: fields,
@@ -19682,6 +19680,9 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
       _showSnack(e.toString());
       rethrow;
     } on SavedItemUpdateRequiredException catch (e) {
+      if (mounted && app.sessionToken == token) _showSnack(e.toString());
+      rethrow;
+    } on GeneratedLoginPrivateInventoryUnavailable catch (e) {
       if (mounted && app.sessionToken == token) _showSnack(e.toString());
       rethrow;
     } catch (_) {

@@ -94,6 +94,14 @@ const bool kEnableKeylessSavedItemRead = bool.fromEnvironment(
   defaultValue: false,
 );
 
+class GeneratedLoginPrivateInventoryUnavailable implements Exception {
+  const GeneratedLoginPrivateInventoryUnavailable();
+
+  @override
+  String toString() =>
+      'Private saved-item access is temporarily unavailable. Keep this draft and try Save later.';
+}
+
 // Requires a staged, locally verified legacy ciphertext replacement route.
 // The old source remains active until a fresh OPAQUE proof promotes it.
 const bool kEnableKeylessLegacySavedItemEdit = bool.fromEnvironment(
@@ -6368,7 +6376,6 @@ class VaultAIClient {
   /// Credential values are never sent to the finalize endpoint.
   Future<Map<String, dynamic>> saveGeneratedLoginDraftCiphertext({
     required String authToken,
-    required String pin,
     required String draftId,
     required String service,
     required Map<String, dynamic> fields,
@@ -6398,16 +6405,15 @@ class VaultAIClient {
       }
     }
     if (existingItemId == null) {
-      final legacy = (kEnableKeylessSavedItemRead ||
-              ZkPinFreeItemReadSession.instance.activeForToken(authToken) ||
-              kEnableZkPinFreeSavedItemIndex)
-          ? await _listZkItemMetadata(authToken: authToken, mvk: mvk)
-          : await _listLegacyVaultSecureItems(
-              vaultName: '',
-              pin: pin,
-              authToken: authToken,
-              beforeResponse: () => _requireSavedItemKey(mvk),
-            );
+      // A generated credential must never use the legacy PIN-bearing title
+      // inventory. If the signed private inventory is unavailable, leave the
+      // chat card retryable until the client/server offer is ready.
+      if (!(kEnableKeylessSavedItemRead ||
+          ZkPinFreeItemReadSession.instance.activeForToken(authToken) ||
+          kEnableZkPinFreeSavedItemIndex)) {
+        throw const GeneratedLoginPrivateInventoryUnavailable();
+      }
+      final legacy = await _listZkItemMetadata(authToken: authToken, mvk: mvk);
       final rows = [
         ...(current['items'] as List? ?? const []),
         ...(legacy['items'] as List? ?? const []),
