@@ -7,7 +7,11 @@ library;
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show compute;
 import 'package:image/image.dart' as img;
+
+Set<String>? _analyzeVisualColors((Uint8List, String?) input) =>
+    ZkPrivateVisualColors.analyze(input.$1, mimeType: input.$2);
 
 class ZkVisualColorQuery {
   static final RegExp _word = RegExp(r'[a-z0-9]+');
@@ -99,6 +103,14 @@ class ZkPrivateVisualColors {
   static const int maxEncodedBytes = 2 * 1024 * 1024;
   static const int maxDecodedPixels = 4 * 1024 * 1024;
   static const int maxSampledPixels = 4096;
+
+  /// Decode on a worker isolate on native devices so large supported photos
+  /// do not block the chat UI. Flutter's compute handles web separately.
+  static Future<Set<String>?> analyzeOffUi(
+    Uint8List bytes, {
+    required String? mimeType,
+  }) =>
+      compute(_analyzeVisualColors, (bytes, mimeType));
 
   /// Returns null for formats or sizes that cannot be analyzed within the
   /// limits. The caller owns and clears [bytes] after this returns.

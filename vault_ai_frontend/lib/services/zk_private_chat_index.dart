@@ -126,9 +126,8 @@ class ZkPrivateChatIndexLoader {
           if (payload is! Map) {
             throw const FormatException('Invalid private item');
           }
-          final notes = payload['notes'] is String
-              ? payload['notes'] as String
-              : '';
+          final notes =
+              payload['notes'] is String ? payload['notes'] as String : '';
           final fields = payload['fields'];
           final extra = <String>[];
           if (fields is Map) {
@@ -196,8 +195,7 @@ class ZkPrivateChatIndexLoader {
     var textFiles = 0;
     var textBytes = 0;
     var contentIndexedFiles = 0;
-    final searchPixels =
-        visualQuery != null &&
+    final searchPixels = visualQuery != null &&
         ZkVisualColorQuery.tryParse(visualQuery!) != null;
     var visualFiles = 0;
     var visualBytes = 0;
@@ -270,7 +268,7 @@ class ZkPrivateChatIndexLoader {
               final downloaded = await reader.download(manifest.fileId);
               try {
                 _checkAccess();
-                final found = ZkPrivateVisualColors.analyze(
+                final found = await ZkPrivateVisualColors.analyzeOffUi(
                   downloaded.bytes,
                   mimeType: manifest.contentType,
                 );
@@ -335,9 +333,8 @@ class ZkPrivateChatIndexLoader {
       savedItems: savedItems,
       files: files,
       incomplete: incomplete,
-      totalListedFiles: fileRows.length > files.length
-          ? fileRows.length
-          : files.length,
+      totalListedFiles:
+          fileRows.length > files.length ? fileRows.length : files.length,
       contentIndexedFiles: contentIndexedFiles,
     );
   }

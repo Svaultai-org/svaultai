@@ -61,6 +61,17 @@ void main() {
     );
   });
 
+  test('worker analysis returns the same bounded pixel colors', () async {
+    final photo = _png(255, 0, 0);
+    expect(
+      await ZkPrivateVisualColors.analyzeOffUi(
+        photo,
+        mimeType: 'image/png',
+      ),
+      {'red'},
+    );
+  });
+
   test('color lookup uses analyzed pixels, not a misleading file name', () {
     const files = [
       ZkLocalChatRecord(
