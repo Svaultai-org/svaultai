@@ -1,4 +1,4 @@
-"""Orphan cleanup cannot erase a row without its user-deletion tombstone."""
+"""Orphan cleanup requires an explicit-deletion tombstone and write guards."""
 
 import hashlib
 
@@ -9,12 +9,14 @@ from scripts import purge_tombstoned_v2_orphans as cleanup
 
 class _Db:
     def __init__(self, *, tombstone=True, guard=True,
+                 tombstone_reason="user_requested",
                  version="0066_extracted_text_quota"):
         self.version = version
         self.guard = guard
         self.rows = {name: [] for name in cleanup.TABLES}
         self.rows["file_v2_records"] = [("synthetic-deleted-vault", 2)]
         self.tombstone = tombstone
+        self.tombstone_reason = tombstone_reason
         self.rowcount = 0
         self.result = []
         self.commits = 0
@@ -32,7 +34,10 @@ class _Db:
             self.result = [(len(cleanup.TABLES) if self.guard else 0,)]
         elif "FROM vault_deletion_tombstones" in sql:
             digest = hashlib.sha256(b"synthetic-deleted-vault").hexdigest()
-            self.result = [(digest,)] if self.tombstone else []
+            self.result = [(digest,)] if (
+                self.tombstone
+                and self.tombstone_reason in _params[0]
+            ) else []
         else:
             for table in cleanup.TABLES:
                 if f"FROM {table} t" in sql:
@@ -88,7 +93,7 @@ def test_dry_run_has_no_delete_and_apply_needs_exact_inventory(monkeypatch):
 def test_unmatched_orphan_and_missing_guard_never_delete(monkeypatch):
     db = _Db(tombstone=False)
     monkeypatch.setattr(cleanup, "get_db", lambda: db)
-    with pytest.raises(RuntimeError, match="without user-deletion"):
+    with pytest.raises(RuntimeError, match="without explicit-deletion"):
         cleanup.run(apply=False, expected_records=None,
                     expected_vaults=None, expected_digest=None)
     assert db.deletes == 0
@@ -103,4 +108,19 @@ def test_unmatched_orphan_and_missing_guard_never_delete(monkeypatch):
             apply=True, expected_records=2, expected_vaults=1,
             expected_digest=observed["inventory_sha256"],
         )
+    assert db.deletes == 0
+
+
+def test_explicit_development_wipe_tombstone_is_eligible(monkeypatch):
+    db = _Db(tombstone_reason="development_full_user_wipe")
+    monkeypatch.setattr(cleanup, "get_db", lambda: db)
+    observed = cleanup.run(apply=False, expected_records=None,
+                           expected_vaults=None, expected_digest=None)
+    assert observed["orphan_records"] == 2
+    assert db.deletes == 0
+
+    db.tombstone_reason = "unpaid_inactive_6_months"
+    with pytest.raises(RuntimeError, match="without explicit-deletion"):
+        cleanup.run(apply=False, expected_records=None,
+                    expected_vaults=None, expected_digest=None)
     assert db.deletes == 0

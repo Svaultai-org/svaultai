@@ -1,4 +1,4 @@
-"""Remove V2 records left by vaults whose user-requested deletion is recorded.
+"""Remove V2 records left by explicitly deleted vaults.
 
 Dry run is the default. Apply requires an exact count and fingerprint from a
 fresh dry run, plus the V2 parent-write guard migration. No IDs or content are
@@ -21,6 +21,7 @@ TABLES = (
     "wallet_v2_records",
 )
 GUARD_REVISION = "0063_v2_vault_parent_write_guard"
+ALLOWED_DELETION_REASONS = ("user_requested", "development_full_user_wipe")
 
 
 def get_db():
@@ -52,7 +53,7 @@ def _inventory(cur) -> list[tuple[str, str, int]]:
     return rows
 
 
-def _require_user_delete_tombstones(cur, rows) -> None:
+def _require_explicit_delete_tombstones(cur, rows) -> None:
     hashes = {
         hashlib.sha256(vault_id.encode()).hexdigest()
         for _table, vault_id, _count in rows
@@ -62,13 +63,13 @@ def _require_user_delete_tombstones(cur, rows) -> None:
     cur.execute(
         """SELECT DISTINCT hashed_vault_id
              FROM vault_deletion_tombstones
-            WHERE deletion_reason = 'user_requested'
+            WHERE deletion_reason = ANY(%s)
               AND hashed_vault_id = ANY(%s)""",
-        (list(hashes),),
+        (list(ALLOWED_DELETION_REASONS), list(hashes)),
     )
     matched = {str(row[0]) for row in cur.fetchall()}
     if matched != hashes:
-        raise RuntimeError("orphan records without user-deletion tombstones")
+        raise RuntimeError("orphan records without explicit-deletion tombstones")
 
 
 def _require_parent_write_guards(cur) -> None:
@@ -99,7 +100,7 @@ def run(*, apply: bool, expected_records: int | None,
         cur.execute("SELECT version_num FROM alembic_version")
         version = str(cur.fetchone()[0])
         rows = _inventory(cur)
-        _require_user_delete_tombstones(cur, rows)
+        _require_explicit_delete_tombstones(cur, rows)
         records = sum(count for _table, _vault, count in rows)
         vaults = len({vault for _table, vault, _count in rows})
         digest = _digest(rows)
