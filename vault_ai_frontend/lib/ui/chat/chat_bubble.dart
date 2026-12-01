@@ -591,6 +591,21 @@ class _CardBubble extends StatelessWidget {
                 },
         );
         break;
+      case ChatMessage.kProviderEvidenceApproval:
+        body = ProviderEvidenceApprovalPanel(
+          approval: (msg.payload?['provider_approval'] is Map)
+              ? (msg.payload!['provider_approval'] as Map)
+                  .cast<String, dynamic>()
+              : const <String, dynamic>{},
+          onApprove: onCardAction == null
+              ? null
+              : (approval) async {
+                  await onCardAction!(
+                    msg, 'approve_provider_evidence', approval,
+                  );
+                },
+        );
+        break;
       default:
         body = const SizedBox.shrink();
     }

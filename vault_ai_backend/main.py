@@ -12052,6 +12052,81 @@ class ProviderEvidenceApprovalRequest(BaseModel):
     packet: dict
 
 
+class PrivateEvidenceIssueRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    kind: str = Field(..., max_length=32)
+    digest: str = Field(..., min_length=64, max_length=64)
+    source_file_ids: list[str] = Field(default_factory=list, max_length=32)
+
+
+class PrivateEvidenceApprovalRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    code: str = Field(..., min_length=32, max_length=32)
+    preview_json: str = Field(..., min_length=1, max_length=16000)
+
+
+@app.post("/ai/evidence/authorize-private")
+@limiter.limit("10/minute")
+async def authorize_private_evidence_endpoint(
+    request: Request,
+    payload: PrivateEvidenceIssueRequest,
+    principal=Depends(verify_trusted_device),
+):
+    # The body contains only a digest and structural V2 file IDs. Private
+    # titles/excerpts remain on the owner device until the Approve action.
+    from vault_provider_search_approval import issue_private_approval
+    session_id = str(principal.get("token_id") or "")
+    if not session_id:
+        raise HTTPException(status_code=401, detail="session_required")
+    code = await asyncio.to_thread(
+        issue_private_approval,
+        vault_id=str(principal["vault_id"]), session_id=session_id,
+        kind=payload.kind, digest=payload.digest,
+        source_file_ids=payload.source_file_ids,
+    )
+    if code is None:
+        raise HTTPException(status_code=409, detail="private_evidence_unavailable")
+    return JSONResponse({"code": code}, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/ai/evidence/approve-private")
+@limiter.limit("5/minute")
+async def approve_private_evidence_endpoint(
+    request: Request,
+    payload: PrivateEvidenceApprovalRequest,
+    principal=Depends(verify_trusted_device),
+):
+    from vault_provider_search_approval import consume_private_approval
+    session_id = str(principal.get("token_id") or "")
+    if not session_id:
+        raise HTTPException(status_code=401, detail="session_required")
+    approved = await asyncio.to_thread(
+        consume_private_approval,
+        vault_id=str(principal["vault_id"]), session_id=session_id,
+        code=payload.code, preview_json=payload.preview_json,
+    )
+    if approved is None:
+        raise HTTPException(status_code=409, detail="private_evidence_approval_invalid")
+    kind, exact_json = approved
+    from vault_private_search_provider import SYSTEM_PROMPT
+    from vault_ai_provider import chat_complete_with_fallback
+    from vault_config import ai as ai_config
+    result = await chat_complete_with_fallback(
+        messages=[
+            {"role": "system", "content": SYSTEM_PROMPT[kind]},
+            {"role": "user", "content": exact_json},
+        ],
+        model=ai_config().chat_model,
+        model_kind="chat",
+        temperature=0.3,
+        max_tokens=900,
+    )
+    answer = str(result.content or "").strip()
+    if not answer:
+        raise HTTPException(status_code=503, detail="provider_answer_unavailable")
+    return JSONResponse({"answer": answer}, headers={"Cache-Control": "no-store"})
+
+
 @app.post("/ai/evidence/approve")
 @limiter.limit("5/minute")
 async def approve_provider_evidence_endpoint(

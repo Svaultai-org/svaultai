@@ -67,6 +67,8 @@ class ChatMessage {
   
   
   static const String kVaultBrainAnswer = 'vault_brain_answer';
+  static const String kProviderEvidenceApproval =
+      'provider_evidence_approval';
 
   
   static const String kSecureItemResults = 'secure_item_results';
@@ -134,6 +136,7 @@ class ChatMessage {
       kind == kFileSearchResults ||
       kind == kCloudMediaApproval ||
       kind == kVaultBrainAnswer ||
+      kind == kProviderEvidenceApproval ||
       kind == kSecureItemResults ||
       kind == kCryptoWalletAction ||
       kind == kVaultChatCard;

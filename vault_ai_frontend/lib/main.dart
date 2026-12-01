@@ -70,6 +70,7 @@ import 'services/zk_private_chat.dart' as zk_private_chat;
 import 'services/zk_general_chat_bridge.dart' as zk_general_bridge;
 import 'services/zk_private_chat_flow.dart' as zk_chat_flow;
 import 'services/zk_private_chat_index.dart' as zk_chat_index;
+import 'services/zk_private_provider_evidence.dart' as zk_provider_evidence;
 import 'services/zk_private_credential_scan.dart' as zk_credential_scan;
 import 'services/zk_active_sk_vault.dart' as zk_sk_store;
 import 'services/vault_key_hierarchy.dart' as vk_hier;
@@ -998,6 +999,12 @@ const bool kEnableZkLegacyFileRename = bool.fromEnvironment(
 // It stays off until file V2 viewing and all chat entry points are verified.
 const bool kEnableZkPrivateChat = bool.fromEnvironment(
   'VAULTAI_ENABLE_ZK_PRIVATE_CHAT',
+  defaultValue: false,
+);
+// Show client-decrypted evidence previews only with the matching server-side
+// digest ticket gate enabled for this release.
+const bool kEnableExactSearchEvidenceApproval = bool.fromEnvironment(
+  'VAULTAI_EXACT_SEARCH_EVIDENCE_APPROVAL_ENABLED',
   defaultValue: false,
 );
 // Transitional opt-in for PIN-free OPAQUE chat. General questions use the
@@ -19749,7 +19756,9 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
     }
   }
 
-  Future<void> _scanPrivateCredentialFiles(AppState app, String token) async {
+  Future<void> _scanPrivateCredentialFiles(AppState app, String token, {
+    String question = 'Scan my vault files for credentials',
+  }) async {
     if (_privateCredentialScanInFlight) {
       _showSnack('Private file scan is already running.');
       return;
@@ -19814,6 +19823,11 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
       ).load();
       if (!currentAccess()) return;
       final scan = zk_credential_scan.ZkPrivateCredentialScan.scan(index);
+      final providerReview = kEnableExactSearchEvidenceApproval
+          ? zk_provider_evidence.ZkPrivateProviderEvidence.forCredentials(
+              question: question, scan: scan,
+            )
+          : null;
       setState(() {
         selectedSection = _DashboardSection.chat;
         _markPriorCredentialCardsStale();
@@ -19847,6 +19861,13 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
                   'to find another file.',
             ),
           );
+        }
+        if (providerReview != null) {
+          msgs.add(_Msg(
+            'assistant', '',
+            kind: ChatMessage.kProviderEvidenceApproval,
+            payload: {'provider_approval': providerReview.approval},
+          ));
         }
       });
       _scrollToBottom();
@@ -20864,13 +20885,34 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
       return;
     }
     if (action == 'approve_provider_evidence') {
+      final shownApproval = msg.payload?['provider_approval'];
+      if (shownApproval is! Map) {
+        throw StateError('Invalid evidence approval');
+      }
+      final privateMode = shownApproval['mode'] == 'private';
       final code = data?['code'];
       final packet = data?['packet'];
-      final shownApproval = msg.payload?['provider_approval'];
-      if (code is! String || packet is! Map<String, dynamic> ||
-          shownApproval is! Map || shownApproval['code'] != code ||
-          _providerEvidenceApprovalsInFlight.contains(code)) {
+      final preview = data?['preview_json'];
+      final digest = data?['digest'];
+      final kind = data?['kind'];
+      final sourceIds = data?['source_file_ids'];
+      if (privateMode
+          ? (preview is! String || digest is! String || kind is! String ||
+              sourceIds is! List ||
+              sourceIds.any((id) => id is! String) ||
+              shownApproval['preview_json'] != preview ||
+              shownApproval['digest'] != digest ||
+              shownApproval['kind'] != kind ||
+              jsonEncode(shownApproval['source_file_ids']) !=
+                  jsonEncode(sourceIds) ||
+              sha256.convert(utf8.encode(preview)).toString() != digest)
+          : (code is! String || packet is! Map<String, dynamic> ||
+              shownApproval['code'] != code)) {
         throw StateError('Invalid evidence approval');
+      }
+      final inFlightKey = privateMode ? 'private:$digest' : 'legacy:$code';
+      if (_providerEvidenceApprovalsInFlight.contains(inFlightKey)) {
+        throw StateError('Evidence approval is already running');
       }
       final app = context.read<AppState>();
       final token = app.sessionToken;
@@ -20878,23 +20920,43 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
       if (token == null || vaultId == null || !app.unlocked) {
         throw StateError('Unlock the vault before approving');
       }
-      _providerEvidenceApprovalsInFlight.add(code);
+      final epoch = app._sessionEpoch;
+      final foregroundEpoch = app._sessionProbeEpoch;
+      final termination = st.SessionTermination.instance.generation;
+      bool accessIsCurrent() =>
+          mounted && app.authed && app.unlocked &&
+          app._sessionForeground && !app.sessionVerificationBlocked &&
+          app.sessionToken == token && app.vaultId == vaultId &&
+          app._sessionEpoch == epoch &&
+          app._sessionProbeEpoch == foregroundEpoch &&
+          st.SessionTermination.instance.generation == termination &&
+          !st.SessionTermination.instance.isTerminated;
+      if (!accessIsCurrent()) throw StateError('Vault access changed');
+      _providerEvidenceApprovalsInFlight.add(inFlightKey);
       try {
-        final answer = await VaultAIClient(baseUrl: backendBaseUrl)
-            .approveProviderSearchEvidence(
-          authToken: token,
-          code: code,
-          packet: packet,
-        );
-        if (!mounted || app.sessionToken != token || app.vaultId != vaultId ||
-            !app.unlocked) return;
+        final client = VaultAIClient(baseUrl: backendBaseUrl);
+        final answer = privateMode
+            ? await client.approvePrivateSearchEvidence(
+                authToken: token,
+                kind: kind as String,
+                digest: digest as String,
+                sourceFileIds: (sourceIds as List).cast<String>(),
+                previewJson: preview as String,
+                accessIsCurrent: accessIsCurrent,
+              )
+            : await client.approveProviderSearchEvidence(
+                authToken: token,
+                code: code as String,
+                packet: packet as Map<String, dynamic>,
+              );
+        if (!accessIsCurrent()) return;
         setState(() {
           msgs.add(_Msg('user', 'Approved the reviewed data for OpenAI.'));
           msgs.add(_Msg('assistant', answer));
         });
         _scrollToBottom();
       } finally {
-        _providerEvidenceApprovalsInFlight.remove(code);
+        _providerEvidenceApprovalsInFlight.remove(inFlightKey);
       }
       return;
     }
@@ -22046,6 +22108,20 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
     final file = selected.single;
     final label = match.entry.displayName;
     _zkPrivateChatFlow?.rememberLocalSelection(_privateChatFileRecord(file));
+    final providerReview = file.v2Available &&
+            kEnableExactSearchEvidenceApproval
+        ? zk_provider_evidence.ZkPrivateProviderEvidence.forFiles(
+            question: text,
+            matches: [zk_private_chat.ZkLocalChatRecord(
+              kind: zk_private_chat.ZkLocalChatKind.file,
+              id: file.id,
+              title: label,
+              mimeType: file.contentType,
+            )],
+            // This fast path searched saved names, not decrypted file text.
+            incomplete: true,
+          )
+        : null;
     setState(() {
       selectedSection = _DashboardSection.chat;
       _nextSelectionHint = {'kind': 'file', 'id': file.id};
@@ -22061,6 +22137,13 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
             ? const {'zk_private_chat_v2': true}
             : const {'pin_free_chat_file': true},
       ));
+      if (providerReview != null) {
+        msgs.add(_Msg(
+          'assistant', '',
+          kind: ChatMessage.kProviderEvidenceApproval,
+          payload: {'provider_approval': providerReview.approval},
+        ));
+      }
     });
     _scrollToBottom();
     return true;
@@ -22212,7 +22295,7 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
         msgs.add(_Msg('user', text));
       });
       _scrollToBottom();
-      await _scanPrivateCredentialFiles(app, token);
+      await _scanPrivateCredentialFiles(app, token, question: text);
       return;
     }
     if (!safeBridgeOnly && parseVaultLocalMemorySaveCommand(text) != null) {
@@ -22262,6 +22345,19 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
       if (memoryReply != null) {
         _zkPrivateChatFlow?.clear();
         _appendLocalVaultReply(text, memoryReply);
+        final review = kEnableExactSearchEvidenceApproval
+            ? zk_provider_evidence.ZkPrivateProviderEvidence.forMemory(
+                question: text, localReply: memoryReply,
+              )
+            : null;
+        if (review != null && memoryAccessIsCurrent()) {
+          setState(() => msgs.add(_Msg(
+            'assistant', '',
+            kind: ChatMessage.kProviderEvidenceApproval,
+            payload: {'provider_approval': review.approval},
+          )));
+          _scrollToBottom();
+        }
         return;
       }
     } catch (_) {
@@ -22420,7 +22516,23 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
             'That vault action is not available in private chat yet.',
           );
       }
-      setState(() => msgs.add(answer));
+      final review = kEnableExactSearchEvidenceApproval
+          ? zk_provider_evidence.ZkPrivateProviderEvidence.forFiles(
+              question: text,
+              matches: local.matches,
+              incomplete: turn.indexIncomplete,
+            )
+          : null;
+      setState(() {
+        msgs.add(answer);
+        if (review != null) {
+          msgs.add(_Msg(
+            'assistant', '',
+            kind: ChatMessage.kProviderEvidenceApproval,
+            payload: {'provider_approval': review.approval},
+          ));
+        }
+      });
       _scrollToBottom();
     } catch (_) {
       if (currentAccess()) {

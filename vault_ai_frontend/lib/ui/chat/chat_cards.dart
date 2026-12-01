@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/material.dart';
 import '../../l10n/app_localizations.dart';
@@ -41,10 +42,19 @@ class _ProviderEvidenceApprovalPanelState
 
   @override
   Widget build(BuildContext context) {
+    final privateMode = widget.approval['mode'] == 'private';
     final code = widget.approval['code'];
     final preview = widget.approval['preview_json'];
-    if (code is! String || !RegExp(r'^[a-f0-9]{32}$').hasMatch(code) ||
-        preview is! String || preview.isEmpty || preview.length > 16000) {
+    if ((!privateMode && (code is! String ||
+            !RegExp(r'^[a-f0-9]{32}$').hasMatch(code))) ||
+        preview is! String || preview.isEmpty ||
+        utf8.encode(preview).length > 16000) {
+      return const SizedBox.shrink();
+    }
+    final digest = sha256.convert(utf8.encode(preview)).toString();
+    if (privateMode && (widget.approval['digest'] != digest ||
+        widget.approval['kind'] is! String ||
+        widget.approval['source_file_ids'] is! List)) {
       return const SizedBox.shrink();
     }
     Map<String, dynamic> packet;
@@ -68,8 +78,8 @@ class _ProviderEvidenceApprovalPanelState
           const Text('Review data for OpenAI', style: VaultText.subtitle),
           const SizedBox(height: VaultSpacing.xs),
           const Text(
-            'This exact search text and these file details will be sent '
-            'to OpenAI only if you approve. It may contain private details.',
+            'If you approve, SVaultAI will forward this exact text to '
+            'OpenAI. It may contain private details.',
             style: VaultText.caption,
           ),
           const SizedBox(height: VaultSpacing.sm),
@@ -79,6 +89,8 @@ class _ProviderEvidenceApprovalPanelState
               child: SelectableText(preview, style: VaultText.caption),
             ),
           ),
+          const SizedBox(height: VaultSpacing.xs),
+          Text('SHA-256: $digest', style: VaultText.caption),
           const SizedBox(height: VaultSpacing.sm),
           FilledButton.icon(
             onPressed: _busy || _approved || widget.onApprove == null
@@ -86,10 +98,19 @@ class _ProviderEvidenceApprovalPanelState
                 : () async {
                     setState(() => _busy = true);
                     try {
-                      await widget.onApprove!(<String, dynamic>{
-                        'code': code,
-                        'packet': packet,
-                      });
+                      await widget.onApprove!(privateMode
+                          ? <String, dynamic>{
+                              'mode': 'private',
+                              'kind': widget.approval['kind'],
+                              'digest': digest,
+                              'source_file_ids':
+                                  widget.approval['source_file_ids'],
+                              'preview_json': preview,
+                            }
+                          : <String, dynamic>{
+                              'code': code,
+                              'packet': packet,
+                            });
                       if (mounted) setState(() => _approved = true);
                     } catch (_) {
                       if (context.mounted) {

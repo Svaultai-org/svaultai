@@ -19,7 +19,10 @@ def upgrade() -> None:
           vault_id UUID NOT NULL REFERENCES vaults(vault_id) ON DELETE CASCADE,
           session_sha256 CHAR(64) NOT NULL,
           packet_sha256 CHAR(64) NOT NULL,
-          kind TEXT NOT NULL CHECK (kind IN ('memory_search','credential_search')),
+          kind TEXT NOT NULL CHECK (kind IN (
+            'memory_search','credential_search',
+            'private_files','private_credentials','private_memory'
+          )),
           source_file_ids TEXT[] NOT NULL,
           expires_at TIMESTAMPTZ NOT NULL,
           consumed_at TIMESTAMPTZ

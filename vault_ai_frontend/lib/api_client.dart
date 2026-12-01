@@ -6141,6 +6141,70 @@ class VaultAIClient {
     return (decoded['answer'] as String).trim();
   }
 
+  /// Authorize a private packet by digest, then send its exact displayed JSON
+  /// only after the owner has pressed Approve. No PIN, MVK or vault name is
+  /// included in either request.
+  Future<String> approvePrivateSearchEvidence({
+    required String authToken,
+    required String kind,
+    required String digest,
+    required List<String> sourceFileIds,
+    required String previewJson,
+    required bool Function() accessIsCurrent,
+  }) async {
+    if (!RegExp(r'^[a-f0-9]{64}$').hasMatch(digest) ||
+        !accessIsCurrent()) {
+      throw StateError('Private evidence approval is no longer current');
+    }
+    final authorization = await _sessionHttp.post(
+      Uri.parse('$baseUrl/ai/evidence/authorize-private'),
+      headers: _defaultHeaders(authToken: authToken, json: true),
+      body: jsonEncode({
+        'kind': kind,
+        'digest': digest,
+        'source_file_ids': sourceFileIds,
+      }),
+    );
+    if (authorization.statusCode != 200) {
+      _throwIfAuthExpired(authorization.statusCode, authorization.body);
+      _throwIfDeviceNotTrusted(authorization.statusCode, authorization.body);
+      _throwIfLockOrFrozen(authorization.statusCode, authorization.body);
+      throw Exception(_formatBackendError(
+        prefix: 'Private AI approval unavailable',
+        statusCode: authorization.statusCode,
+        responseBody: authorization.body,
+      ));
+    }
+    final issued = jsonDecode(authorization.body);
+    final code = issued is Map ? issued['code'] : null;
+    if (code is! String || !RegExp(r'^[a-f0-9]{32}$').hasMatch(code) ||
+        !accessIsCurrent()) {
+      throw StateError('Private evidence approval is no longer current');
+    }
+    final response = await _sessionHttp.post(
+      Uri.parse('$baseUrl/ai/evidence/approve-private'),
+      headers: _defaultHeaders(authToken: authToken, json: true),
+      body: jsonEncode({'code': code, 'preview_json': previewJson}),
+    );
+    if (response.statusCode != 200) {
+      _throwIfAuthExpired(response.statusCode, response.body);
+      _throwIfDeviceNotTrusted(response.statusCode, response.body);
+      _throwIfLockOrFrozen(response.statusCode, response.body);
+      throw Exception(_formatBackendError(
+        prefix: 'Private AI summary failed',
+        statusCode: response.statusCode,
+        responseBody: response.body,
+      ));
+    }
+    final decoded = jsonDecode(response.body);
+    if (decoded is! Map || decoded['answer'] is! String ||
+        (decoded['answer'] as String).trim().isEmpty ||
+        !accessIsCurrent()) {
+      throw StateError('Private AI summary is no longer current');
+    }
+    return (decoded['answer'] as String).trim();
+  }
+
   Future<Map<String, dynamic>> downloadVaultFile({
     required String vaultName,
     required String fileId,

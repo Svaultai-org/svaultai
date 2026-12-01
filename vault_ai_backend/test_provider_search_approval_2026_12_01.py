@@ -117,3 +117,52 @@ def test_approved_packet_is_exact_provider_user_content(monkeypatch):
     assert observed[0][1] == {
         "role": "user", "content": packet_json(packet),
     }
+
+
+def test_private_approval_never_sends_plaintext_before_spend(monkeypatch):
+    import vault_provider_search_approval as approval
+    import vault_ai_provider
+    monkeypatch.setattr(approval, "enabled", lambda: True)
+    preview = '{"kind":"private_memory","local_result":"private QA"}'
+    import hashlib
+    digest = hashlib.sha256(preview.encode()).hexdigest()
+    observed = []
+
+    def issue(**kwargs):
+        assert kwargs["digest"] == digest
+        assert "private QA" not in repr(kwargs)
+        observed.append("issue")
+        return "b" * 32
+
+    def consume(**kwargs):
+        observed.append("consume")
+        assert kwargs["preview_json"] == preview
+        return ("private_memory", preview)
+
+    async def provider(**kwargs):
+        observed.append("provider")
+        assert kwargs["messages"][1]["content"] == preview
+        return type("ProviderResult", (), {"content": "Grounded QA"})()
+
+    monkeypatch.setattr(approval, "issue_private_approval", issue)
+    monkeypatch.setattr(approval, "consume_private_approval", consume)
+    monkeypatch.setattr(vault_ai_provider, "chat_complete_with_fallback",
+                        provider)
+    issued = asyncio.run(main.authorize_private_evidence_endpoint.__wrapped__(
+        request=None,
+        payload=main.PrivateEvidenceIssueRequest(
+            kind="private_memory", digest=digest, source_file_ids=[],
+        ),
+        principal={"vault_id": "vault-a", "token_id": "session-a"},
+    ))
+    assert issued.status_code == 200
+    assert observed == ["issue"]
+    approved = asyncio.run(main.approve_private_evidence_endpoint.__wrapped__(
+        request=None,
+        payload=main.PrivateEvidenceApprovalRequest(
+            code="b" * 32, preview_json=preview,
+        ),
+        principal={"vault_id": "vault-a", "token_id": "session-a"},
+    ))
+    assert approved.status_code == 200
+    assert observed == ["issue", "consume", "provider"]
