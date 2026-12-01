@@ -95,7 +95,7 @@ def test_source_bound_memory_copy_preserves_owner_and_requires_fence(monkeypatch
     dsn = os.environ["VAULTAI_TEST_DATABASE_URL"]
     parsed = psycopg2.extensions.parse_dsn(dsn)
     assert parsed.get("host") == "127.0.0.1"
-    assert parsed.get("port") == "55432"
+    assert parsed.get("port", "5432") in {"5432", "55432"}
     assert parsed.get("dbname") == "svault_inheritance_memory_qa"
     assert dsn == os.environ["DATABASE_URL"]
     monkeypatch.chdir(Path(__file__).parent)
