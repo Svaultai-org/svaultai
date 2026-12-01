@@ -1,5 +1,6 @@
 from vault_provider_tool_boundary import (
-    offered_tool_names, provider_safe_tool_result, tool_result_stays_local,
+    offered_tool_names, provider_safe_tool_result,
+    should_keep_tool_result_local, tool_result_stays_local,
 )
 
 
@@ -22,7 +23,7 @@ def test_provider_file_projection_rejects_extra_and_nested_fields():
         '{"file_id":"internal-id","folder":"/private",'
         '"text":"Approved excerpt","file_name":"notes.txt"}',
     )
-    assert "Approved excerpt" in result
+    assert "Approved excerpt" not in result
     assert "internal-id" not in result
     assert "/private" not in result
     assert provider_safe_tool_result(
@@ -31,3 +32,14 @@ def test_provider_file_projection_rejects_extra_and_nested_fields():
     assert provider_safe_tool_result(
         "search_vault_content", '{"hits":[{"text":"secret"}]}',
     ) == '{"error":"private_result_unavailable"}'
+
+
+def test_broad_turn_consent_never_forwards_private_tool_text():
+    from vault_ai_analysis_consent import trusted_cloud_analysis_turn
+    with trusted_cloud_analysis_turn(
+        "Send this file to OpenAI to analyze it."
+    ):
+        assert should_keep_tool_result_local(
+            "read_file_text", "Send this file to OpenAI to analyze it.",
+            vault_id="owner-vault", file_id="approved-file",
+        )

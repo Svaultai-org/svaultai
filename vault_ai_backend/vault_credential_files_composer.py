@@ -2,12 +2,7 @@
 
 from __future__ import annotations
 
-import json
-import logging
-from typing import Any, Optional
-
-
-logger = logging.getLogger(__name__)
+from typing import Optional
 
 
 SYSTEM_PROMPT = (
@@ -319,81 +314,24 @@ async def compose_credential_files_answer(
         authorized_unlocked=authorized_unlocked,
     )
 
-    from vault_ai_analysis_consent import (
-        all_files_cloud_analysis_allowed,
-        cloud_analysis_instruction,
-        trusted_cloud_analysis_consented,
-    )
-    file_ids = [
-        row.get("file_id") for row in (verified_matches or [])
-        if isinstance(row, dict)
+    # The search can combine many files. A broad chat command does not
+    # approve the exact server-selected names, service strings and records
+    # for provider egress. Keep this result in the encrypted owner reply;
+    # individual files can use the exact excerpt preview workflow.
+    del model
+    files = facts.get("verified_credential_files") or []
+    names = [
+        str(f.get("file_name") or f.get("saved_name") or "")
+        for f in files[:8] if isinstance(f, dict)
     ]
-    if (
-        not trusted_cloud_analysis_consented("search")
-        or not all_files_cloud_analysis_allowed(vault_id, file_ids)
-    ):
-        files = facts.get("verified_credential_files") or []
-        names = [
-            str(f.get("file_name") or f.get("saved_name") or "")
-            for f in files[:8] if isinstance(f, dict)
-        ]
-        count = int(facts.get("verified_file_count") or 0)
-        answer = f"I found {count} file(s) with verified login records."
-        if names:
-            answer += " Files: " + ", ".join(n for n in names if n) + "."
-        coverage = facts.get("coverage") or {}
-        if not coverage.get("is_complete", False):
-            answer += " More files are still being checked."
-        return answer + " " + cloud_analysis_instruction(
-            "these search results",
-            command="Send these search results to OpenAI to summarize them.",
-        )
-
-    from vault_ai_provider import chat_complete_with_fallback
-    from vault_config import ai as _ai_cfg
-
-    resolved_model = model
-    if resolved_model is None:
-        resolved_model = _ai_cfg().chat_model
-
-    provider_facts = dict(facts)
-    provider_facts.pop("vault_id", None)
-    provider_facts["verified_credential_files"] = [
-        {
-            key: value for key, value in row.items()
-            if key not in {"file_id", "relative_path", "duplicate_paths"}
-        }
-        for row in facts["verified_credential_files"]
-    ]
-    provider_facts["categories"] = {
-        key: {
-            **category,
-            "files": [
-                {
-                    field: value for field, value in row.items()
-                    if field not in {"relative_path", "duplicate_paths"}
-                }
-                for row in category["files"]
-            ],
-        }
-        for key, category in facts["categories"].items()
-    }
-    messages = [
-        {"role": "system", "content": SYSTEM_PROMPT},
-        {
-            "role": "user",
-            "content": json.dumps(provider_facts, ensure_ascii=False, sort_keys=True),
-        },
-    ]
-    result = await chat_complete_with_fallback(
-        messages=messages,
-        model=resolved_model,
-        model_kind="chat",
-        temperature=0.3,
-        max_tokens=900,
-    )
-    text = (result.content or "").strip()
-    return text
+    count = int(facts.get("verified_file_count") or 0)
+    answer = f"I found {count} file(s) with verified login records."
+    if names:
+        answer += " Files: " + ", ".join(n for n in names if n) + "."
+    coverage = facts.get("coverage") or {}
+    if not coverage.get("is_complete", False):
+        answer += " More files are still being checked."
+    return answer
 
 
 __all__ = [

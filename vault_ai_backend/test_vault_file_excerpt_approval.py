@@ -21,9 +21,13 @@ class _Cursor:
     def __exit__(self, *_):
         return False
 
-    def execute(self, sql, params):
+    def execute(self, sql, params=None):
         self.result = None
-        if sql.startswith("INSERT"):
+        if sql.startswith("DELETE"):
+            for code, row in list(self.records.items()):
+                if row["expired"]:
+                    del self.records[code]
+        elif sql.startswith("INSERT"):
             code, vault, session, file_id, digest = params
             self.records[code] = {
                 "vault": vault, "session": session, "file": file_id,

@@ -2,15 +2,10 @@
 
 from __future__ import annotations
 
-import json
-import logging
 from typing import Any, Optional
 
 from vault_evidence_bundle import EvidenceBundle
 from vault_brain_answerer import EvidenceRow
-
-
-logger = logging.getLogger(__name__)
 
 
 _SECRET_FIELD_KEYS = frozenset({
@@ -342,112 +337,45 @@ async def compose_vault_memory_answer(
         result_type=result_type,
         allow_secret_reveal=allow_secret_reveal,
     )
-    from vault_ai_analysis_consent import (
-        all_files_cloud_analysis_allowed,
-        cloud_analysis_instruction,
-        trusted_cloud_analysis_consented,
-    )
-    evidence_file_ids = [
-        str(row.file_id) for row in evidence_rows
-    ] + [
-        str(chunk.file_id) for chunk in bundle.chunks
+    # This answer is returned through the encrypted owner chat. A broad
+    # "send search results" command cannot approve every server-selected
+    # snippet, and regex redaction cannot prove arbitrary text is safe.
+    # Individual files can still use the exact excerpt preview flow.
+    del openai_client, model
+    names = [
+        str(row.get("file_name") or "")
+        for row in facts["matching_files"][:8]
+        if row.get("file_name")
     ]
-    if (
-        allow_secret_reveal
-        or not trusted_cloud_analysis_consented("search")
-        or not all_files_cloud_analysis_allowed(
-            str(bundle.vault_id), evidence_file_ids,
+    coverage = facts["coverage"]
+    if names:
+        answer = (
+            f"I found {facts['matching_file_count']} matching "
+            "file(s): " + ", ".join(names) + "."
         )
-    ):
-        names = [
-            str(row.get("file_name") or "")
-            for row in facts["matching_files"][:8]
-            if row.get("file_name")
-        ]
-        coverage = facts["coverage"]
-        if names:
-            answer = (
-                f"I found {facts['matching_file_count']} matching "
-                "file(s): " + ", ".join(names) + "."
-            )
-        else:
-            answer = "I found no matches in the files I can currently read."
-        if not coverage["is_complete"]:
-            answer += (
-                f" I have checked {coverage['analyzed_files']} of "
-                f"{coverage['total_files']} files so far; this is not a "
-                "complete search."
-            )
-        return answer + " " + cloud_analysis_instruction(
-            "these search results",
-            command="Send these search results to OpenAI to summarize them.",
+    else:
+        answer = "I found no matches in the files I can currently read."
+    snippets = [
+        str(row.get("snippet") or "")[:350]
+        for row in facts["evidence_chunks"][:3]
+        if str(row.get("snippet") or "").strip()
+    ]
+    if snippets and not allow_secret_reveal:
+        answer += " Matching excerpts: " + " … ".join(snippets)
+    if coverage["is_complete"] and intent == "credential_lookup" \
+            and facts["verified_record_count"]:
+        answer += (
+            " These are the only verified credential files in the "
+            "currently complete index."
         )
-    if model is None:
-                                                                    
-                                                                  
-        from vault_config import ai as _ai_cfg
-        model = _ai_cfg().intent_model
-    try:
-        provider_facts = dict(facts)
-        provider_facts.pop("vault_id", None)
-        provider_facts["matching_files"] = [
-            {"file_name": row["file_name"]}
-            for row in facts["matching_files"]
-        ]
-        provider_facts["evidence_chunks"] = [
-            {
-                key: value for key, value in row.items()
-                if key != "file_id"
-            }
-            for row in facts["evidence_chunks"]
-        ]
-        provider_facts["verified_records"] = [
-            {
-                key: value for key, value in row.items()
-                if key not in {"file_id", "chunk_id", "safe_fields"}
-            }
-            for row in facts["verified_records"]
-        ]
-        provider_facts["coverage"] = {
-            key: value for key, value in facts["coverage"].items()
-            if key not in {"legacy", "brain"}
-        }
-        messages = [
-            {"role": "system", "content": SYSTEM_PROMPT},
-            {
-                "role": "user",
-                "content": json.dumps(
-                    provider_facts, ensure_ascii=False, sort_keys=True,
-                ),
-            },
-        ]
-                                                            
-                                                                
-        if openai_client is not None and hasattr(
-            openai_client, "chat",
-        ):
-            response = await openai_client.chat.completions.create(
-                model=model,
-                messages=messages,
-                temperature=0.2,
-            )
-            raw = (response.choices[0].message.content or "").strip()
-            return strip_markdown_for_chat_bubble(raw)
-        from vault_ai_provider import chat_complete_with_fallback
-        result = await chat_complete_with_fallback(
-            messages=messages,
-            model=model,
-            model_kind="intent",
-            temperature=0.2,
+    if not coverage["is_complete"]:
+        answer += (
+            " I can't confirm these are the only matches yet. "
+            f"I have checked {coverage['analyzed_files']} of "
+            f"{coverage['total_files']} files so far; "
+            f"{coverage['pending_files']} are pending."
         )
-        raw = (result.content or "").strip()
-        return strip_markdown_for_chat_bubble(raw)
-    except Exception:
-        logger.exception(
-            "[VAULT-MEMORY-COMPOSER] compose failed vault=%s",
-            str(bundle.vault_id)[:8] + "...",
-        )
-        raise
+    return answer
 
 
 __all__ = [

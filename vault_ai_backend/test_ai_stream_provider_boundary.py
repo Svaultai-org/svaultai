@@ -152,7 +152,7 @@ def test_file_tool_text_cannot_consent_to_its_own_provider_followup(monkeypatch)
     )
     completions.calls.clear()
     asyncio.run(run("Send this file to OpenAI to analyze it."))
-    assert len(completions.calls) == 2
-    assert "Synthetic private file" in str(completions.calls[1])
-    assert "synthetic-file" not in str(completions.calls[1])
-    assert "/Private" not in str(completions.calls[1])
+    assert len(completions.calls) == 1
+    assert "Synthetic private file" not in str(completions.calls)
+    assert "synthetic-file" not in str(completions.calls)
+    assert "/Private" not in str(completions.calls)

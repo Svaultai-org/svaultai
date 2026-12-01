@@ -51,7 +51,11 @@ def issue_approval(
         try:
             with conn.cursor() as cur:
                 cur.execute(
-                    "DELETE FROM file_excerpt_approvals WHERE expires_at<NOW()",
+                    """DELETE FROM file_excerpt_approvals WHERE code_sha256 IN (
+                         SELECT code_sha256 FROM file_excerpt_approvals
+                         WHERE expires_at<NOW()
+                         ORDER BY expires_at LIMIT 100
+                       )""",
                 )
                 cur.execute(
                     """INSERT INTO file_excerpt_approvals

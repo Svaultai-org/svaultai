@@ -254,7 +254,7 @@ class TestComposerRoundTrip(unittest.TestCase):
                 authorized_unlocked=True,
             ))
         self.assertIn("logins.txt", answer)
-        self.assertIn("OpenAI", answer)
+        self.assertIn("verified login records", answer)
 
     def test_authorized_unlocked_required(self):
         from vault_credential_files_composer import (
@@ -273,7 +273,7 @@ class TestComposerRoundTrip(unittest.TestCase):
         with self.assertRaises(PermissionError):
             asyncio.run(go())
 
-    def test_composer_calls_provider_with_facts_packet(self):
+    def test_even_consented_search_stays_local(self):
                                                                 
                                                         
         from vault_credential_files_composer import (
@@ -334,20 +334,12 @@ class TestComposerRoundTrip(unittest.TestCase):
                 ))
 
                                                             
-        self.assertIn("messages", captured)
-        msgs = captured["messages"]
-        self.assertEqual(len(msgs), 2)
-        self.assertEqual(msgs[0]["role"], "system")
-        self.assertEqual(msgs[1]["role"], "user")
+        self.assertEqual(captured, {})
                                                          
-        body = msgs[1]["content"]
-        self.assertIn("verified_credential_files", body)
-        self.assertIn("coverage", body)
-        self.assertIn("passedwpordtex.pdf", body)
                                                                
                     
         self.assertIn("passedwpordtex.pdf", text)
-        self.assertIn("194", text)
+        self.assertIn("More files", text)
 
 
 class TestChatEndpointWiresComposer(unittest.TestCase):

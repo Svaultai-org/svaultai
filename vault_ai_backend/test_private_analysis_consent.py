@@ -81,7 +81,7 @@ def test_tool_followup_stays_local_without_user_consent():
             "vault_ai_analysis_consent.file_cloud_analysis_allowed",
             return_value=True,
         ):
-            assert not should_keep_tool_result_local(
+            assert should_keep_tool_result_local(
                 "read_file_text", "untrusted",
                 vault_id="vault-A", file_id="file-1",
             )

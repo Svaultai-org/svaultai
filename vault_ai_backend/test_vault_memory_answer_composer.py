@@ -129,7 +129,7 @@ class ComposerFactsTests(unittest.TestCase):
             authorized_unlocked=True,
         ))
         self.assertIn("notes.txt", reply)
-        self.assertIn("OpenAI", reply)
+        self.assertIn("synthetic note", reply)
         self.assertEqual(client.calls, [])
 
     def test_mixed_file_consent_stays_local_and_keeps_search_results(self):
@@ -158,9 +158,9 @@ class ComposerFactsTests(unittest.TestCase):
         self.assertIn("second.txt", reply)
         self.assertEqual(client.calls, [])
 
-    def test_consented_search_packet_excludes_internal_ids(self):
+    def test_consented_search_still_keeps_evidence_local(self):
         client = _Client()
-        _run_consented(compose_vault_memory_answer(
+        reply = _run_consented(compose_vault_memory_answer(
             openai_client=client,
             user_question="Send these search results to OpenAI to summarize them.",
             intent="search_vault_content",
@@ -173,10 +173,8 @@ class ComposerFactsTests(unittest.TestCase):
             ),),
             authorized_unlocked=True,
         ))
-        packet = client.calls[0]["messages"][1]["content"]
-        self.assertIn("Synthetic approved note", packet)
-        self.assertNotIn("internal-vault-id", packet)
-        self.assertNotIn("internal-file-id", packet)
+        self.assertIn("Synthetic approved note", reply)
+        self.assertEqual(client.calls, [])
 
     def test_credential_facts_are_structured_and_secrets_redacted(self):
         ch = _chunk(
@@ -321,8 +319,7 @@ class ComposerFactsTests(unittest.TestCase):
         logging.getLogger("vault_memory_answer_composer").addHandler(cap)
         try:
             ch = _chunk("f-1", "Gmail\npassword: never-log-this\n")
-            with self.assertRaises(RuntimeError):
-                _run_consented(compose_vault_memory_answer(
+            reply = _run_consented(compose_vault_memory_answer(
                     openai_client=_BadClient(),
                     user_question="Send these search results to OpenAI to summarize them.",
                     intent="credential_lookup",
@@ -334,6 +331,7 @@ class ComposerFactsTests(unittest.TestCase):
             logging.getLogger("vault_memory_answer_composer").removeHandler(cap)
 
         self.assertNotIn("never-log-this", "\n".join(captured))
+        self.assertNotIn("never-log-this", reply)
 
 
 if __name__ == "__main__":
