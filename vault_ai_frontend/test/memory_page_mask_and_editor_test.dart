@@ -109,7 +109,6 @@ void main() {
         authToken: 'tok',
         vaultName: 'vault',
         isMobile: true,
-        pinProvider: () async => '1234',
       ),
       size: const Size(402, 874),
     );
@@ -133,7 +132,6 @@ void main() {
         authToken: 'tok',
         vaultName: 'vault',
         isMobile: false,
-        pinProvider: () async => '1234',
       ),
     );
 

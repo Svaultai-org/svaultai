@@ -26163,7 +26163,6 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
       authToken: token,
       vaultName: vaultName,
       isMobile: isMobile,
-      pinProvider: _VaultCrypto.currentPinOrThrow,
       prepareOlderMemories: kEnableLegacyMemoryV2OnDemandAccess
           ? () => _prepareOlderMemoriesOnDemand(
                 app: app,

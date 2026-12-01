@@ -43,7 +43,65 @@ class _PreparedMemoryClient extends VaultAIClient {
   }) async => throw StateError('native V2 delete must not handle prepared source');
 }
 
+class _NativeMemoryClient extends VaultAIClient {
+  _NativeMemoryClient() : super(baseUrl: 'https://synthetic.invalid');
+
+  bool deleted = false;
+
+  @override
+  Future<Map<String, dynamic>> listZkMemories({
+    required String authToken,
+    int limit = 200,
+  }) async => {
+    'items': deleted ? <Map<String, dynamic>>[] : <Map<String, dynamic>>[{
+      'id': 'native-memory-1',
+      'title': 'Synthetic native memory',
+      'value': 'Synthetic only',
+      'memory_type': 'note',
+      'updated_at': '2026-11-09T00:00:00Z',
+    }],
+    'counts': {'note': deleted ? 0 : 1},
+    'unavailable_count': 0,
+  };
+
+  @override
+  Future<void> deleteZkMemory({
+    required String authToken,
+    required String memoryId,
+  }) async {
+    expect(authToken, 'synthetic-token');
+    expect(memoryId, 'native-memory-1');
+    deleted = true;
+  }
+}
+
 void main() {
+  testWidgets('native V2 Memory deletes without a PIN provider',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(900, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final client = _NativeMemoryClient();
+    await tester.pumpWidget(MaterialApp(
+      locale: const Locale('en'),
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
+      home: Scaffold(body: MemoryPage(
+        client: client,
+        authToken: 'synthetic-token',
+        vaultName: 'synthetic-vault',
+        isMobile: false,
+      )),
+    ));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Delete'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
+    await tester.pumpAndSettle();
+    expect(client.deleted, isTrue);
+    expect(find.text('Synthetic native memory'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('older Memory recovery is owner initiated and refreshes rows',
       (tester) async {
     await tester.binding.setSurfaceSize(const Size(900, 900));
@@ -107,7 +165,6 @@ void main() {
         authToken: 'synthetic-token',
         vaultName: 'synthetic-vault',
         isMobile: false,
-        pinProvider: () async => 'synthetic-only',
         editPreparedLegacyMemory: (current, updated) async {
           expect(current['legacy_memory_id'], 42);
           expect(updated['value'], 'Synthetic edited value');

@@ -478,7 +478,6 @@ class MemoryPage extends StatefulWidget {
   final bool isMobile;
   final void Function(String prompt)? onAskVaultAI;
   final void Function(Map<String, dynamic> row, String prompt)? onOpenMemory;
-  final Future<String> Function()? pinProvider;
   final Future<void> Function()? prepareOlderMemories;
   final Future<void> Function()? preparePrivateTitles;
   final Future<void> Function(
@@ -497,7 +496,6 @@ class MemoryPage extends StatefulWidget {
     required this.isMobile,
     this.onAskVaultAI,
     this.onOpenMemory,
-    this.pinProvider,
     this.prepareOlderMemories,
     this.preparePrivateTitles,
     this.editPreparedLegacyMemory,
@@ -839,10 +837,11 @@ class _MemoryPageState extends State<MemoryPage> {
   }
 
   Future<void> _deleteMemory(Map<String, dynamic> row) async {
-    final pinProvider = widget.pinProvider;
-    // A prepared old record uses its proof-bound owner callback below. Do not
-    // route it through a legacy PIN source, even when no cached PIN exists.
-    if (row['legacy_memory_id'] is! int && pinProvider == null) {
+    // Native V2 deletion needs the current MVK and session, not a cached PIN.
+    // Prepared old records still use their separate proof-bound owner action.
+    if (widget.authToken.isEmpty ||
+        (row['legacy_memory_id'] is int &&
+            widget.deletePreparedLegacyMemory == null)) {
       _showSnack('Unlock your vault to delete memories');
       return;
     }

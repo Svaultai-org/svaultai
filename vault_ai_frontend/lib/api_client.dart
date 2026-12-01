@@ -6885,14 +6885,31 @@ class VaultAIClient {
     required String authToken,
     required String memoryId,
   }) async {
+    final mvk = zk_mvk_store.ZkActiveMvk.current();
+    final vaultId = zk_mvk_store.ZkActiveMvk.currentVaultId();
+    final vaultHandle = zk_mvk_store.ZkActiveMvk.currentVaultHandle();
+    if (mvk == null || vaultId == null || vaultHandle == null) {
+      throw StateError('Vault encryption key is unavailable');
+    }
+    final memoryGeneration = st.SessionTermination.instance.generation;
+    void checkAccess() {
+      _assertMemoryAccessCurrent(mvk, memoryGeneration);
+      if (zk_mvk_store.ZkActiveMvk.currentVaultId() != vaultId ||
+          zk_mvk_store.ZkActiveMvk.currentVaultHandle() != vaultHandle) {
+        throw StateError(
+            'Vault memory access changed. Unlock again to continue.');
+      }
+    }
+    checkAccess();
     final uri = Uri.parse(
       '$baseUrl/vault/ciphertext/vault-ai-memory/'
       '${Uri.encodeComponent(memoryId)}',
     );
-    final response = await _sessionHttp.delete(
+    final response = await _sessionHttpWithGuard(checkAccess).delete(
       uri,
       headers: _defaultHeaders(authToken: authToken),
     );
+    checkAccess();
     if (response.statusCode != 200) {
       _throwIfAuthExpired(response.statusCode, response.body);
       _throwIfDeviceNotTrusted(response.statusCode, response.body);
