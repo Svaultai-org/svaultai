@@ -890,6 +890,22 @@ def _zk_login_init_sync(
 
         with _zk_login_phase("db"):
             cur = conn.cursor()
+            # Abandoned OPAQUE exchanges do not reach finalize. Expiry only
+            # rejects their tokens; it does not remove their server state.
+            # Reap a bounded, indexed batch on each new exchange so an
+            # attacker cannot grow this table indefinitely through init.
+            cur.execute(
+                """
+                DELETE FROM vault_zk_login_slots
+                WHERE slot_id IN (
+                    SELECT slot_id FROM vault_zk_login_slots
+                    WHERE expires_at <= NOW()
+                    ORDER BY expires_at
+                    LIMIT 128
+                )
+                """,
+                (),
+            )
             cur.execute(
                 """
                 INSERT INTO vault_zk_login_slots

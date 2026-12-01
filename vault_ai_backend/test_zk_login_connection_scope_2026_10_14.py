@@ -44,6 +44,8 @@ class Cursor:
         compact = " ".join(sql.split())
         if compact == "SELECT 1":
             phase = "health"
+        elif compact.startswith("DELETE FROM vault_zk_login_slots WHERE slot_id IN"):
+            phase = "slot_prune"
         elif compact.startswith("DELETE FROM vault_zk_login_slots"):
             phase = "slot_consume"
         elif compact.startswith("UPDATE vaults"):
@@ -234,9 +236,38 @@ def test_init_reuses_lease_after_ending_lookup_transaction(runtime):
     raw, pool = runtime
     result = initialize()
     assert pool.borrows == 1 and pool.returns == [False]
-    assert raw.events == ["health", "rollback", "lookup", "rollback", "opaque_start", "slot_create", "commit", "rollback"]
+    assert raw.events == ["health", "rollback", "lookup", "rollback", "opaque_start", "slot_prune", "slot_create", "commit", "rollback"]
     assert raw.db.execute("SELECT 1 FROM vault_zk_login_slots WHERE slot_id=?", (result.slot_id,)).fetchone()
     assert not raw.db.in_transaction
+
+
+def test_abandoned_expired_slot_is_pruned_without_consuming_live_slot(runtime):
+    raw, _pool = runtime
+    raw.db.execute("INSERT INTO vault_zk_login_slots VALUES (?,?,?,?)",
+                   ("expired-synthetic-slot", VAULT, b"old-state",
+                    (datetime.now(timezone.utc) - timedelta(seconds=1)).isoformat()))
+    raw.db.commit()
+    initialize()
+    assert raw.db.execute("SELECT 1 FROM vault_zk_login_slots WHERE slot_id='expired-synthetic-slot'").fetchone() is None
+    assert raw.db.execute("SELECT 1 FROM vault_zk_login_slots WHERE slot_id='synthetic-slot'").fetchone() is not None
+
+
+def test_expired_slot_cleanup_is_bounded_and_makes_progress(runtime):
+    raw, _pool = runtime
+    expiry = (datetime.now(timezone.utc) - timedelta(seconds=1)).isoformat()
+    raw.db.executemany(
+        "INSERT INTO vault_zk_login_slots VALUES (?,?,?,?)",
+        [(f"expired-{i}", VAULT, b"old-state", expiry) for i in range(130)],
+    )
+    raw.db.commit()
+    initialize()
+    assert raw.db.execute(
+        "SELECT COUNT(*) FROM vault_zk_login_slots WHERE expires_at <= NOW()"
+    ).fetchone()[0] == 2
+    initialize()
+    assert raw.db.execute(
+        "SELECT COUNT(*) FROM vault_zk_login_slots WHERE expires_at <= NOW()"
+    ).fetchone()[0] == 0
 
 
 def test_separate_exchanges_never_hold_connection_across_client_work(runtime):
