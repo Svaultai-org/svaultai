@@ -12632,15 +12632,15 @@ SEMANTIC_CHAT_MIN_SCORE = _load_semantic_chat_min_score()
 
 
 async def _run_semantic_search_for_chat(
-    vault_id: str, query: str, limit: int = 10,
+    vault_id: str, query: str, limit: int = 10, key: Optional[bytes] = None,
 ) -> list[dict]:
 
 
-    from semantic_embedder import is_enabled, embed_text
+    from semantic_embedder import is_enabled, embed_text, LOCAL_EMBED_MODEL
     if not is_enabled() or not (query or "").strip():
         return []
     try:
-        vec = await embed_text(client, query)
+        vec = await embed_text(client, query, key=key)
     except Exception as e:
         logger.warning("chat semantic embed failed: %s", e)
         return []
@@ -12658,10 +12658,11 @@ async def _run_semantic_search_for_chat(
                    1 - (si.embedding <=> %s::vector) AS score
             FROM semantic_index si
             WHERE si.vault_id = %s
+              AND si.embedding_model = %s
             ORDER BY si.embedding <=> %s::vector
             LIMIT %s;
             """,
-            (vec, vault_id, vec, limit),
+            (vec, vault_id, LOCAL_EMBED_MODEL, vec, limit),
         )
         rows = cur.fetchall() or []
     except Exception as e:
@@ -12723,6 +12724,7 @@ async def hybrid_retrieve_files(
     query: str,
     *,
     limit: int = 10,
+    key: Optional[bytes] = None,
 ) -> list[dict]:
 
 
@@ -12902,14 +12904,14 @@ async def hybrid_retrieve_files(
 
                                                                     
     try:
-        from semantic_embedder import is_enabled
+        from semantic_embedder import is_enabled, LOCAL_EMBED_MODEL
         embedder_on = is_enabled()
     except Exception:
         embedder_on = False
     if embedder_on:
         try:
             from semantic_embedder import embed_text
-            vec = await embed_text(client, query_norm)
+            vec = await embed_text(client, query_norm, key=key)
         except Exception as e:
             logger.warning("hybrid retrieve embed failed: %s", e)
             vec = None
@@ -12931,12 +12933,14 @@ async def hybrid_retrieve_files(
                              ON vdm.vault_id = uf.vault_id
                             AND vdm.uploaded_file_id = uf.id
                      WHERE si.vault_id = %s
+                       AND si.embedding_model = %s
                        AND si.source_kind = 'semantic_profile'
                        AND uf.upload_status = 'complete'
                      ORDER BY si.embedding <=> %s::vector
                      LIMIT %s
                     """,
-                    (vec, vault_id, vec, max(limit * 3, 30)),
+                    (vec, vault_id, LOCAL_EMBED_MODEL, vec,
+                     max(limit * 3, 30)),
                 )
                 for row in vcur.fetchall() or []:
                     fid = row["uploaded_file_id"]
@@ -13000,7 +13004,7 @@ async def _handle_search_memory_intent(
 
     try:
         file_hits = await hybrid_retrieve_files(
-            vault_id, query, limit=10,
+            vault_id, query, limit=10, key=key,
         )
     except Exception as e:
         logger.warning("hybrid_retrieve_files raised in search_memory: %s", e)
@@ -13025,7 +13029,9 @@ async def _handle_search_memory_intent(
             )
 
                                                                    
-    matches = await _run_semantic_search_for_chat(vault_id, query, limit=10)
+    matches = await _run_semantic_search_for_chat(
+        vault_id, query, limit=10, key=key,
+    )
     if not matches:
         return None
     top = matches[0]
@@ -16519,6 +16525,15 @@ async def chat_endpoint(
         except Exception:
             logger.exception(
                 "[CHAT-DEBUG] local_chunk_reindex failed vault=%s",
+                vault_id,
+            )
+
+        try:
+            from semantic_embedder import reindex_local_metadata_for_vault
+            await reindex_local_metadata_for_vault(vault_id=vault_id, key=key)
+        except Exception:
+            logger.exception(
+                "[CHAT-DEBUG] local_metadata_reindex failed vault=%s",
                 vault_id,
             )
 
@@ -20089,6 +20104,7 @@ async def chat_endpoint(
                     vault_id,
                     (asset_name or decrypted_message or "").strip(),
                     limit=5,
+                    key=key,
                 )
             except Exception as e:
                 logger.warning("retrieve_file hybrid fallback raised: %s", e)

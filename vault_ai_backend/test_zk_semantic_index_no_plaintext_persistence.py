@@ -93,8 +93,8 @@ def test_upsert_vault_item_inline_short_circuits_for_zk_vault() -> None:
     assert fake_embed.call_count == 0
 
 
-def test_legacy_vault_still_indexes_via_plaintext_content_hash() -> None:
-    """An injected local embedder can still index an opted-in legacy file."""
+def test_legacy_vault_still_indexes_with_local_keyed_vector() -> None:
+    """An injected local embedder can index a legacy file with its vault key."""
     import semantic_embedder as se
     conn = _ConnSpy()
     fake_embed = mock.AsyncMock(return_value=[0.1, 0.2])
@@ -114,6 +114,7 @@ def test_legacy_vault_still_indexes_via_plaintext_content_hash() -> None:
             file_id="legacy-file-id",
             kind="file_name",
             text="tax_return_2025.pdf",
+            key=b"legacy-vault-key",
         ))
     assert len(conn.cur.calls) == 1, (
         f"Legacy path must still INSERT once — got {conn.cur.calls}"

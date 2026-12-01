@@ -16,12 +16,14 @@ from device_gate import verify_trusted_device
 from semantic_embedder import (
     ALLOWED_KINDS,
     EMBED_DIM,
+    LOCAL_EMBED_MODEL,
     embed_text,
     is_enabled,
     upsert_uploaded_file_inline,
     upsert_vault_item_inline,
 )
 from vault_core import get_db
+from vault_key_cache import get_cache
 
 
 logger = logging.getLogger(__name__)
@@ -84,10 +86,17 @@ async def semantic_query(
             status_code=503,
             detail="Semantic search is disabled on this server.",
         )
+    key = get_cache().get(
+        vault_id=vault_id, token_id=principal.get("token_id", ""),
+    )
+    if key is None:
+        raise HTTPException(status_code=503, detail="Private search key unavailable. Unlock the vault again.")
     _rate_limit_query(vault_id)
     if LOG_QUERIES:
-                                                                       
-        logger.debug("semantic query vault=%s text=%r", vault_id, payload.query)
+        logger.debug(
+            "semantic query vault=%s text_length=%d",
+            vault_id, len(payload.query),
+        )
 
     kinds = _resolve_kinds(payload.kinds)
     limit = max(1, min(payload.limit, MAX_LIMIT))
@@ -96,9 +105,11 @@ async def semantic_query(
     from main import client as openai_client
 
     try:
-        vec = await embed_text(openai_client, payload.query)
+        vec = await embed_text(openai_client, payload.query, key=key)
     except Exception as e:
-        logger.warning("semantic query embed failed: %s", e)
+        logger.warning(
+            "semantic query embed failed error_type=%s", type(e).__name__,
+        )
         raise HTTPException(status_code=502, detail="Embedding service error.")
     if vec is None:
         raise HTTPException(status_code=503, detail="Semantic search is disabled.")
@@ -114,11 +125,12 @@ async def semantic_query(
                    1 - (embedding <=> %s::vector) AS score
             FROM semantic_index
             WHERE vault_id = %s
+              AND embedding_model = %s
               AND source_kind = ANY(%s)
             ORDER BY embedding <=> %s::vector
             LIMIT %s;
             """,
-            (vec, vault_id, kinds, vec, limit),
+            (vec, vault_id, LOCAL_EMBED_MODEL, kinds, vec, limit),
         )
         rows = cur.fetchall() or []
     finally:
@@ -153,6 +165,11 @@ async def semantic_reindex(
             status_code=503,
             detail="Semantic search is disabled on this server.",
         )
+    key = get_cache().get(
+        vault_id=vault_id, token_id=principal.get("token_id", ""),
+    )
+    if key is None:
+        raise HTTPException(status_code=503, detail="Private search key unavailable. Unlock the vault again.")
 
     now = time.time()
     last = _reindex_last.get(vault_id, 0.0)
@@ -179,8 +196,14 @@ async def semantic_reindex(
             cur.execute(
                 """
                 SELECT id, file_name, saved_name, asset_type, detected_service
-                FROM uploaded_files
-                WHERE vault_id = %s
+                FROM uploaded_files uf
+                WHERE uf.vault_id = %s
+                  AND uf.upload_status = 'complete'
+                  AND NOT EXISTS (
+                    SELECT 1 FROM file_v2_records v2
+                    WHERE v2.vault_id = uf.vault_id::text
+                      AND v2.file_id = uf.id
+                  )
                 """,
                 (vault_id,),
             )
@@ -194,13 +217,14 @@ async def semantic_reindex(
                     if kind in file_kinds and row[col]:
                         try:
                             await upsert_uploaded_file_inline(
-                                openai_client, conn, vault_id, row["id"], kind, row[col]
+                                openai_client, conn, vault_id, row["id"],
+                                kind, row[col], key=key,
                             )
                             embedded += 1
                         except Exception as e:
                             logger.warning(
-                                "reindex file upsert failed vault=%s file=%s kind=%s: %s",
-                                vault_id, row["id"], kind, e,
+                                "reindex file upsert failed error_type=%s",
+                                type(e).__name__,
                             )
 
         if item_kinds:
@@ -218,24 +242,26 @@ async def semantic_reindex(
                         await upsert_vault_item_inline(
                             openai_client, conn, vault_id, row["id"],
                             "item_service", row["service"],
+                            key=key,
                         )
                         embedded += 1
                     except Exception as e:
                         logger.warning(
-                            "reindex item upsert (service) failed vault=%s item=%s: %s",
-                            vault_id, row["id"], e,
+                            "reindex item upsert (service) failed error_type=%s",
+                            type(e).__name__,
                         )
                 if "item_type" in item_kinds and row["item_type"]:
                     try:
                         await upsert_vault_item_inline(
                             openai_client, conn, vault_id, row["id"],
                             "item_type", row["item_type"],
+                            key=key,
                         )
                         embedded += 1
                     except Exception as e:
                         logger.warning(
-                            "reindex item upsert (type) failed vault=%s item=%s: %s",
-                            vault_id, row["id"], e,
+                            "reindex item upsert (type) failed error_type=%s",
+                            type(e).__name__,
                         )
     finally:
         conn.close()

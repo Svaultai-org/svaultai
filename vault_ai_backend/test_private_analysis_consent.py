@@ -591,11 +591,12 @@ def test_opaque_legacy_file_embedding_opt_in_still_cannot_send_metadata():
         ))
         asyncio.run(semantic_embedder.upsert_uploaded_file_inline(
             client, conn, "owner-vault", "legacy-file",
-            "file_name", "synthetic name",
+            "file_name", "synthetic name", key=b"legacy-key",
         ))
     opaque.assert_not_called()
-    assert file_allowed.call_count == 2
+    assert file_allowed.call_count == 1
     client.embeddings.create.assert_not_awaited()
+    assert conn.cursor.return_value.__enter__.return_value.execute.call_count == 1
 
     client.embeddings.create.reset_mock()
     with mock.patch.object(
