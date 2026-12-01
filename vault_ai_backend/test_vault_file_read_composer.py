@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import ast
 import json
 import unittest
 from unittest import mock
@@ -301,6 +302,31 @@ class ChatEndpointWiringTests(unittest.TestCase):
             "compose_file_read_answer",
             self._src,
         )
+
+    def test_real_chat_calls_bind_only_file_preview_to_session(self):
+        tree = ast.parse(self._src)
+        calls = [
+            node for node in ast.walk(tree)
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id in {
+                "compose_file_read_answer", "compose_credential_files_answer",
+            }
+        ]
+        by_name = {node.func.id: node for node in calls}
+        self.assertEqual(set(by_name), {
+            "compose_file_read_answer", "compose_credential_files_answer",
+        })
+        file_keywords = {
+            keyword.arg for keyword in
+            by_name["compose_file_read_answer"].keywords
+        }
+        credential_keywords = {
+            keyword.arg for keyword in
+            by_name["compose_credential_files_answer"].keywords
+        }
+        self.assertIn("session_id", file_keywords)
+        self.assertNotIn("session_id", credential_keywords)
 
     def test_analyze_file_calls_composer_first(self):
                                                                

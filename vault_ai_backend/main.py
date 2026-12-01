@@ -19345,7 +19345,6 @@ async def chat_endpoint(
                             is_partial=is_partial,
                             coverage_extra=coverage,
                             authorized_unlocked=True,
-                            session_id=str(_chat_session_id or ""),
                         )
                     composer_used = bool(composer_message)
                 except Exception:
@@ -19630,6 +19629,7 @@ async def chat_endpoint(
                             purpose_label=purpose_decision.get("purpose_label"),
                             metrics=metrics,
                             authorized_unlocked=True,
+                            session_id=str(_chat_session_id or ""),
                         )
                     composer_reply = (composer_reply or "").strip()
                 except Exception:
