@@ -1237,6 +1237,7 @@ async def test_apple_sandbox_notification_is_verified_logged_and_idempotent(
         "source": "apple",
         "event_id": "synthetic-notification-event",
         "outcome": "verified_no_transaction",
+        "claim_token": True,
     }]
 
 

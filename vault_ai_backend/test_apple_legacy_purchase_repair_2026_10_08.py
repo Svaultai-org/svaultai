@@ -494,17 +494,23 @@ class ClaimConnection:
         self.sql = ""
         self.params = None
         self.closed = False
+        self.active_lease_query = False
 
     def cursor(self):
         return self
 
     def execute(self, sql, params):
+        if "SELECT outcome = 'processing'" in sql:
+            self.active_lease_query = True
+            return
         self.sql, self.params = sql, params
         self.claimed = self.previous == "error" or (
             self.previous == "ignored_unbound" and params[-1] is True
         )
 
     def fetchone(self):
+        if self.active_lease_query:
+            return (self.previous == "processing",)
         return ("synthetic-event",) if self.claimed else None
 
     def commit(self):
@@ -525,18 +531,30 @@ class ClaimConnection:
     ("apple", True, True, "applied", False),
     ("apple", True, True, "ignored_stale", False),
     ("apple", True, True, "verified_no_transaction", False),
-    ("apple", True, True, "processing", False),
     ("apple", True, True, "error", True),
 ])
 def test_retry_claim_is_apple_verified_opt_in_only_and_keeps_terminal_idempotency(monkeypatch, source, verified, opt_in, previous, expected):
     conn = ClaimConnection(previous)
     monkeypatch.setattr(ent, "get_db", lambda: conn)
-    assert ent.claim_provider_event(
+    claim_token = ent.claim_provider_event(
         source=source, event_id="synthetic-event", signature_verified=verified,
         environment="production", sanitized_payload={"notification_type": "SUBSCRIBED"},
         retry_unbound_apple=opt_in,
-    ) is expected
+    )
+    assert bool(claim_token) is expected
     assert "provider_event_log.source = 'apple'" in conn.sql
     assert "provider_event_log.signature_verified = TRUE" in conn.sql
     assert "provider_event_log.outcome = 'ignored_unbound'" in conn.sql
+    assert conn.closed
+
+
+def test_live_processing_claim_asks_provider_to_retry(monkeypatch):
+    conn = ClaimConnection("processing")
+    monkeypatch.setattr(ent, "get_db", lambda: conn)
+    with pytest.raises(ent.ProviderEventLeaseActiveError):
+        ent.claim_provider_event(
+            source="apple", event_id="synthetic-event",
+            signature_verified=True, environment="production",
+            sanitized_payload={}, retry_unbound_apple=True,
+        )
     assert conn.closed

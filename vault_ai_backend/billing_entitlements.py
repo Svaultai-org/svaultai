@@ -7,6 +7,7 @@ has no dependency on authentication keys, PINs, wallet keys, or card data.
 from __future__ import annotations
 
 import json
+import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Mapping, Optional
@@ -44,6 +45,10 @@ class ConflictingActiveEntitlementError(BillingProviderError):
 
 class StorageBillingOwnerConflictError(BillingProviderError):
     """Another verified entitlement already owns account storage billing."""
+
+
+class ProviderEventLeaseActiveError(BillingProviderError):
+    """Another worker has a live claim; the provider should retry later."""
 
 
 def _raise_storage_owner_conflict(exc: Exception) -> None:
@@ -240,13 +245,16 @@ def claim_provider_event(
     environment: str,
     sanitized_payload: Mapping[str, Any],
     retry_unbound_apple: bool = False,
-) -> bool:
-    """Claim once, or retry an error / explicitly enabled unbound Apple event.
+) -> Optional[str]:
+    """Return a fenced claim token, or None for a non-reclaimable duplicate.
 
     Applied and stale events remain terminal. Older Apple notifications could
     have been acknowledged before a device established their purchase binding;
     only a newly signature-verified Apple delivery may reclaim that outcome.
+    A crashed worker's processing claim becomes retryable after five minutes.
+    A duplicate arriving during a live lease must receive a retryable response.
     """
+    claim_token = str(uuid.uuid4())
     conn = get_db()
     try:
         cur = conn.cursor()
@@ -254,25 +262,61 @@ def claim_provider_event(
             """
             INSERT INTO provider_event_log (
                 source, source_event_id, signature_verified, environment,
-                raw_payload_jsonb, outcome
-            ) VALUES (%s, %s, %s, %s, %s, 'processing')
+                raw_payload_jsonb, outcome, claim_token, claimed_at,
+                claim_expires_at, attempt_count
+            ) VALUES (%s, %s, %s, %s, %s, 'processing', %s,
+                      NOW(), NOW() + INTERVAL '5 minutes', 1)
             ON CONFLICT (source, source_event_id) DO UPDATE
-               SET outcome = 'processing', error_text = NULL
-             WHERE provider_event_log.outcome = 'error'
+               SET outcome = 'processing', error_text = NULL,
+                   signature_verified = EXCLUDED.signature_verified,
+                   claim_token = EXCLUDED.claim_token,
+                   claimed_at = EXCLUDED.claimed_at,
+                   claim_expires_at = EXCLUDED.claim_expires_at,
+                   attempt_count = provider_event_log.attempt_count + 1,
+                   processed_at = NULL
+             WHERE (EXCLUDED.signature_verified = TRUE AND
+                    provider_event_log.outcome = 'error')
                 OR (%s AND provider_event_log.source = 'apple'
+                       AND EXCLUDED.signature_verified = TRUE
                        AND provider_event_log.signature_verified = TRUE
                        AND provider_event_log.outcome = 'ignored_unbound')
-            RETURNING source_event_id
+                OR (EXCLUDED.signature_verified = TRUE
+                       AND provider_event_log.signature_verified = TRUE
+                       AND provider_event_log.outcome = 'processing'
+                       AND (provider_event_log.claim_expires_at <= NOW()
+                            OR (provider_event_log.claim_expires_at IS NULL
+                                AND provider_event_log.received_at <
+                                    NOW() - INTERVAL '5 minutes')))
+            RETURNING claim_token
             """,
             (
                 source, event_id, bool(signature_verified), environment,
                 Json(dict(sanitized_payload)),
+                claim_token,
                 bool(retry_unbound_apple and source == "apple" and signature_verified),
             ),
         )
-        inserted = cur.fetchone() is not None
+        row = cur.fetchone()
+        active_lease = False
+        if row is None:
+            cur.execute(
+                """
+                SELECT outcome = 'processing' AND
+                       COALESCE(claim_expires_at,
+                                received_at + INTERVAL '5 minutes') > NOW()
+                  FROM provider_event_log
+                 WHERE source = %s AND source_event_id = %s
+                """,
+                (source, event_id),
+            )
+            duplicate = cur.fetchone()
+            active_lease = bool(duplicate and duplicate[0])
         conn.commit()
-        return inserted
+        if active_lease:
+            raise ProviderEventLeaseActiveError("provider event is processing")
+        return str(row[0]) if row is not None else None
+    except ProviderEventLeaseActiveError:
+        raise
     except Exception:
         conn.rollback()
         raise
@@ -281,20 +325,27 @@ def claim_provider_event(
 
 
 def finish_provider_event(
-    *, source: str, event_id: str, outcome: str, error_text: Optional[str] = None,
-) -> None:
+    *, source: str, event_id: str, claim_token: str, outcome: str,
+    error_text: Optional[str] = None,
+) -> bool:
     conn = get_db()
     try:
         cur = conn.cursor()
         cur.execute(
             """
             UPDATE provider_event_log
-               SET processed_at = NOW(), outcome = %s, error_text = %s
+               SET processed_at = NOW(), outcome = %s, error_text = %s,
+                   claim_expires_at = NULL
              WHERE source = %s AND source_event_id = %s
+               AND claim_token = %s AND outcome = 'processing'
+            RETURNING 1
             """,
-            (outcome[:64], (error_text or "")[:500] or None, source, event_id),
+            (outcome[:64], (error_text or "")[:500] or None,
+             source, event_id, claim_token),
         )
+        finished = cur.fetchone() is not None
         conn.commit()
+        return finished
     except Exception:
         conn.rollback()
         raise

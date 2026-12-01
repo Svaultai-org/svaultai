@@ -26,6 +26,20 @@ router = APIRouter()
 logger = logging.getLogger(__name__)
 
 
+def _claim_or_retry(**kwargs):
+    from billing_entitlements import (
+        ProviderEventLeaseActiveError,
+        claim_provider_event,
+    )
+    try:
+        return claim_provider_event(**kwargs)
+    except ProviderEventLeaseActiveError as exc:
+        raise HTTPException(
+            status_code=503, detail="provider event is still processing",
+            headers={"Retry-After": "5"},
+        ) from exc
+
+
 class GooglePlayVerifyRequest(BaseModel):
     purchase_token: str = Field(..., min_length=1, max_length=4096)
     product_id: str = Field(..., min_length=1, max_length=200)
@@ -449,7 +463,6 @@ async def google_play_rtdn(request: Request):
     from billing_entitlements import (
         ConflictingActiveEntitlementError,
         StaleProviderEventError,
-        claim_provider_event,
         find_account_for_purchase,
         finish_provider_event,
         revoke_verified_purchase_entitlement,
@@ -472,13 +485,14 @@ async def google_play_rtdn(request: Request):
     kind, detail = _rtdn_notification_kind(notification)
     if kind == "test":
         # Test notifications prove transport/auth without changing entitlement.
-        inserted = claim_provider_event(
+        inserted = _claim_or_retry(
             source="google_play", event_id=event_id,
             signature_verified=True, environment="sandbox",
             sanitized_payload={"kind": "test", "package_name_valid": True},
         )
         if inserted:
             finish_provider_event(
+                claim_token=inserted,
                 source="google_play", event_id=event_id, outcome="test_verified",
             )
         return {"outcome": "test_verified" if inserted else "duplicate"}
@@ -487,7 +501,7 @@ async def google_play_rtdn(request: Request):
         purchase_token, order_id, product_type, refund_type = (
             _parse_voided_subscription(detail)
         )
-        inserted = claim_provider_event(
+        inserted = _claim_or_retry(
             source="google_play", event_id=event_id,
             signature_verified=True, environment="production",
             sanitized_payload={
@@ -508,6 +522,7 @@ async def google_play_rtdn(request: Request):
         account_id = find_account_for_purchase("google_play", purchase_token)
         if not account_id:
             finish_provider_event(
+                claim_token=inserted,
                 source="google_play", event_id=event_id,
                 outcome="ignored_unbound",
             )
@@ -548,6 +563,7 @@ async def google_play_rtdn(request: Request):
                 },
             )
             finish_provider_event(
+                claim_token=inserted,
                 source="google_play", event_id=event_id, outcome="applied",
             )
             return {
@@ -557,12 +573,14 @@ async def google_play_rtdn(request: Request):
             }
         except StaleProviderEventError:
             finish_provider_event(
+                claim_token=inserted,
                 source="google_play", event_id=event_id,
                 outcome="ignored_stale",
             )
             return {"outcome": "ignored_stale"}
         except GooglePlayVerificationError as exc:
             finish_provider_event(
+                claim_token=inserted,
                 source="google_play", event_id=event_id, outcome="rejected",
                 error_text=type(exc).__name__,
             )
@@ -571,6 +589,7 @@ async def google_play_rtdn(request: Request):
             ) from exc
         except (GooglePlayConfigurationError, GooglePlayTransientError) as exc:
             finish_provider_event(
+                claim_token=inserted,
                 source="google_play", event_id=event_id, outcome="error",
                 error_text=type(exc).__name__,
             )
@@ -579,6 +598,7 @@ async def google_play_rtdn(request: Request):
             ) from exc
         except Exception as exc:
             finish_provider_event(
+                claim_token=inserted,
                 source="google_play", event_id=event_id, outcome="error",
                 error_text=type(exc).__name__,
             )
@@ -590,7 +610,7 @@ async def google_play_rtdn(request: Request):
     purchase_token = str(sub.get("purchaseToken") or "")
     if not purchase_token or len(purchase_token) > 4096:
         raise HTTPException(status_code=400, detail="RTDN purchase token missing")
-    inserted = claim_provider_event(
+    inserted = _claim_or_retry(
         source="google_play", event_id=event_id, signature_verified=True,
         environment="production",
         sanitized_payload={
@@ -623,6 +643,7 @@ async def google_play_rtdn(request: Request):
                 )
         if not account_id:
             finish_provider_event(
+                claim_token=inserted,
                 source="google_play", event_id=event_id,
                 outcome="ignored_unbound",
             )
@@ -636,15 +657,18 @@ async def google_play_rtdn(request: Request):
             authoritative_payload=authoritative_payload,
         )
         finish_provider_event(
+            claim_token=inserted,
             source="google_play", event_id=event_id, outcome="applied",
         )
     except StaleProviderEventError:
         finish_provider_event(
+            claim_token=inserted,
             source="google_play", event_id=event_id, outcome="ignored_stale",
         )
         return {"outcome": "ignored_stale"}
     except (GooglePlayVerificationError, ConflictingActiveEntitlementError) as exc:
         finish_provider_event(
+            claim_token=inserted,
             source="google_play", event_id=event_id, outcome="rejected",
             error_text=type(exc).__name__,
         )
@@ -653,6 +677,7 @@ async def google_play_rtdn(request: Request):
         ) from exc
     except (GooglePlayConfigurationError, GooglePlayTransientError) as exc:
         finish_provider_event(
+            claim_token=inserted,
             source="google_play", event_id=event_id, outcome="error",
             error_text=type(exc).__name__,
         )
@@ -661,6 +686,7 @@ async def google_play_rtdn(request: Request):
         ) from exc
     except Exception as exc:
         finish_provider_event(
+            claim_token=inserted,
             source="google_play", event_id=event_id, outcome="error",
             error_text=type(exc).__name__,
         )
@@ -774,7 +800,6 @@ async def apple_notifications_v2(request: Request):
     )
     from billing_entitlements import (
         StaleProviderEventError,
-        claim_provider_event,
         find_account_for_original_transaction,
         find_account_for_purchase,
         finish_provider_event,
@@ -843,7 +868,7 @@ async def apple_notifications_v2(request: Request):
             raise HTTPException(
                 status_code=400, detail="Apple notification transaction invalid",
             ) from exc
-    inserted = claim_provider_event(
+    inserted = _claim_or_retry(
         source="apple", event_id=event_id, signature_verified=True,
         environment=environment,
         sanitized_payload={"notification_type": event_type, "subtype": subtype or None},
@@ -858,7 +883,7 @@ async def apple_notifications_v2(request: Request):
         )
         return {"outcome": "duplicate"}
     if not signed_transaction:
-        finish_provider_event(source="apple", event_id=event_id, outcome="verified_no_transaction")
+        finish_provider_event(claim_token=inserted, source="apple", event_id=event_id, outcome="verified_no_transaction")
         logger.info(
             "[APPLE-BILLING] notification_processed "
             "environment=%s outcome=verified_no_transaction event_hash=%s",
@@ -906,15 +931,17 @@ async def apple_notifications_v2(request: Request):
                 "Apple purchase account binding is not available yet"
             )
         _entitlement_id, transition = upsert_verified_entitlement(account_id, update)
-        finish_provider_event(source="apple", event_id=event_id, outcome="applied")
+        finish_provider_event(claim_token=inserted, source="apple", event_id=event_id, outcome="applied")
         return {"outcome": "applied", "status": update.status, "transition": transition}
     except StaleProviderEventError:
         finish_provider_event(
+            claim_token=inserted,
             source="apple", event_id=event_id, outcome="ignored_stale",
         )
         return {"outcome": "ignored_stale"}
     except Exception as exc:
         finish_provider_event(
+            claim_token=inserted,
             source="apple", event_id=event_id, outcome="error",
             error_text=type(exc).__name__,
         )
