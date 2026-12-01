@@ -158,6 +158,16 @@ class _BroadcastFixture(unittest.TestCase):
         )
 
     def setUp(self):
+        from routes import crypto_wallet_routes as wallet_routes
+
+        # _seed_wallet replaces this module-level lookup for the broadcast
+        # fixture. Restore it after every case so later wallet receive tests
+        # exercise the real loader instead of this fixture's mainnet stub.
+        original_wallet_loader = wallet_routes._load_wallet_account_record
+        self.addCleanup(
+            setattr, wallet_routes, "_load_wallet_account_record",
+            original_wallet_loader,
+        )
         # 2026-07-13 canary hardening: baseline
         # `eth_getTransactionByHash` to "visible".
         self._by_hash_patcher = mock.patch(
