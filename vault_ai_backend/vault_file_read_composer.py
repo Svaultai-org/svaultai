@@ -76,7 +76,7 @@ def _redact_text(text: str) -> str:
         from extractor import redact_message
         return redact_message(text or "")
     except Exception:
-        return text or ""
+        return "[private text omitted]"
 
 
 def _prepare_excerpt(

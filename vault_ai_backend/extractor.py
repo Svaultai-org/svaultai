@@ -634,4 +634,5 @@ def redact_message(text: str) -> str:
             text = pat.sub(repl, text)
         return text
     except Exception:
-        return text
+        # Never forward the unredacted input when a rule fails.
+        return "[private text omitted]"
