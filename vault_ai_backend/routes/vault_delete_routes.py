@@ -84,6 +84,7 @@ class DeleteStatusResponse(BaseModel):
     is_final_vault:           bool
     deletion_allowed:         bool
     apple_subscription_state: str
+    subscription_provider: Optional[str] = None
     retryable:                bool = False
 
 
@@ -192,7 +193,7 @@ def _verify_challenge(
 
 
 def _get_deletion_billing_state(vault_id: str) -> dict[str, object]:
-    """Return the authoritative final-vault Apple deletion decision.
+    """Return the authoritative final-vault store deletion decision.
 
     No local StoreKit state and no legacy account_subscriptions row participates
     in this decision. An indeterminate authoritative state fails closed.
@@ -232,10 +233,10 @@ def _get_deletion_billing_state(vault_id: str) -> dict[str, object]:
             }
         cur.execute(
             """
-            SELECT status, current_period_end, auto_renewing,
+            SELECT provider, status, current_period_end, auto_renewing,
                    cancel_at_period_end, metadata_jsonb
               FROM billing_entitlements
-             WHERE account_id = %s AND provider = 'apple'
+             WHERE account_id = %s AND provider IN ('apple', 'google_play')
                AND verification_state = 'verified'
              ORDER BY last_verified_at DESC NULLS LAST, updated_at DESC
             """,
@@ -275,6 +276,30 @@ def _get_deletion_billing_state(vault_id: str) -> dict[str, object]:
             "retryable": True,
         }
     row = granting[0]
+    provider = str(row.get("provider") or "apple")
+    if provider == "google_play":
+        if bool(row.get("cancel_at_period_end")) and not bool(row.get("auto_renewing")):
+            return {
+                "is_final_vault": True, "deletion_allowed": True,
+                "has_active_subscription": True,
+                "subscription_status": str(row.get("status") or "active"),
+                "apple_subscription_state": "canceled_pending_expiration",
+                "subscription_provider": provider, "retryable": False,
+            }
+        if bool(row.get("auto_renewing")) and not bool(row.get("cancel_at_period_end")):
+            return {
+                "is_final_vault": True, "deletion_allowed": False,
+                "has_active_subscription": True,
+                "subscription_status": str(row.get("status") or "active"),
+                "apple_subscription_state": "active_auto_renewing",
+                "subscription_provider": provider, "retryable": False,
+            }
+        return {
+            "is_final_vault": True, "deletion_allowed": False,
+            "has_active_subscription": True, "subscription_status": "unknown",
+            "apple_subscription_state": "temporarily_unavailable",
+            "subscription_provider": provider, "retryable": True,
+        }
     metadata = row.get("metadata_jsonb") or {}
     renewal_state = (
         str(metadata.get("apple_auto_renew_state") or "unknown").lower()
@@ -308,34 +333,44 @@ def _require_authoritative_final_vault_deletion_allowed(vault_id: str) -> None:
     try:
         decision = _get_deletion_billing_state(vault_id)
     except Exception as exc:
-        logger.warning("[VAULT-DELETE] Apple entitlement check unavailable")
+        logger.warning("[VAULT-DELETE] store entitlement check unavailable")
         raise HTTPException(
             status_code=503,
             detail={
                 "code": "apple_subscription_status_temporarily_unavailable",
-                "message": "Apple subscription status is temporarily unavailable. Please try again.",
+                "message": "Store subscription status is temporarily unavailable. Please try again.",
                 "retryable": True,
             },
         ) from exc
     if bool(decision["deletion_allowed"]):
         return
     if decision["apple_subscription_state"] == "active_auto_renewing":
+        is_google = decision.get("subscription_provider") == "google_play"
         raise HTTPException(
             status_code=409,
             detail={
-                "code": "active_apple_subscription_must_be_canceled_before_final_deletion",
+                "code": (
+                    "active_google_play_subscription_must_be_canceled_before_final_deletion"
+                    if is_google else
+                    "active_apple_subscription_must_be_canceled_before_final_deletion"
+                ),
                 "message": (
-                    "Cancel the active App Store subscription before deleting "
+                    "Cancel the active "
+                    f"{'Google Play' if is_google else 'App Store'} subscription before deleting "
                     "your final SVaultAI vault."
                 ),
                 "retryable": False,
             },
         )
+    is_google = decision.get("subscription_provider") == "google_play"
     raise HTTPException(
         status_code=503,
         detail={
-            "code": "apple_subscription_status_temporarily_unavailable",
-            "message": "Apple subscription status is temporarily unavailable. Please try again.",
+            "code": (
+                "google_play_subscription_status_temporarily_unavailable"
+                if is_google else "apple_subscription_status_temporarily_unavailable"
+            ),
+            "message": "Store subscription status is temporarily unavailable. Please try again.",
             "retryable": True,
         },
     )
@@ -464,6 +499,7 @@ def get_delete_status(
         is_final_vault=bool(decision["is_final_vault"]),
         deletion_allowed=bool(decision["deletion_allowed"]),
         apple_subscription_state=str(decision["apple_subscription_state"]),
+        subscription_provider=decision.get("subscription_provider"),
         retryable=bool(decision["retryable"]),
     )
 

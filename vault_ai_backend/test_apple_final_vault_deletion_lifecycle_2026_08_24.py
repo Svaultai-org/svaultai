@@ -77,6 +77,45 @@ def test_final_vault_canceled_but_paid_through_period_is_allowed():
     assert result["apple_subscription_state"] == "canceled_pending_expiration"
 
 
+def test_final_vault_active_google_play_subscription_is_blocked():
+    row = _active_row("unknown", auto_renewing=True,
+                      cancel_at_period_end=False)
+    row["provider"] = "google_play"
+    decision = _decision(1, [row])
+    assert decision["deletion_allowed"] is False
+    assert decision["subscription_provider"] == "google_play"
+    with mock.patch.object(routes, "_get_deletion_billing_state",
+                           return_value=decision):
+        with pytest.raises(HTTPException) as caught:
+            routes._require_authoritative_final_vault_deletion_allowed("vault-1")
+    assert caught.value.status_code == 409
+    assert caught.value.detail["code"] == (
+        "active_google_play_subscription_must_be_canceled_before_final_deletion"
+    )
+
+
+def test_final_vault_canceled_google_play_subscription_is_allowed():
+    row = _active_row("unknown", auto_renewing=False,
+                      cancel_at_period_end=True)
+    row["provider"] = "google_play"
+    decision = _decision(1, [row])
+    assert decision["deletion_allowed"] is True
+    assert decision["subscription_provider"] == "google_play"
+
+
+def test_unknown_google_play_renewal_state_fails_closed():
+    row = _active_row("unknown", auto_renewing=False,
+                      cancel_at_period_end=False)
+    row["provider"] = "google_play"
+    decision = _decision(1, [row])
+    assert decision["deletion_allowed"] is False
+    with mock.patch.object(routes, "_get_deletion_billing_state",
+                           return_value=decision):
+        with pytest.raises(HTTPException) as caught:
+            routes._require_authoritative_final_vault_deletion_allowed("vault-1")
+    assert caught.value.status_code == 503
+
+
 @pytest.mark.parametrize("status", ["expired", "revoked", "refunded"])
 def test_final_vault_resolved_subscription_is_allowed(status):
     row = _active_row("disabled", auto_renewing=False, cancel_at_period_end=True)
