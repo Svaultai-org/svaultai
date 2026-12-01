@@ -8,6 +8,12 @@ void main() {
     expect(extractLocalFileLookupQuery('find road marking'), 'road marking');
     expect(extractLocalFileLookupQuery('when was my trip to USA'), isNull);
     expect(extractLocalFileLookupQuery('what files do I have'), isNull);
+    expect(extractLocalFileLookupQuery(
+        'find my document that mentions cancellation'), isNull);
+    expect(extractLocalFileLookupQuery(
+        'show me a file containing private phrase'), isNull);
+    expect(extractLocalFileLookupQuery('find my document named cancellation'),
+        'named cancellation');
   });
 
   test('exact decrypted saved name wins over original filename', () {

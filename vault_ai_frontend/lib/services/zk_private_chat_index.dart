@@ -259,6 +259,9 @@ class ZkPrivateChatIndexLoader {
     final searchSavedAudioText =
         visualQuery != null &&
         ZkLocalChatRouter.searchesSavedRecordingText(visualQuery!);
+    final searchSavedDocumentText =
+        visualQuery != null &&
+        ZkLocalChatRouter.searchesSavedDocumentText(visualQuery!);
     var visualFiles = 0;
     var visualBytes = 0;
     await for (final row in fileRows()) {
@@ -322,6 +325,12 @@ class ZkPrivateChatIndexLoader {
         if (searchSavedAudioText &&
             mediaKindFor(manifest.contentType, manifest.displayName) ==
                 ZkLocalMediaKind.audio &&
+            !fullTextRead) {
+          incomplete = true;
+        }
+        if (searchSavedDocumentText &&
+            mediaKindFor(manifest.contentType, manifest.displayName) ==
+                ZkLocalMediaKind.document &&
             !fullTextRead) {
           incomplete = true;
         }
@@ -402,6 +411,11 @@ class ZkPrivateChatIndexLoader {
             // source, even if its filename resembles the requested phrase.
             incomplete = true;
           }
+          if (searchSavedDocumentText &&
+              file.mediaKind == ZkLocalMediaKind.document) {
+            // A proof-readable older title is not verified document text.
+            incomplete = true;
+          }
           if (searchPixels && file.mediaKind == ZkLocalMediaKind.photo) {
             // Proof-readable legacy metadata does not provide a verified V2
             // byte path for the bounded pixel scanner.
@@ -426,9 +440,11 @@ class ZkPrivateChatIndexLoader {
     final lowerName = name.toLowerCase();
     return lowerMime.startsWith('text/') ||
         lowerMime == 'application/json' ||
+        lowerMime == 'application/csv' ||
         lowerName.endsWith('.txt') ||
         lowerName.endsWith('.md') ||
-        lowerName.endsWith('.json');
+        lowerName.endsWith('.json') ||
+        lowerName.endsWith('.csv');
   }
 
   static ZkLocalMediaKind mediaKindFor(String? mime, String name) {
@@ -447,9 +463,18 @@ class ZkPrivateChatIndexLoader {
       return ZkLocalMediaKind.audio;
     }
     if (lowerMime == 'application/pdf' ||
+        lowerMime == 'application/json' ||
+        lowerMime == 'application/csv' ||
+        lowerMime == 'application/msword' ||
+        lowerMime == 'application/rtf' ||
+        lowerMime == 'application/vnd.ms-excel' ||
+        lowerMime == 'application/vnd.ms-powerpoint' ||
+        lowerMime.startsWith(
+            'application/vnd.openxmlformats-officedocument.') ||
+        lowerMime.startsWith('application/vnd.oasis.opendocument.') ||
         lowerMime.startsWith('text/') ||
-        lowerName.endsWith('.pdf') ||
-        lowerName.endsWith('.txt')) {
+        RegExp(r'\.(pdf|txt|md|json|csv|rtf|odt|ods|odp|doc|docx|xls|xlsx|ppt|pptx)$')
+            .hasMatch(lowerName)) {
       return ZkLocalMediaKind.document;
     }
     return ZkLocalMediaKind.other;

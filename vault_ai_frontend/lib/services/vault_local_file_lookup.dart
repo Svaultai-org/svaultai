@@ -58,6 +58,14 @@ String? extractLocalFileLookupQuery(String message) {
   final text = message.trim();
   if (text.isEmpty) return null;
   final lower = text.toLowerCase();
+  // A content question needs the verified, client-decrypted text index.
+  // Matching its words against a saved filename would falsely claim content.
+  if (RegExp(
+    r'\b(?:document|file|note)\s+(?:(?:that|which)\s+)?'
+    r'(?:contain(?:s|ing)?|mention(?:s|ing)?|say(?:s|ing)?)\b',
+  ).hasMatch(lower)) {
+    return null;
+  }
   if (lower.startsWith('when ') ||
       lower.startsWith('what ') ||
       lower.startsWith('who ') ||

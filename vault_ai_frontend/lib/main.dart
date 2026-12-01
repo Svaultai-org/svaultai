@@ -22929,6 +22929,11 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
     required String text,
     required bool Function() accessIsCurrent,
   }) async {
+    // Content questions must reach the client-decrypted index. A filename
+    // match is not evidence that a phrase occurs inside a document.
+    if (zk_private_chat.ZkLocalChatRouter.searchesSavedDocumentText(text)) {
+      return false;
+    }
     if (_zkPrivateChatFlow?.shouldUsePreviousPrivateResult(text) == true) {
       return false;
     }
@@ -23416,9 +23421,15 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
       final selected = local.selection;
       final searchingSavedRecordingText =
           zk_private_chat.ZkLocalChatRouter.searchesSavedRecordingText(text);
+      final searchingSavedDocumentText =
+          zk_private_chat.ZkLocalChatRouter.searchesSavedDocumentText(text);
       final incompleteRecordingNote =
           searchingSavedRecordingText && turn.indexIncomplete
           ? '\n\nThis search is incomplete. Only recordings with saved text were matched; some vault records could not be checked.'
+          : '';
+      final incompleteDocumentNote =
+          searchingSavedDocumentText && turn.indexIncomplete
+          ? '\n\nThis search is incomplete. Some vault records could not be checked.'
           : '';
       _Msg answer;
       switch (local.disposition) {
@@ -23454,7 +23465,9 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
                   )
                 : _Msg('assistant', reply);
           } else if (selected.kind == zk_private_chat.ZkLocalChatKind.file &&
-              local.action == zk_private_chat.ZkLocalChatAction.findText) {
+              (local.action == zk_private_chat.ZkLocalChatAction.findText ||
+                  local.action == zk_private_chat.ZkLocalChatAction
+                      .findTextAcrossDocuments)) {
             final passage = zk_private_chat.localFileTextMatchExcerpt(
               selected, local.textQuery ?? '',
             );
@@ -23464,12 +23477,14 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
                     : 'Text from “${selected.title}” is not available in private chat yet.'
                 : passage == null
                     ? 'I could not find “${local.textQuery}” in the text I could read from “${selected.title}”.'
+                    : searchingSavedDocumentText
+                        ? 'The saved text for “${selected.title}” contains “${local.textQuery}”:\n$passage'
                     : selected.mediaKind == zk_private_chat.ZkLocalMediaKind.audio
                         ? 'From the saved text for “${selected.title}”:\n$passage'
                         : 'From “${selected.title}”:\n$passage';
             answer = kZkChatFileCardsEnabled
                 ? _Msg(
-                    'assistant', '$reply$incompleteRecordingNote',
+                    'assistant', '$reply$incompleteRecordingNote$incompleteDocumentNote',
                     kind: ChatMessage.kVaultFile,
                     fileId: selected.id,
                     fileName: selected.title,
@@ -23478,7 +23493,7 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
                         ? const {'pin_free_chat_file': true}
                         : const {'zk_private_chat_v2': true},
                   )
-                : _Msg('assistant', '$reply$incompleteRecordingNote');
+                : _Msg('assistant', '$reply$incompleteRecordingNote$incompleteDocumentNote');
           } else if (selected.kind == zk_private_chat.ZkLocalChatKind.file &&
               kZkChatFileCardsEnabled) {
             answer = _Msg(
@@ -23504,9 +23519,14 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
               .take(5)
               .map((r) => '“${r.title}”')
               .join(', ');
+          final intro = searchingSavedRecordingText
+              ? 'I found saved text matching that phrase in several recordings'
+              : searchingSavedDocumentText
+                  ? 'I found that phrase in the saved text of several documents'
+                  : 'I found several matches';
           answer = _Msg(
             'assistant',
-            '${searchingSavedRecordingText ? 'I found saved text matching that phrase in several recordings' : 'I found several matches'}: $names. Please describe the one you want.$incompleteRecordingNote',
+            '$intro: $names. Please describe the one you want.$incompleteRecordingNote$incompleteDocumentNote',
           );
         case zk_private_chat.ZkLocalChatDisposition.related:
           if (selected == null) {
@@ -23538,12 +23558,16 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
                     'Object, scene, and spoken-content search is not available yet.',
           );
         case zk_private_chat.ZkLocalChatDisposition.notFound:
+          final miss = searchingSavedRecordingText
+              ? 'I could not find that phrase in the saved text available for recordings.'
+              : searchingSavedDocumentText
+                  ? 'I could not find that exact phrase in the saved text available for documents.'
+                  : 'I could not find a match in the searchable encrypted records.';
+          final partial = turn.indexIncomplete
+              ? ' Some records could not be searched.' : '';
           answer = _Msg(
             'assistant',
-            (searchingSavedRecordingText
-                    ? 'I could not find that phrase in the saved text available for recordings.'
-                    : 'I could not find a match in the searchable encrypted records.')
-                + '${turn.indexIncomplete ? ' Some records could not be searched.' : ''}',
+            '$miss$partial',
           );
         case zk_private_chat.ZkLocalChatDisposition.unsupportedAction:
           answer = _Msg(

@@ -23,7 +23,7 @@ enum ZkLocalChatDisposition {
   unsupportedAction,
 }
 
-enum ZkLocalChatAction { none, readText, findText }
+enum ZkLocalChatAction { none, readText, findText, findTextAcrossDocuments }
 
 class ZkLocalChatRecord {
   final ZkLocalChatKind kind;
@@ -193,6 +193,15 @@ class ZkLocalChatRouter {
     r'(.{1,120}?)[?.!]*$',
     caseSensitive: false,
   );
+  static final RegExp _findDocumentWithSavedText = RegExp(
+    r'^(?:please\s+)?(?:(?:find|show|locate)\s+(?:me\s+)?'
+    r'(?:(?:my|the|a)\s+)?(?:document|file|text\s+file|note)\s+'
+    r'(?:(?:that|which)\s+)?(?:contain(?:s|ing)?|mention(?:s|ing)?|say(?:s|ing)?)|'
+    r'which\s+(?:document|file|note)\s+(?:contain(?:s|ing)?|mention(?:s|ing)?|say(?:s|ing)?)|'
+    r'search\s+(?:my|the)\s+documents?\s+for)\s+'
+    r'(.{1,120}?)[?.!]*$',
+    caseSensitive: false,
+  );
   static final RegExp _askAboutSelectedText = RegExp(
     r'^what\s+does\s+(?:it|that|this)\s+say\s+about\s+'
     r'(.{1,120}?)[?.!]*$',
@@ -227,6 +236,11 @@ class ZkLocalChatRouter {
   /// matching filename or user description is not evidence of spoken words.
   static bool searchesSavedRecordingText(String prompt) =>
       _findRecordingWithSavedText.hasMatch(prompt.trim());
+
+  /// Cross-document content search requires verified client-decrypted V2
+  /// text; a saved title or description is never evidence of its contents.
+  static bool searchesSavedDocumentText(String prompt) =>
+      _findDocumentWithSavedText.hasMatch(prompt.trim());
   static const Set<String> _stop = {
     'a',
     'an',
@@ -438,6 +452,37 @@ class ZkLocalChatRouter {
         matches: matching,
         selection: matching.length == 1 ? matching.single : null,
         action: ZkLocalChatAction.findText,
+        textQuery: phrase,
+      );
+    }
+    final documentSearch = _findDocumentWithSavedText.firstMatch(query);
+    if (documentSearch != null) {
+      final phrase = documentSearch.group(1)!.trim();
+      final matching = files
+          .where((file) {
+            if (file.kind != ZkLocalChatKind.file ||
+                file.mediaKind != ZkLocalMediaKind.document ||
+                file.requiresLegacyProof ||
+                file.readableText == null) {
+              return false;
+            }
+            return localFileTextMatchExcerpt(
+                  file,
+                  phrase,
+                  contextCharacters: 0,
+                ) !=
+                null;
+          })
+          .toList(growable: false);
+      return ZkLocalChatResult(
+        matching.isEmpty
+            ? ZkLocalChatDisposition.notFound
+            : matching.length == 1
+                ? ZkLocalChatDisposition.found
+                : ZkLocalChatDisposition.ambiguous,
+        matches: matching,
+        selection: matching.length == 1 ? matching.single : null,
+        action: ZkLocalChatAction.findTextAcrossDocuments,
         textQuery: phrase,
       );
     }
