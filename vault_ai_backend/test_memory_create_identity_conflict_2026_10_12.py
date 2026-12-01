@@ -66,6 +66,13 @@ class _Cursor:
     def execute(self, query, parameters):
         store = self.connection.store
         sql = " ".join(query.lower().split())
+        if sql.startswith("select memory_inventory_generation,"):
+            assert parameters == ("synthetic-vault",)
+            self.result = {
+                "memory_inventory_generation": 0,
+                "memory_mixed_title_fence_enabled": False,
+            }
+            return
         if sql.startswith("select id, memory_record_id"):
             vault, lookup = parameters
             with store.lock:

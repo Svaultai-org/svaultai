@@ -73,6 +73,14 @@ class MemoryMigrationPreservationTests(unittest.TestCase):
     def setUp(self):
         self.database = sqlite3.connect(":memory:", check_same_thread=False)
         self.database.row_factory = sqlite3.Row
+        self.database.create_function(
+            "OCTET_LENGTH", 1,
+            lambda value: None if value is None else len(value),
+        )
+        self.database.create_function(
+            "GET_BYTE", 2,
+            lambda value, offset: value[offset],
+        )
         self.database.executescript("""
             CREATE TABLE vault_ai_memory (
                 id INTEGER PRIMARY KEY, vault_id TEXT, memory_type TEXT DEFAULT 'note',
