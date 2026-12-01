@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import io
 import json
 import logging
 import re
@@ -182,41 +181,16 @@ def _extract_markup(file_bytes: bytes) -> tuple[str, bool]:
 
 
 def _extract_pdf(file_bytes: bytes) -> tuple[str, bool]:
-    try:
-        import PyPDF2                
-    except Exception as exc:
-        raise TextExtractionError(
-            "PDF extraction unavailable (PyPDF2 missing)"
-        ) from exc
-    try:
-        reader = PyPDF2.PdfReader(io.BytesIO(file_bytes))
-    except Exception as exc:
-        raise TextExtractionError(f"PDF could not be parsed: {exc}") from exc
-    pages: list[str] = []
-    for page in reader.pages:
-        try:
-            page_text = page.extract_text() or ""
-        except Exception:
-                                                                    
-            page_text = ""
-        page_text = page_text.strip()
-        if page_text:
-            pages.append(page_text)
-    text = "\n\n".join(pages).strip()
+    from vault_document_text_sandbox import extract_text_bounded
+    text = extract_text_bounded("document.pdf", file_bytes)
+    if text is None:
+        raise TextExtractionError("PDF extraction exceeded resource limits or failed")
     return _truncate(text)
 
 
 def _extract_docx(file_bytes: bytes) -> tuple[str, bool]:
-    try:
-        import docx                
-    except Exception as exc:
-        raise TextExtractionError(
-            "DOCX extraction unavailable (python-docx missing)"
-        ) from exc
-    try:
-        document = docx.Document(io.BytesIO(file_bytes))
-    except Exception as exc:
-        raise TextExtractionError(f"DOCX could not be parsed: {exc}") from exc
-    lines = [p.text for p in document.paragraphs if p.text]
-    text = "\n".join(lines).strip()
+    from vault_document_text_sandbox import extract_text_bounded
+    text = extract_text_bounded("document.docx", file_bytes)
+    if text is None:
+        raise TextExtractionError("DOCX extraction exceeded resource limits or failed")
     return _truncate(text)

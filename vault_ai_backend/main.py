@@ -7118,55 +7118,8 @@ def _maybe_extract_login_payload(
 
 
 def _extract_text_from_bytes(file_name: str, file_bytes: bytes) -> Optional[str]:
-    lower_name = file_name.lower()
-
-    try:
-        if lower_name.endswith(".txt") or lower_name.endswith(".csv"):
-            return file_bytes.decode("utf-8", errors="ignore").strip()
-
-        if lower_name.endswith(".json"):
-            try:
-                obj = json.loads(file_bytes.decode("utf-8", errors="ignore"))
-                return json.dumps(obj, indent=2)
-            except Exception:
-                return file_bytes.decode("utf-8", errors="ignore").strip()
-
-        if lower_name.endswith(".pdf"):
-            structured = extract_pdf_text_with_layout(file_bytes)
-            if structured:
-                return structured
-            if PyPDF2 is None:
-                return None
-            reader = PyPDF2.PdfReader(io.BytesIO(file_bytes))
-            pages = []
-            for page_number, page in enumerate(reader.pages, 1):
-                page_text = (page.extract_text() or "").strip()
-                if page_text:
-                    pages.append(
-                        f"[[SVAULTAI_PAGE:{page_number}]]\n"
-                        f"[[SVAULTAI_RECORD:p{page_number}-r1]]\n"
-                        f"{page_text}"
-                    )
-            return "\n".join(pages).strip()
-
-        if lower_name.endswith(".docx") and docx is not None:
-            document = docx.Document(io.BytesIO(file_bytes))
-            return "\n".join([p.text for p in document.paragraphs if p.text]).strip()
-
-        if lower_name.endswith(".xlsx"):
-            workbook = openpyxl.load_workbook(io.BytesIO(file_bytes), data_only=True)
-            rows = []
-            for sheet in workbook.worksheets:
-                rows.append(f"[Sheet: {sheet.title}]")
-                for row in sheet.iter_rows(values_only=True):
-                    values = [str(cell).strip() for cell in row if cell is not None and str(cell).strip()]
-                    if values:
-                        rows.append(" | ".join(values))
-            return "\n".join(rows).strip()
-    except Exception:
-        logger.warning("Failed to extract text from uploaded file")
-
-    return None
+    from vault_document_text_sandbox import extract_text_bounded
+    return extract_text_bounded(file_name, file_bytes)
 
 
 def _classify_secret_from_text(text: Optional[str], file_name: str) -> dict:

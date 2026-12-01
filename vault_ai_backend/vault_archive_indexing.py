@@ -6,6 +6,7 @@ import io
 import logging
 import os
 import re
+import struct
 import tarfile
 import zipfile
 from typing import Optional
@@ -54,6 +55,8 @@ MAX_ENTRIES = 10_000
 MAX_TOTAL_UNCOMPRESSED_BYTES = 200 * 1024 * 1024
 MAX_PER_INNER_FILE_BYTES = 10 * 1024 * 1024
 MAX_AGGREGATED_TEXT_BYTES = 2 * 1024 * 1024
+MAX_ZIP_DIRECTORY_BYTES = 2 * 1024 * 1024
+MAX_ZIP_PARSED_ENTRIES = 10_000
 
 
 FORMAT_ZIP    = "zip"
@@ -189,6 +192,23 @@ def _detect_format(
 
 
 def _walk_zip(file_bytes: bytes, *, file_name: Optional[str]) -> dict:
+    # ZipFile parses every central-directory entry before infolist() can
+    # apply MAX_ENTRIES. Bound that allocation from the EOCD first. ZIP64
+    # exceeds this indexer's entry cap, so it is deliberately not indexed.
+    tail = file_bytes[-(65535 + 22):]
+    eocd = tail.rfind(b"PK\x05\x06")
+    if eocd < 0 or len(tail) - eocd < 22:
+        return _failed_report(format=FORMAT_ZIP, error="missing zip directory")
+    _, _, _, entries_disk, entries_total, directory_size, _, comment_size = (
+        struct.unpack_from("<IHHHHIIH", tail, eocd)
+    )
+    if eocd + 22 + comment_size != len(tail):
+        return _failed_report(format=FORMAT_ZIP, error="invalid zip directory")
+    if (entries_disk != entries_total or entries_total == 0xFFFF
+            or entries_total > MAX_ZIP_PARSED_ENTRIES
+            or directory_size == 0xFFFFFFFF
+            or directory_size > MAX_ZIP_DIRECTORY_BYTES):
+        return _failed_report(format=FORMAT_ZIP, error="zip directory too large")
     buf = io.BytesIO(file_bytes)
     try:
         zf = zipfile.ZipFile(buf, "r")
@@ -308,7 +328,7 @@ def _walk_tar(
     format: str,
 ) -> dict:
     buf = io.BytesIO(file_bytes)
-    mode = "r:gz" if format == FORMAT_TAR_GZ else "r:"
+    mode = "r|gz" if format == FORMAT_TAR_GZ else "r|"
     try:
         tf = tarfile.open(fileobj=buf, mode=mode)
     except tarfile.ReadError as exc:
@@ -327,19 +347,7 @@ def _walk_tar(
     ]
     pieces_size = len(pieces[0])
 
-    try:
-        members = tf.getmembers()
-    except Exception as exc:
-        try:
-            tf.close()
-        except Exception:
-            pass
-        return _failed_report(
-            format=format,
-            error=f"tar read failed: {exc.__class__.__name__}",
-        )
-
-    for idx, member in enumerate(members):
+    for idx, member in enumerate(tf):
         if idx >= MAX_ENTRIES:
             report["truncated_by_entry_cap"] = True
             break
@@ -368,7 +376,10 @@ def _walk_tar(
             report["rejected_paths"].append(
                 (name, f"single-entry too large ({size} bytes)")
             )
-            continue
+            # A streaming gzip reader would have to expand this skipped body
+            # to reach the next header. Stop before doing that work.
+            report["truncated_by_size_cap"] = True
+            break
         if report["total_uncompressed_bytes"] + size > \
                 MAX_TOTAL_UNCOMPRESSED_BYTES:
             report["truncated_by_size_cap"] = True
