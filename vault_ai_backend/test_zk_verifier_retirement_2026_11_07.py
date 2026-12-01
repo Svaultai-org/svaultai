@@ -40,6 +40,7 @@ BLOCKER_CODES = (
     "legacy_items", "incomplete_items", "legacy_item_edits",
     "legacy_item_history", "legacy_files", "legacy_file_chunks",
     "incomplete_files", "pending_file_v2", "pending_wallet_v2",
+    "legacy_memories",
     "legacy_beneficiary_links", "retained_migration_journal",
     "active_legacy_session",
 )
@@ -271,10 +272,37 @@ def test_existing_retirement_is_idempotent_and_does_not_consume_proof(monkeypatc
 
 def test_schema_guards_every_checked_legacy_oracle_table():
     migration = (Path(__file__).parent / "migrations/versions/0060_pin_verifier_retirement.py").read_text()
+    memory_guard = (Path(__file__).parent / "migrations/versions/0088_retired_memory_pin_oracle_guard.py").read_text()
     for table in route._SOURCE_TABLES:
-        assert f'"{table}"' in migration
+        if table == "vault_ai_memory":
+            assert "BEFORE INSERT OR UPDATE ON vault_ai_memory" in memory_guard
+        else:
+            assert f'"{table}"' in migration
     assert "pin_verifier_retirement_is_irreversible" in migration
     assert "retired_vault_cannot_store_legacy_pin_oracle" in migration
+    assert "BEFORE INSERT OR UPDATE ON vault_ai_memory" in memory_guard
+    assert "pin_verifier_retired_at IS NOT NULL" in memory_guard
+
+
+def test_active_old_memory_blocks_retirement_even_with_a_prepared_copy(monkeypatch):
+    _enable(monkeypatch)
+    cur = FakeCursor(blockers=("legacy_memories",))
+    conn = FakeConnection(cur)
+    with mock.patch.object(route, "get_db", return_value=conn), \
+         mock.patch.object(route, "consume_recent_zk_proof_on_cursor"), \
+         pytest.raises(HTTPException) as exc:
+        route.retire_pin_verifier(_payload(), _request(b"v1"), _principal())
+    assert exc.value.detail == {
+        "code": "verifier_retirement_not_ready",
+        "blockers": ["legacy_memories"],
+    }
+    memory_sql = next(sql for sql, _ in cur.events
+                      if "FROM vault_ai_memory" in sql)
+    assert "superseded_at IS NULL" in memory_sql
+    assert "GET_BYTE(payload_ciphertext,0)<>1" in memory_sql
+    assert "memory_v2_prepared_copies" not in memory_sql
+    assert "vault_ai_memory" in cur.events[0][0]
+    assert conn.commits == 0 and conn.rollbacks == 1
 
 
 def test_my_vault_reports_opaque_signin_after_verifier_retirement():
@@ -338,12 +366,37 @@ def test_migrated_database_rejects_reintroduced_verifier_and_legacy_content():
                  "(passer_vault_id,passer_label,wrapped_vault_key) "
                  "VALUES (%s,'synthetic','synthetic-legacy-wrap')",
                  (vault_id,)),
+                ("INSERT INTO vault_ai_memory "
+                 "(vault_id,memory_type,memory_key,memory_value,"
+                 "payload_ciphertext) VALUES (%s,'note',NULL,NULL,%s)",
+                 (vault_id, b"synthetic-legacy-memory-ciphertext")),
             ):
                 cur.execute("SAVEPOINT source_attempt")
                 with pytest.raises(psycopg2.Error) as exc:
                     cur.execute(sql, params)
                 assert exc.value.pgcode == "23514"
                 cur.execute("ROLLBACK TO SAVEPOINT source_attempt")
+            # A native V2 Memory remains writable, but changing it to an
+            # older PIN-derived source is rejected in the same transaction.
+            cur.execute("""
+                INSERT INTO vault_ai_memory (
+                  vault_id,memory_record_id,memory_type,memory_key,
+                  memory_value,payload_ciphertext,memory_lookup_hash
+                ) VALUES (%s,%s,'note',NULL,NULL,%s,%s) RETURNING id
+            """, (vault_id, "synthetic-v2-memory",
+                  b"\x01" + bytes([4]) * 28, bytes([5]) * 32))
+            memory_id = cur.fetchone()["id"]
+            cur.execute("SAVEPOINT source_attempt")
+            with pytest.raises(psycopg2.Error) as exc:
+                cur.execute("""
+                    UPDATE vault_ai_memory SET payload_ciphertext=%s
+                     WHERE id=%s
+                """, (b"synthetic-legacy-memory-ciphertext", memory_id))
+            assert exc.value.pgcode == "23514"
+            cur.execute("ROLLBACK TO SAVEPOINT source_attempt")
+            cur.execute("SELECT payload_ciphertext FROM vault_ai_memory WHERE id=%s",
+                        (memory_id,))
+            assert bytes(cur.fetchone()["payload_ciphertext"])[0] == 1
             # The same marker still allows a V2-only item.
             cur.execute("""
                 INSERT INTO vault_items (

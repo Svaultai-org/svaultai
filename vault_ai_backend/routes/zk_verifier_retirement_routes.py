@@ -46,6 +46,7 @@ _REQUIRED_OFFERS = (
 )
 _SOURCE_TABLES = (
     "vault_items", "uploaded_files", "uploaded_file_chunks",
+    "vault_ai_memory",
     "legacy_item_edit_candidates", "legacy_item_edit_history",
     "beneficiary_links", "vault_crypto_migration_journal",
 )
@@ -119,6 +120,13 @@ def _source_blockers(cur, vault_id: str) -> list[str]:
         ("pending_wallet_v2", """
             SELECT EXISTS(SELECT 1 FROM wallet_v2_records
              WHERE vault_id=%s AND migration_state <> 'v2_verified') AS blocked
+        """, (vault_id,)),
+        ("legacy_memories", """
+            SELECT EXISTS(SELECT 1 FROM vault_ai_memory
+             WHERE vault_id=%s AND superseded_at IS NULL AND
+               CASE WHEN payload_ciphertext IS NULL OR
+                    OCTET_LENGTH(payload_ciphertext)<29 THEN TRUE
+                    ELSE GET_BYTE(payload_ciphertext,0)<>1 END) AS blocked
         """, (vault_id,)),
         ("legacy_beneficiary_links", """
             SELECT EXISTS(SELECT 1 FROM beneficiary_links
