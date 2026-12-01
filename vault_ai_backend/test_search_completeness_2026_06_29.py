@@ -33,7 +33,7 @@ def _patch_vision(monkeypatch, response_text):
 
     import vault_inspection_tools as vit
 
-    def _fake(*, vault_id, key, file_id, question):
+    def _fake(*, vault_id, key, file_id, question, search_query=""):
         if isinstance(response_text, dict):
             text = response_text.get(file_id, "")
         else:

@@ -446,6 +446,7 @@ def test_strict_mode_accepts_visual_confirmed_pdf_page_vision_hit(monkeypatch):
                                                                 
                                        
     def _fake_inspect(*, file_id, pdf_bytes, question,
+                     vault_id="", file_name="", search_query="",
                      max_pages, dpi=144, vision_callable=None):
         return {
             "pages_inspected": 1,

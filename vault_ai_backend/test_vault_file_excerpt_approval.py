@@ -75,10 +75,14 @@ def test_exact_command_parser_rejects_other_turns():
     assert approval_code_from_message("Approve OpenAI excerpt short") is None
     assert media_approval_from_message(
         f"Approve OpenAI image {code}: Describe the selected picture"
-    ) == ("image", code, "Describe the selected picture", 0)
+    ) == ("image", code, "Describe the selected picture", 0, "")
     assert media_approval_from_message(
         f"Approve OpenAI PDF pages {code}/2: Find the name"
-    ) == ("pdf", code, "Find the name", 2)
+    ) == ("pdf", code, "Find the name", 2, "")
+    assert media_approval_from_message(
+        f"Approve OpenAI image {code}: Find the photo "
+        "[search=ZmluZCBteSBwaG90bw==]"
+    ) == ("image", code, "Find the photo", 0, "find my photo")
     assert media_approval_from_message(
         f"Approve OpenAI image {code}: first\nsecond"
     ) is None

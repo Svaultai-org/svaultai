@@ -51,10 +51,12 @@ def test_image_preview_changed_bytes_and_replay_fail_closed():
         preview = json.loads(read_image_with_vision(
             vault_id="vault-1", key=b"x" * 32,
             file_id="file-1", question="Is this my card?",
+            search_query="find my card",
         ))
         assert preview["type"] == "cloud_media_approval"
         assert preview["kind"] == "image"
         assert preview["media_sha256"]
+        assert preview["search_query"] == "find my card"
         fake_client.chat.completions.create.assert_not_called()
         code = preview["approval_code"]
 
@@ -63,15 +65,26 @@ def test_image_preview_changed_bytes_and_replay_fail_closed():
             vault_id="vault-1", key=b"x" * 32,
             file_id="file-1", question="Is this my card?",
             approved_code=code,
+            search_query="find my card",
         ))
         assert denied["error"] == "exact_media_approval_expired_or_changed"
         fake_client.chat.completions.create.assert_not_called()
 
         normalized[0] = b"normalized-original-image"
+        changed_search = json.loads(read_image_with_vision(
+            vault_id="vault-1", key=b"x" * 32,
+            file_id="file-1", question="Is this my card?",
+            approved_code=code, search_query="find another card",
+        ))
+        assert changed_search["error"] == (
+            "exact_media_approval_expired_or_changed"
+        )
+        fake_client.chat.completions.create.assert_not_called()
         approved = json.loads(read_image_with_vision(
             vault_id="vault-1", key=b"x" * 32,
             file_id="file-1", question="Is this my card?",
             approved_code=code,
+            search_query="find my card",
         ))
         assert approved["analysis"] == "A synthetic image answer"
         assert fake_client.chat.completions.create.call_count == 1
@@ -79,6 +92,7 @@ def test_image_preview_changed_bytes_and_replay_fail_closed():
             vault_id="vault-1", key=b"x" * 32,
             file_id="file-1", question="Is this my card?",
             approved_code=code,
+            search_query="find my card",
         ))
         assert replay["error"] == "exact_media_approval_expired_or_changed"
         assert fake_client.chat.completions.create.call_count == 1
@@ -260,3 +274,89 @@ def test_pdf_approval_calls_provider_without_reusing_preview_turn_consent():
             b"exact-rendered-page", "Find my ID",
         ) is None
         assert fake_client.chat.completions.create.call_count == 1
+
+
+def test_approved_image_resumes_local_search_with_other_matches():
+    rows = [
+        {
+            "id": "text-1", "content_type": "text/plain",
+            "saved_name": "trip.txt", "asset_type": "file",
+            "extracted_text": "The canyon trip was memorable.",
+        },
+        {
+            "id": "image-1", "content_type": "image/jpeg",
+            "saved_name": "photo.jpg", "asset_type": "image",
+            "extracted_text": None,
+        },
+        {
+            "id": "image-2", "content_type": "image/jpeg",
+            "saved_name": "other.jpg", "asset_type": "image",
+            "extracted_text": None,
+        },
+    ]
+    with mock.patch(
+        "main._list_uploaded_files_for_credential_search",
+        return_value=rows,
+    ), mock.patch(
+        "vault_inspection_tools.read_image_with_vision",
+        side_effect=AssertionError("unapproved media reached provider"),
+    ), mock.patch(
+        "vault_pdf_page_vision.inspect_pdf_pages_with_vision",
+        side_effect=AssertionError("unapproved PDF reached provider"),
+    ):
+        result = json.loads(find_in_vault(
+            vault_id="vault-1", key=b"x" * 32,
+            query="canyon",
+            approved_media={
+                "kind": "image", "file_id": "image-1",
+                "analysis": "The image shows a canyon.",
+            },
+            skip_unapproved_media=True,
+        ))
+    assert {hit["file_id"] for hit in result["hits"]} == {
+        "text-1", "image-1",
+    }
+    assert result["partial_inspection"] is True
+    assert result["complete"] is False
+
+
+def test_approved_pdf_resumes_search_without_analyzing_another_pdf():
+    rows = [
+        {
+            "id": "pdf-1", "content_type": "application/pdf",
+            "saved_name": "scan-alpha.pdf", "asset_type": "file",
+            "extracted_text": None,
+        },
+        {
+            "id": "pdf-2", "content_type": "application/pdf",
+            "saved_name": "scan-beta.pdf", "asset_type": "file",
+            "extracted_text": None,
+        },
+    ]
+    with mock.patch(
+        "main._list_uploaded_files_for_credential_search",
+        return_value=rows,
+    ), mock.patch(
+        "vault_complete_search._decrypt_pdf_bytes",
+        side_effect=AssertionError("unapproved PDF decrypted for vision"),
+    ), mock.patch(
+        "vault_pdf_page_vision.inspect_pdf_pages_with_vision",
+        side_effect=AssertionError("unapproved PDF reached provider"),
+    ):
+        result = json.loads(find_in_vault(
+            vault_id="vault-1", key=b"x" * 32,
+            query="show me my ID photos",
+            approved_media={
+                "kind": "pdf", "file_id": "pdf-1",
+                "page_results": [{
+                    "page_index": 0,
+                    "analysis": "This is a driver's license. Name: Louis Iodato.",
+                }],
+                "pages_inspected": 1, "total_pages": 1,
+                "budget_exceeded": False,
+            },
+            skip_unapproved_media=True,
+        ))
+    assert {hit["file_id"] for hit in result["hits"]} == {"pdf-1"}
+    assert result["partial_inspection"] is True
+    assert result["complete"] is False

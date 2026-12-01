@@ -151,7 +151,7 @@ def _install_file_list(monkeypatch, rows: list[dict]):
 def _install_vision_stub(monkeypatch, response_by_file_id: dict[str, str]):
 
 
-    def _fake_vision(*, vault_id, key, file_id, question):
+    def _fake_vision(*, vault_id, key, file_id, question, search_query=""):
         text = response_by_file_id.get(file_id, "")
         return json.dumps({
             "file_id":   file_id,

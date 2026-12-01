@@ -637,7 +637,8 @@ class TestFindInVaultBroadCandidates(unittest.TestCase):
 
         seen_file_ids: list[str] = []
 
-        def _stub_vision(*, vault_id, key, file_id, question):
+        def _stub_vision(*, vault_id, key, file_id, question,
+                         search_query=""):
             seen_file_ids.append(file_id)
             return json.dumps({
                 "analysis": (
@@ -701,6 +702,13 @@ class _CapturedClient:
 
 class TestReadImageWithVisionFailureContainment(unittest.TestCase):
     def setUp(self):
+        from vault_ai_analysis_consent import trusted_cloud_analysis_turn
+        self._consent = trusted_cloud_analysis_turn(
+            "Send this image to OpenAI to inspect.",
+            session_id="synthetic-session",
+        )
+        self._consent.__enter__()
+        self.addCleanup(self._consent.__exit__, None, None, None)
         self._client = _CapturedClient()
         self._patches = [
             patch("openai.OpenAI", return_value=self._client),
@@ -708,7 +716,18 @@ class TestReadImageWithVisionFailureContainment(unittest.TestCase):
                 "vault_inspection_tools._resolve_vision_model",
                 return_value="gpt-fake",
             ),
-            patch.dict("os.environ", {"OPENAI_API_KEY": "sk-test"}),
+            patch.dict("os.environ", {
+                "OPENAI_API_KEY": "sk-test",
+                "VAULTAI_MEDIA_EXACT_APPROVAL_ENABLED": "1",
+            }),
+            patch(
+                "vault_ai_analysis_consent.file_cloud_analysis_allowed",
+                return_value=True,
+            ),
+            patch(
+                "vault_file_excerpt_approval.issue_approval",
+                return_value="a" * 32,
+            ),
         ]
         for p in self._patches:
             p.start()
@@ -766,6 +785,11 @@ class TestReadImageWithVisionFailureContainment(unittest.TestCase):
                     vif.DECODE_BAND_UNSUPPORTED_FORMAT,
                 ),
             )
+        else:
+            # Some decoders pass malformed JPEG bytes through for the model
+            # to validate. The exact approval preview still prevents a call.
+            self.assertEqual(parsed["type"], "cloud_media_approval")
+            self.assertIsNone(self._client.captured_data_url)
 
     def test_empty_bytes_does_not_crash(self):
                                               

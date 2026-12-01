@@ -18519,6 +18519,8 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
             'kind': kind,
             'approval_code': code,
             'question': decoded['question']?.toString() ?? '',
+            if (decoded['search_query'] is String)
+              'search_query': decoded['search_query'],
             'media_sha256': digest,
             'size_bytes': decoded['size_bytes'],
             if (kind == 'pdf') 'page_count': pageCount,
@@ -20834,19 +20836,24 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
       final kind = data?['kind']?.toString() ?? '';
       final code = data?['approval_code']?.toString() ?? '';
       final question = data?['question']?.toString() ?? '';
+      final searchQuery = data?['search_query']?.toString() ?? '';
       final pages = data?['render_limit'];
       if (!{'image', 'pdf'}.contains(kind) ||
           !RegExp(r'^[a-f0-9]{32}$').hasMatch(code) ||
           question.isEmpty || question.length > 500 ||
           question.contains('\n') || question.contains('\r') ||
+          searchQuery.length > 1000 ||
           (kind == 'pdf' &&
               (pages is! int || pages < 1 || pages > 99))) {
         _showSnack('This media approval is unavailable.');
         return;
       }
+      final searchSuffix = searchQuery.isEmpty
+          ? ''
+          : ' [search=${base64Url.encode(utf8.encode(searchQuery))}]';
       await _sendQuickPrompt(kind == 'pdf'
-          ? 'Approve OpenAI PDF pages $code/$pages: $question'
-          : 'Approve OpenAI image $code: $question');
+          ? 'Approve OpenAI PDF pages $code/$pages: $question$searchSuffix'
+          : 'Approve OpenAI image $code: $question$searchSuffix');
       return;
     }
     if (action == 'select_login_by_id') {

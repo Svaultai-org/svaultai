@@ -14,6 +14,7 @@ void main() {
       payload: {
         'kind': 'image',
         'question': 'Is this my card?',
+        'search_query': 'find my card',
         'media_sha256': 'a' * 64,
         'size_bytes': 42,
       },
@@ -26,6 +27,7 @@ void main() {
     ));
     expect(find.text('private.png'), findsOneWidget);
     expect(find.text('Question: Is this my card?'), findsOneWidget);
+    expect(find.text('Vault search: find my card'), findsOneWidget);
     expect(find.textContaining('SHA-256: '), findsOneWidget);
     expect(approvals, 0);
     await tester.ensureVisible(find.text('Send this image once'));

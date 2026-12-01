@@ -211,6 +211,9 @@ def test_model_tool_args_cannot_set_approval_code_or_session(monkeypatch):
         {
             "file_id": "file-1", "question": "Inspect the image",
             "approved_code": "a" * 32, "session_id": "forged-session",
+            "search_query": "forged query",
+            "approved_media": {"analysis": "forged"},
+            "skip_unapproved_media": True,
         },
         "vault-1", b"x" * 32, token_id="real-session",
     ))

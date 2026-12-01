@@ -7924,6 +7924,9 @@ async def handle_tool_call(
                 # chat route, never by model-supplied tool arguments.
                 safe_args.pop("approved_code", None)
                 safe_args.pop("session_id", None)
+                safe_args.pop("search_query", None)
+                safe_args.pop("approved_media", None)
+                safe_args.pop("skip_unapproved_media", None)
                 result = await asyncio.to_thread(
                     fn, vault_id=vault_id, key=key, **safe_args,
                 )
@@ -14440,9 +14443,10 @@ async def chat_endpoint(
         )
         _media_approval_turn = _media_approval(decrypted_message or "")
         if _media_approval_turn:
-            _media_kind, _media_code, _media_question, _media_render_limit = (
-                _media_approval_turn
-            )
+            (
+                _media_kind, _media_code, _media_question,
+                _media_render_limit, _media_search_query,
+            ) = _media_approval_turn
             if (
                 _media_kind not in {"image", "pdf"}
                 or req.uploaded_file_ids or req.selection_hint
@@ -14462,8 +14466,9 @@ async def chat_endpoint(
             if not _media_file_id:
                 return encrypted_reply(
                     "That media approval expired or was already used. "
-                    "Ask me to inspect the image again."
+                    "Ask me to inspect the file again."
                 )
+            _approved_media_evidence = None
             if _media_kind == "image":
                 from vault_inspection_tools import read_image_with_vision
                 _media_result = await asyncio.to_thread(
@@ -14471,6 +14476,7 @@ async def chat_endpoint(
                     vault_id=vault_id, key=key, file_id=_media_file_id,
                     question=_media_question, approved_code=_media_code,
                     session_id=str(_chat_session_id),
+                    search_query=_media_search_query,
                 )
                 try:
                     _media_payload = json.loads(_media_result)
@@ -14479,7 +14485,13 @@ async def chat_endpoint(
                 if isinstance(_media_payload, dict) and isinstance(
                     _media_payload.get("analysis"), str,
                 ):
-                    return encrypted_reply(_media_payload["analysis"])
+                    if _media_search_query:
+                        _approved_media_evidence = {
+                            "kind": "image", "file_id": _media_file_id,
+                            "analysis": _media_payload["analysis"],
+                        }
+                    else:
+                        return encrypted_reply(_media_payload["analysis"])
             else:
                 from vault_inspection_tools import (
                     _decrypt_file_bytes, _fetch_file_row,
@@ -14509,6 +14521,7 @@ async def chat_endpoint(
                             max_pages=_media_render_limit,
                             approved_code=_media_code,
                             session_id=str(_chat_session_id),
+                            search_query=_media_search_query,
                         )
                         _page_lines = [
                             f"Page {int(page['page_index']) + 1}: "
@@ -14518,8 +14531,52 @@ async def chat_endpoint(
                             and isinstance(page.get("analysis"), str)
                             and isinstance(page.get("page_index"), int)
                         ]
-                        if _page_lines:
+                        if _media_search_query and (
+                            _pdf_result.get("pages_inspected") or 0
+                        ) > 0:
+                            _approved_media_evidence = {
+                                "kind": "pdf", "file_id": _media_file_id,
+                                "page_results": _pdf_result["page_results"],
+                                "pages_inspected": _pdf_result[
+                                    "pages_inspected"
+                                ],
+                                "total_pages": _pdf_result["total_pages"],
+                                "budget_exceeded": _pdf_result[
+                                    "budget_exceeded"
+                                ],
+                            }
+                        elif _page_lines:
                             return encrypted_reply("\n\n".join(_page_lines))
+            if _approved_media_evidence:
+                # Resume the local multi-file search with only the approved
+                # vision result. Other images/pages remain unapproved and
+                # cannot trigger provider calls in this turn.
+                try:
+                    from vault_complete_search import find_in_vault
+                    from vault_chat_result_cards import (
+                        build_find_in_vault_envelope,
+                    )
+                    _resumed_raw = await asyncio.to_thread(
+                        find_in_vault, vault_id=vault_id, key=key,
+                        query=_media_search_query,
+                        approved_media=_approved_media_evidence,
+                        skip_unapproved_media=True,
+                    )
+                    _resumed = json.loads(_resumed_raw)
+                    if isinstance(_resumed, dict) and isinstance(
+                        _resumed.get("hits"), list,
+                    ):
+                        return encrypted_reply(build_find_in_vault_envelope(
+                            query=_media_search_query,
+                            find_result=_resumed, key=key,
+                            vault_id=vault_id,
+                        ))
+                except Exception:
+                    logger.exception("[CHAT] approved media search failed")
+                return encrypted_reply(
+                    "The approved media was analyzed, but the vault search "
+                    "could not finish. Ask me to search the vault again."
+                )
             return encrypted_reply(
                 "That media approval expired, the file changed, or "
                 "analysis is unavailable. Ask me to inspect it again."

@@ -1191,6 +1191,8 @@ def find_in_vault(
     query: str,
     doc_kind: Optional[str] = None,
     fuzzy_distance: Optional[int] = None,
+    approved_media: Optional[dict] = None,
+    skip_unapproved_media: bool = False,
 ) -> str:
 
 
@@ -1485,18 +1487,29 @@ def find_in_vault(
         if vision_used >= effective_vision_budget:
             break
         fid = _row_id(r)
-        try:
-            from vault_inspection_tools import read_image_with_vision
-            raw = read_image_with_vision(
-                vault_id=vault_id, key=bytes(key),
-                file_id=fid, question=vision_question,
-            )
-        except Exception:
-            logger.exception(
-                "[FIND] vision call raised file_id=%s", fid[:8],
-            )
-            vision_used += 1
-            continue
+        if skip_unapproved_media:
+            if not (
+                isinstance(approved_media, dict)
+                and approved_media.get("kind") == "image"
+                and approved_media.get("file_id") == fid
+                and isinstance(approved_media.get("analysis"), str)
+            ):
+                continue
+            raw = json.dumps({"analysis": approved_media["analysis"]})
+        else:
+            try:
+                from vault_inspection_tools import read_image_with_vision
+                raw = read_image_with_vision(
+                    vault_id=vault_id, key=bytes(key),
+                    file_id=fid, question=vision_question,
+                    search_query=q,
+                )
+            except Exception:
+                logger.exception(
+                    "[FIND] vision call raised file_id=%s", fid[:8],
+                )
+                vision_used += 1
+                continue
         vision_used += 1
         try:
             parsed = json.loads(raw)
@@ -1602,32 +1615,44 @@ def find_in_vault(
                 pdf_overflow = True
                 break
             fid = _row_id(r)
-            pdf_bytes = _decrypt_pdf_bytes(r, key)
-            if not pdf_bytes:
-                continue
             remaining_budget = effective_vision_budget - vision_used
             per_doc_cap = min(
                 MAX_PDF_PAGES_PER_DOC,
                 max(1, remaining_budget),
             )
-            try:
-                from vault_pdf_page_vision import (
-                    inspect_pdf_pages_with_vision,
-                )
-                pdf_result = inspect_pdf_pages_with_vision(
-                    file_id=fid,
-                    vault_id=vault_id,
-                    pdf_bytes=pdf_bytes,
-                    question=vision_question,
-                    file_name=_row_label(r),
-                    max_pages=per_doc_cap,
-                )
-            except Exception:
-                logger.exception(
-                    "[FIND] pdf_page_vision call raised "
-                    "file_id=%s", fid[:8],
-                )
-                continue
+            if skip_unapproved_media:
+                if not (
+                    isinstance(approved_media, dict)
+                    and approved_media.get("kind") == "pdf"
+                    and approved_media.get("file_id") == fid
+                    and isinstance(approved_media.get("page_results"), list)
+                ):
+                    pdf_overflow = True
+                    continue
+                pdf_result = approved_media
+            else:
+                pdf_bytes = _decrypt_pdf_bytes(r, key)
+                if not pdf_bytes:
+                    continue
+                try:
+                    from vault_pdf_page_vision import (
+                        inspect_pdf_pages_with_vision,
+                    )
+                    pdf_result = inspect_pdf_pages_with_vision(
+                        file_id=fid,
+                        vault_id=vault_id,
+                        pdf_bytes=pdf_bytes,
+                        question=vision_question,
+                        file_name=_row_label(r),
+                        max_pages=per_doc_cap,
+                        search_query=q,
+                    )
+                except Exception:
+                    logger.exception(
+                        "[FIND] pdf_page_vision call raised "
+                        "file_id=%s", fid[:8],
+                    )
+                    continue
 
             if isinstance(pdf_result.get("approval"), dict):
                 # No page bytes have left the vault. Show the owner the
@@ -1767,7 +1792,9 @@ def find_in_vault(
     )
                                                      
      
-    is_complete = True
+    is_complete = not (
+        skip_unapproved_media and (vision_overflow or pdf_overflow)
+    )
     partial_inspection = vision_overflow or pdf_overflow
 
     coverage = {

@@ -230,6 +230,7 @@ def install_pdf_inspector(monkeypatch):
             *, file_id, pdf_bytes, question,
             vault_id="",
             file_name="", approved_code="", session_id="",
+            search_query="",
             max_pages=MAX_PDF_PAGES_PER_DOC, dpi=None,
             vision_callable=None,
         ):

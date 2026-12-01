@@ -30,6 +30,7 @@ class _CloudMediaApprovalCardState extends State<CloudMediaApprovalCard> {
     final payload = widget.message.payload ?? const <String, dynamic>{};
     final digest = payload['media_sha256']?.toString() ?? '';
     final question = payload['question']?.toString() ?? '';
+    final searchQuery = payload['search_query']?.toString() ?? '';
     final isPdf = payload['kind'] == 'pdf';
     final pageCount = payload['page_count'];
     final pageHashes = payload['page_sha256'];
@@ -103,6 +104,10 @@ class _CloudMediaApprovalCardState extends State<CloudMediaApprovalCard> {
                   }
                 }),
               const SizedBox(height: 12),
+              if (searchQuery.isNotEmpty) ...[
+                Text('Vault search: $searchQuery'),
+                const SizedBox(height: 8),
+              ],
               Text('Question: $question'),
               const SizedBox(height: 8),
               Text(isPdf
@@ -127,7 +132,8 @@ class _CloudMediaApprovalCardState extends State<CloudMediaApprovalCard> {
                     'normalized image or the listed rendered PDF pages, '
                     'plus the question above, to OpenAI once. The hashes '
                     'bind the exact bytes. Nothing has been sent yet. '
-                    'Approval expires in five minutes.'),
+                    'Approval expires in five minutes. '
+                    '${searchQuery.isNotEmpty ? 'The search will resume with this approved result; other media may still need approval.' : ''}'),
               const SizedBox(height: 12),
               Wrap(
                 spacing: 8,

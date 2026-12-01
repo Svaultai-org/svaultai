@@ -173,6 +173,7 @@ def inspect_pdf_pages_with_vision(
     file_name: str = "",
     approved_code: str = "",
     session_id: str = "",
+    search_query: str = "",
     max_pages: int = MAX_PDF_PAGES_PER_DOC,
     dpi: int = DEFAULT_RENDER_DPI,
     vision_callable: Optional[Any] = None,
@@ -183,6 +184,12 @@ def inspect_pdf_pages_with_vision(
             "pages_inspected": 0, "total_pages": 0,
             "budget_exceeded": False, "page_results": [],
             "error": "invalid_question",
+        }
+    if not isinstance(search_query, str) or len(search_query) > 1000:
+        return {
+            "pages_inspected": 0, "total_pages": 0,
+            "budget_exceeded": False, "page_results": [],
+            "error": "invalid_search_query",
         }
     provider_vision = vision_callable is None
     if provider_vision:
@@ -237,6 +244,7 @@ def inspect_pdf_pages_with_vision(
             "total_pages": total_pages,
             "render_limit": max_pages,
             "render_dpi": dpi,
+            **({"search_query": search_query} if search_query else {}),
         }
         if not approved_code:
             code = issue_approval(
@@ -285,6 +293,7 @@ def inspect_pdf_pages_with_vision(
                     "total_pages": total_pages,
                     "render_limit": max_pages,
                     "approval_code": code,
+                    **({"search_query": search_query} if search_query else {}),
                     "page_thumbnails_jpeg_base64": thumbnails,
                     "message": (
                         "Review these PDF pages. Approving sends the "

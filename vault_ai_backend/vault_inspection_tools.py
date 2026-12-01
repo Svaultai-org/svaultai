@@ -968,6 +968,7 @@ def read_image_with_vision(
     *, vault_id: str, key: bytes,
     file_id: str, question: str,
     approved_code: str = "", session_id: str = "",
+    search_query: str = "",
 ) -> str:
     if not _key_ok(key):
         return _err("vault_locked")
@@ -976,6 +977,8 @@ def read_image_with_vision(
         return _err("empty_question")
     if len(q) > 500 or "\n" in q or "\r" in q:
         return _err("invalid_question")
+    if not isinstance(search_query, str) or len(search_query) > 1000:
+        return _err("invalid_search_query")
     from vault_ai_analysis_consent import (
         file_cloud_analysis_allowed,
         trusted_cloud_analysis_consented,
@@ -1108,6 +1111,7 @@ def read_image_with_vision(
         "mime_type": mime,
         "size_bytes": len(vision_bytes),
         "media_sha256": hashlib.sha256(vision_bytes).hexdigest(),
+        **({"search_query": search_query} if search_query else {}),
     }
     if not approved_code:
         code = issue_approval(
@@ -1136,6 +1140,7 @@ def read_image_with_vision(
             "size_bytes": len(vision_bytes),
             "media_sha256": packet["media_sha256"],
             "approval_code": code,
+            **({"search_query": search_query} if search_query else {}),
             "thumbnail_jpeg_base64": thumbnail,
             "message": (
                 "Review this image and its digest. Approving sends the "

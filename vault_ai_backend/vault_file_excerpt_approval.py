@@ -7,6 +7,7 @@ it is never persisted in the approval table or logged here.
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import re
@@ -17,7 +18,8 @@ _APPROVAL = re.compile(r"^Approve OpenAI excerpt ([a-f0-9]{32})$", re.I)
 _MEDIA_APPROVAL = re.compile(
     r"^Approve OpenAI (?P<kind>image|PDF pages) "
     r"(?P<code>[a-f0-9]{32})(?:/(?P<pages>[1-9][0-9]?))?: "
-    r"(?P<question>[^\r\n]{1,500})$", re.I,
+    r"(?P<question>[^\r\n]{1,500}?)"
+    r"(?: \[search=(?P<search>[A-Za-z0-9_=-]{1,6000})\])?$", re.I,
 )
 _TTL_SECONDS = 300
 
@@ -31,7 +33,7 @@ def approval_code_from_message(message: str) -> str | None:
 
 def media_approval_from_message(
     message: str,
-) -> tuple[str, str, str, int] | None:
+) -> tuple[str, str, str, int, str] | None:
     if not isinstance(message, str):
         return None
     match = _MEDIA_APPROVAL.fullmatch(message.strip())
@@ -41,7 +43,22 @@ def media_approval_from_message(
     pages = int(match.group("pages") or 0)
     if (kind == "image" and pages) or (kind == "pdf" and not pages):
         return None
-    return kind, match.group("code").lower(), match.group("question"), pages
+    search_query = ""
+    encoded = match.group("search")
+    if encoded:
+        try:
+            search_query = base64.urlsafe_b64decode(encoded).decode("utf-8")
+        except (ValueError, UnicodeDecodeError):
+            return None
+        if not search_query or len(search_query) > 1000 or (
+            base64.urlsafe_b64encode(search_query.encode("utf-8"))
+            .decode("ascii") != encoded
+        ):
+            return None
+    return (
+        kind, match.group("code").lower(), match.group("question"),
+        pages, search_query,
+    )
 
 
 def packet_json(packet: dict) -> str:

@@ -280,7 +280,7 @@ def _row_image(*, file_id, file_name):
 def _patch_vision(monkeypatch, response_text: str):
     import vault_inspection_tools as vit
 
-    def _fake(*, vault_id, key, file_id, question):
+    def _fake(*, vault_id, key, file_id, question, search_query=""):
         return json.dumps({"analysis": response_text})
 
     monkeypatch.setattr(vit, "read_image_with_vision", _fake)
