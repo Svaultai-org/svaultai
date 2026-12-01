@@ -42,6 +42,15 @@ def _enabled() -> bool:
     return os.getenv("VAULTAI_ZK_GENERAL_CHAT_ENABLED", "false").strip().lower() == "true"
 
 
+def _legacy_compat_enabled() -> bool:
+    # Older PIN-free web clients sent only message/history. Keep this narrow
+    # compatibility path separate from the general-chat route switch so a
+    # strict release can require exact one-use approval by default.
+    return os.getenv(
+        "VAULTAI_ZK_GENERAL_CHAT_LEGACY_COMPAT_ENABLED", "false",
+    ).strip().lower() == "true"
+
+
 class GeneralTurn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     role: Literal["user", "assistant"]
@@ -52,7 +61,7 @@ class ZkGeneralChatRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     message: str = Field(min_length=1, max_length=4000)
     history: list[GeneralTurn] = Field(default_factory=list, max_length=12)
-    approval_code: str = Field(min_length=32, max_length=32)
+    approval_code: str | None = Field(default=None, min_length=32, max_length=32)
 
 
 class ZkGeneralChatApprovalRequest(BaseModel):
@@ -100,17 +109,20 @@ async def zk_general_chat(
     if not session_id:
         raise HTTPException(status_code=401, detail="session_required")
     enforce_chat_rate_limit(request, vault_id=principal["vault_id"])
-    approved = await asyncio.to_thread(
-        consume_general_chat_approval,
-        vault_id=str(principal["vault_id"]), session_id=session_id,
-        code=payload.approval_code,
-        digest=packet_digest(
-            message=payload.message,
-            history=[turn.model_dump() for turn in payload.history],
-        ),
-    )
-    if not approved:
-        raise HTTPException(status_code=409, detail="general_chat_approval_invalid")
+    if "approval_code" in payload.model_fields_set or not _legacy_compat_enabled():
+        if payload.approval_code is None:
+            raise HTTPException(status_code=422, detail="general_chat_approval_required")
+        approved = await asyncio.to_thread(
+            consume_general_chat_approval,
+            vault_id=str(principal["vault_id"]), session_id=session_id,
+            code=payload.approval_code,
+            digest=packet_digest(
+                message=payload.message,
+                history=[turn.model_dump() for turn in payload.history],
+            ),
+        )
+        if not approved:
+            raise HTTPException(status_code=409, detail="general_chat_approval_invalid")
     messages = [
         {"role": "system", "content": _SYSTEM},
         *[turn.model_dump() for turn in payload.history],
