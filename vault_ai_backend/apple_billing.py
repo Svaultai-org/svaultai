@@ -20,6 +20,8 @@ from billing_entitlements import (
     StaleProviderEventError,
     VerifiedEntitlementUpdate,
     canonical_storage_display_tier,
+    find_account_for_original_transaction,
+    find_account_for_purchase,
     normalize_apple_transaction_state,
     upsert_verified_entitlement,
 )
@@ -392,16 +394,7 @@ def verify_and_apply_apple_transaction(
     verifier = verifier or AppleSignedDataVerifier(environment)
     transaction = verifier.verify_transaction(signed_transaction)
     supplied_account = str(_attr(transaction, "appAccountToken") or "")
-    # Restored StoreKit transactions created before an appAccountToken was
-    # attached legitimately decode with no token.  Permit that transaction to
-    # establish its first authenticated SVaultAI binding; the provider-wide
-    # purchase/original-transaction uniqueness checks in
-    # upsert_verified_entitlement still prevent rebinding or transfer.  A
-    # present token remains mandatory authority and must match exactly.
-    if (
-        supplied_account
-        and not apple_token_matches_account(supplied_account, account_id)
-    ):
+    if supplied_account and not apple_token_matches_account(supplied_account, account_id):
         raise AppleTransactionOwnershipError(
             "Apple purchase is not associated with this SVaultAI account"
         )
@@ -410,6 +403,26 @@ def verify_and_apply_apple_transaction(
         environment=environment,
         notification_type="TRANSACTION_VERIFIED",
     )
+    if not supplied_account:
+        # A signed Apple receipt proves the purchase exists, but contains no
+        # SVaultAI owner when appAccountToken is absent. A bearer session must
+        # never establish the first binding for such a receipt.
+        purchase_owner = find_account_for_purchase(
+            "apple", update.external_purchase_id,
+        )
+        original_owner = find_account_for_original_transaction(
+            "apple", update.original_transaction_id,
+        ) if update.original_transaction_id else None
+        if (purchase_owner and original_owner
+                and purchase_owner != original_owner):
+            raise AppleTransactionOwnershipError(
+                "Apple purchase has conflicting account bindings"
+            )
+        bound_owner = purchase_owner or original_owner
+        if not bound_owner or str(bound_owner) != str(account_id):
+            raise AppleTransactionOwnershipError(
+                "Apple purchase needs an existing account binding before restore"
+            )
     try:
         entitlement_id, transition = upsert_verified_entitlement(
             account_id, update,

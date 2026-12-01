@@ -356,6 +356,8 @@ def prepare_notification(monkeypatch, tx, *, ledger_account=None, lookup_account
     monkeypatch.setattr(ent, "finish_provider_event", finish)
     monkeypatch.setattr(ent, "find_account_for_original_transaction", lambda *_args: state["owner"])
     monkeypatch.setattr(ent, "find_account_for_purchase", lambda *_args: state["owner"])
+    monkeypatch.setattr(apple, "find_account_for_original_transaction", lambda *_args: state["owner"])
+    monkeypatch.setattr(apple, "find_account_for_purchase", lambda *_args: state["owner"])
     monkeypatch.setattr(apple, "find_live_account_for_apple_token", lambda token:
                         lookup_account if token and lookup_account and apple.apple_token_matches_account(token, lookup_account) else None)
     monkeypatch.setattr(ent, "upsert_verified_entitlement", upsert)
@@ -392,12 +394,25 @@ async def test_tokenless_unbound_event_retries_after_authenticated_restore(monke
     assert pending.value.status_code == 503
     assert state["outcome"] == "error" and not state["writes"]
     assert state["finishes"][-1]["error_text"] == "AppleAccountBindingPendingError"
-    apple.verify_and_apply_apple_transaction(
+    with pytest.raises(apple.AppleTransactionOwnershipError):
+        apple.verify_and_apply_apple_transaction(
+            account_id=ACCOUNT, signed_transaction="synthetic-restore-jws",
+            environment="production", verifier=verifier,
+        )
+    with pytest.raises(HTTPException) as retry:
+        await routes.apple_notifications_v2(NotificationRequest())
+    assert retry.value.status_code == 503 and state["owner"] is None
+
+
+def test_tokenless_receipt_can_refresh_existing_trusted_binding(monkeypatch):
+    state, verifier, _notification = prepare_notification(
+        monkeypatch, transaction(None), ledger_account=ACCOUNT,
+    )
+    result = apple.verify_and_apply_apple_transaction(
         account_id=ACCOUNT, signed_transaction="synthetic-restore-jws",
         environment="production", verifier=verifier,
     )
-    retry = await routes.apple_notifications_v2(NotificationRequest())
-    assert retry["outcome"] == "applied" and state["owner"] == ACCOUNT
+    assert result["verified"] is True and state["owner"] == ACCOUNT
 
 
 @pytest.mark.asyncio

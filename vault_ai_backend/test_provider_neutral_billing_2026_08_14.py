@@ -1483,7 +1483,7 @@ def test_apple_refund_and_revocation_remove_grant():
     ) == "revoked"
 
 
-def test_apple_unbound_restore_without_app_account_token_binds_once(monkeypatch):
+def test_apple_unbound_restore_without_app_account_token_is_rejected(monkeypatch):
     monkeypatch.setenv(
         "VAULTAI_APPLE_PRODUCT_MAP_JSON",
         json.dumps({
@@ -1514,18 +1514,16 @@ def test_apple_unbound_restore_without_app_account_token_binds_once(monkeypatch)
         return "entitlement-1", "none_to_active"
 
     monkeypatch.setattr(apple_billing, "upsert_verified_entitlement", _upsert)
-    result = apple_billing.verify_and_apply_apple_transaction(
-        account_id="account-1",
-        signed_transaction="signed-jws",
-        environment="production",
-        verifier=verifier,
-    )
-
-    assert result["verified"] is True
-    assert captured == {
-        "account_id": "account-1",
-        "product_id": "svaultai.storage.50gb.monthly",
-    }
+    monkeypatch.setattr(apple_billing, "find_account_for_purchase", lambda *_: None)
+    monkeypatch.setattr(apple_billing, "find_account_for_original_transaction", lambda *_: None)
+    with pytest.raises(apple_billing.AppleTransactionOwnershipError):
+        apple_billing.verify_and_apply_apple_transaction(
+            account_id="account-1",
+            signed_transaction="signed-jws",
+            environment="production",
+            verifier=verifier,
+        )
+    assert captured == {}
 
 
 def test_apple_unbound_restore_cannot_transfer_existing_purchase(monkeypatch):
@@ -1558,6 +1556,8 @@ def test_apple_unbound_restore_cannot_transfer_existing_purchase(monkeypatch):
     monkeypatch.setattr(
         apple_billing, "upsert_verified_entitlement", _already_bound,
     )
+    monkeypatch.setattr(apple_billing, "find_account_for_purchase", lambda *_: "account-1")
+    monkeypatch.setattr(apple_billing, "find_account_for_original_transaction", lambda *_: "account-1")
     with pytest.raises(apple_billing.AppleTransactionOwnershipError):
         apple_billing.verify_and_apply_apple_transaction(
             account_id="account-2",
