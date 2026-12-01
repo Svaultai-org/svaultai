@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:vault_ai_frontend/api_client.dart';
 import 'package:vault_ai_frontend/services/zk_active_mvk.dart';
+import 'package:vault_ai_frontend/services/vault_key_hierarchy.dart';
 
 void main() {
   setUp(ZkActiveMvk.clear);
@@ -145,7 +146,7 @@ void main() {
     expect(requests, isEmpty);
   });
 
-  test('legacy-only vault keeps its current file request shape', () async {
+  test('file list without a private offer never sends a PIN', () async {
     final requests = <http.Request>[];
     final client = VaultAIClient(
       baseUrl: 'https://synthetic.example',
@@ -154,18 +155,57 @@ void main() {
         return http.Response('{"files":[]}', 200);
       }),
     );
-    final result = await client.listVaultFiles(
-      vaultName: 'synthetic-legacy-vault',
-      pin: '123456',
+    await expectLater(
+      client.listVaultFiles(
+        vaultName: 'synthetic-legacy-vault',
+        pin: '123456',
+        authToken: 'synthetic-session',
+      ),
+      throwsStateError,
+    );
+    expect(requests, isEmpty);
+  });
+
+  test('unlocked vault without a signed list offer reads encrypted labels',
+      () async {
+    final mvk = SecretKey(List<int>.filled(32, 54));
+    ZkActiveMvk.set(
+      mvk: mvk,
+      vaultId: 'synthetic-zk-vault',
+      vaultHandle: 'synthetic-zk-handle',
+    );
+    final metadataKey = await VaultKeyHierarchy(mvk).metadataKey();
+    final label = b64urlEncode(
+      await aesGcmWrap(metadataKey, utf8.encode('Synthetic private file')),
+    );
+    final requests = <http.Request>[];
+    final client = VaultAIClient(
+      baseUrl: 'https://synthetic.example',
+      httpClient: MockClient((request) async {
+        requests.add(request);
+        return http.Response(jsonEncode({
+          'records': [
+            {
+              'file_id': 'synthetic-file',
+              'file_name_ciphertext': label,
+              'file_size': 1,
+              'needs_naming': false,
+            },
+          ],
+          'has_more': false,
+        }), 200);
+      }),
+    );
+    final listed = await client.listVaultFiles(
+      vaultName: 'Do not send', pin: '123456',
       authToken: 'synthetic-session',
     );
-    expect(result['files'], isEmpty);
+    final file = (listed['files'] as List).single as Map;
+    expect(file['file_name'], 'Synthetic private file');
     expect(requests, hasLength(1));
-    expect(requests.single.url.path, '/list-files');
-    expect(jsonDecode(requests.single.body), <String, dynamic>{
-      'vault_name': '',
-      'pin': '123456',
-    });
+    expect(requests.single.method, 'GET');
+    expect(requests.single.url.path, '/vault/files/metadata');
+    expect(requests.single.body, isEmpty);
   });
 
   test('pending chunk ID completes and aborts with its upload token only',

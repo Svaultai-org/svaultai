@@ -103,7 +103,7 @@ class _Fixture {
         'content_type_ciphertext': await wrap('text/plain'),
         'file_size': 352,
         'needs_naming': true,
-        'relative_path': 'qa/nested/$id.txt',
+        'relative_path': null,
         'encrypted_file_data': 'synthetic-content-$id',
       });
     }
@@ -141,6 +141,7 @@ class _Fixture {
           ],
           'has_more': false,
         };
+        await pendingFiles?.future;
         break;
       case 'GET /folders':
         response = {
@@ -607,7 +608,7 @@ void main() {
     }
   }, skip: kPrivateOnlyUnlockEnabled);
 
-  for (final delayedPath in ['/list-files', '/folders']) {
+  for (final delayedPath in ['/vault/files/metadata']) {
     testWidgets(
         'a pre-rename $delayedPath response cannot replace committed labels',
         (tester) async {
@@ -625,13 +626,13 @@ void main() {
           await _rename(tester, 'file-a', 'Before refresh');
           final readsBeforeRefresh =
               f.requests.where((r) => r.url.path == delayedPath).length;
-          if (delayedPath == '/list-files') {
+          if (delayedPath == '/vault/files/metadata') {
             f.pendingFiles = readGate;
           } else {
             f.pendingFolder = readGate;
           }
           await tester.tap(find.byKey(const Key('files_refresh_button')));
-          if (delayedPath == '/list-files') {
+          if (delayedPath == '/vault/files/metadata') {
             // The Files spinner stays active while this inventory read waits.
             // Chat can rename the already loaded stable ID during that read.
             await tester.pump();
@@ -652,7 +653,7 @@ void main() {
               readsBeforeRefresh + 1,
               reason: 'the delayed response captured the old name before save');
           expect(readGate.isCompleted, isFalse);
-          if (delayedPath == '/list-files') {
+          if (delayedPath == '/vault/files/metadata') {
             await _send(tester, 'Rename Before refresh to Current title');
             expect(find.text('Renamed the file to "Current title".'),
                 findsOneWidget);

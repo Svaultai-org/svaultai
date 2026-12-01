@@ -122,12 +122,6 @@ bool _beneficiaryProofRouteRequired(String authToken) =>
     kEnableZkPrivateOnlyUnlock || kSignedBeneficiaryClientEnabled ||
     (_signedOfferBits(authToken) & 64) != 0;
 
-void _rejectLegacyFilePinForActiveZk() {
-  if (kRequirePinFreeZkFiles && zk_mvk_store.ZkActiveMvk.current() != null) {
-    throw StateError('Private file needs migration before this action.');
-  }
-}
-
 // Coordinated rollout with VAULTAI_ZK_METADATA_INVENTORY_ENABLED on the API.
 // A missing keyless route must fail closed instead of sending a ZK PIN.
 const bool kEnableKeylessSavedItemRead = bool.fromEnvironment(
@@ -5190,51 +5184,7 @@ class VaultAIClient {
       }
       throw Exception('Invalid /vault/ciphertext/uploaded-files response');
     }
-    // Saved-file Rename must never fall back to a readable legacy write.
-    if (requireCiphertext) {
-      throw StateError('Unlock your encrypted vault before renaming a file.');
-    }
-    if (pin == null || pin.isEmpty) {
-      throw StateError('Vault PIN required for the older rename route.');
-    }
-    final uri = Uri.parse('$baseUrl/name-file');
-
-    final requestScope =
-        st.SessionTermination.instance.captureRequest(authToken);
-    final request = http.MultipartRequest('POST', uri);
-    request.headers.addAll(
-      _defaultHeaders(authToken: authToken),
-    );
-
-    request.fields['vault_name'] = '';
-    request.fields['file_id'] = fileId;
-    request.fields['saved_name'] = savedName;
-    request.fields['pin'] = pin;
-
-    _assertCurrentRequest(requestScope);
-    final response = await _sendCheckedBaseRequest(request, _httpClient);
-    _assertCurrentRequest(requestScope);
-    final responseBody = await response.stream.bytesToString();
-    checkAccess();
-    _checkSessionResponse(response.statusCode, responseBody, requestScope);
-
-    if (response.statusCode != 200) {
-      _throwIfAuthExpired(response.statusCode, responseBody);
-      _throwIfDeviceNotTrusted(response.statusCode, responseBody);
-      _throwIfLockOrFrozen(response.statusCode, responseBody);
-      throw Exception(_formatBackendError(
-        prefix: 'Name file failed',
-        statusCode: response.statusCode,
-        responseBody: responseBody,
-      ));
-    }
-
-    final decoded = jsonDecode(responseBody);
-    if (decoded is! Map<String, dynamic>) {
-      throw Exception('Invalid name file response format');
-    }
-
-    return decoded;
+    throw StateError('Unlock your encrypted vault before renaming a file.');
   }
 
   Future<bool> setFileCloudAnalysisConsent({
@@ -5269,53 +5219,25 @@ class VaultAIClient {
     required String pin,
     required String authToken,
   }) async {
-    if (ZkPinFreeFileSession.instance.listOfferedForToken(authToken)) {
-      if (zk_mvk_store.ZkActiveMvk.current() == null) {
-        throw StateError('Vault encryption key is unavailable');
-      }
-      final result = await listZkVaultFilesWithRetiredV2(
-        authToken: authToken,
-        requireLegacyComplete: true,
-      );
-      final files = (result['files'] as List).cast<Map<String, dynamic>>();
-      files.sort((a, b) {
-        final aTime = DateTime.tryParse('${a['created_at']}');
-        final bTime = DateTime.tryParse('${b['created_at']}');
-        return (bTime ?? DateTime.fromMillisecondsSinceEpoch(0))
-            .compareTo(aTime ?? DateTime.fromMillisecondsSinceEpoch(0));
-      });
-      return result;
+    if (zk_mvk_store.ZkActiveMvk.current() == null) {
+      throw StateError('Vault encryption key is unavailable');
     }
-    _rejectLegacyFilePinForActiveZk();
-    final uri = Uri.parse('$baseUrl/list-files');
-
-    final response = await _sessionHttp.post(
-      uri,
-      headers: _defaultHeaders(authToken: authToken, json: true),
-      body: jsonEncode({
-        'vault_name': '',
-        'pin': pin,
-      }),
-    );
-
-    if (response.statusCode != 200) {
-      _throwIfAuthExpired(response.statusCode, response.body);
-      _throwIfDeviceNotTrusted(response.statusCode, response.body);
-      _throwIfLockOrFrozen(response.statusCode, response.body);
-      throw Exception(_formatBackendError(
-        prefix: 'List files failed',
-        statusCode: response.statusCode,
-        responseBody: response.body,
-      ));
-    }
-
-    final decoded = jsonDecode(response.body);
-    if (decoded is! Map<String, dynamic>) {
-      throw Exception('Invalid list files response format');
-    }
-
-    await _decryptUploadedFileMetadataForActiveZkVault(decoded);
-    return decoded;
+    final offered = ZkPinFreeFileSession.instance.listOfferedForToken(authToken);
+    // Before the signed complete-list offer, the ciphertext inventory still
+    // keeps existing OPAQUE vaults usable while their late labels upgrade.
+    // If that inventory is unavailable, fail without the old PIN request.
+    final result = offered
+        ? await listZkVaultFilesWithRetiredV2(
+            authToken: authToken, requireLegacyComplete: true)
+        : await listZkFileMetadata(authToken: authToken);
+    final files = (result['files'] as List).cast<Map<String, dynamic>>();
+    files.sort((a, b) {
+      final aTime = DateTime.tryParse('${a['created_at']}');
+      final bTime = DateTime.tryParse('${b['created_at']}');
+      return (bTime ?? DateTime.fromMillisecondsSinceEpoch(0))
+          .compareTo(aTime ?? DateTime.fromMillisecondsSinceEpoch(0));
+    });
+    return result;
   }
 
   /// Session-only ZK file inventory. The server returns encrypted labels and
