@@ -26,6 +26,8 @@ PRINCIPAL = {
 def client(monkeypatch, *, principal=PRINCIPAL, spent=True):
     monkeypatch.setattr(av_route, "_enabled", lambda: True)
     monkeypatch.setattr(av_route, "enforce_chat_rate_limit", lambda *_a, **_k: None)
+    monkeypatch.setattr(av_route, "enforce_private_media_provider_budget",
+                        lambda *_a, **_k: None)
     monkeypatch.setattr(av_route, "issue_media_approval", lambda **_k: CODE)
     consume_calls = []
     provider_calls = []
@@ -94,6 +96,7 @@ def test_signed_offer_and_ready_v2_required(monkeypatch):
     auth = http.post("/chat/zk/audio-video/authorize", json={
         "file_id": packet.file_id, "media_kind": "audio",
         "packet_sha256": packet.approval_sha256(),
+        "zk_proof_token": "opaque-proof-1",
     })
     assert auth.status_code == 409
     assert consumes == [] and sent == []
@@ -122,3 +125,16 @@ def test_exact_approval_returns_ephemeral_transcript(monkeypatch):
     assert consumes[0]["legacy_download_offered"] is False
     assert "pin" not in result.text.lower()
     assert hashlib.sha256(SOURCE).hexdigest() == result.json()["byte_sha256"]
+
+
+def test_exhausted_vault_budget_never_calls_transcription_provider(monkeypatch):
+    from fastapi import HTTPException
+    http, consumes, sent = client(monkeypatch)
+    def exhausted(_vault):
+        raise HTTPException(429, detail="private_media_budget_exceeded")
+    monkeypatch.setattr(av_route, "enforce_private_media_provider_budget",
+                        exhausted)
+    payload, _ = body()
+    result = http.post("/chat/zk/audio-video", json=payload)
+    assert result.status_code == 429
+    assert len(consumes) == 1 and sent == []

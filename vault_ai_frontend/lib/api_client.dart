@@ -2154,9 +2154,11 @@ class VaultAIClient {
     required String fileId,
     required String mediaKind,
     required String packetSha256,
+    required String zkProofToken,
     void Function()? accessGuard,
   }) async {
     accessGuard?.call();
+    rejectPinShapedZkProof(zkProofToken);
     if (!RegExp(r'^[a-f0-9]{64}$').hasMatch(packetSha256)) {
       throw ArgumentError('Invalid private media digest');
     }
@@ -2167,6 +2169,7 @@ class VaultAIClient {
         'file_id': fileId,
         'media_kind': mediaKind,
         'packet_sha256': packetSha256,
+        'zk_proof_token': zkProofToken,
       }),
     );
     accessGuard?.call();

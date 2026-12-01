@@ -27,6 +27,7 @@ from vault_private_audio_video import (
 from vault_private_media_approval import (
     consume_media_approval, issue_media_approval,
 )
+from vault_private_media_budget import enforce_private_media_provider_budget
 
 
 router = APIRouter()
@@ -54,6 +55,7 @@ class AVAuthorizeRequest(BaseModel):
     file_id: str = Field(min_length=1, max_length=128)
     media_kind: str = Field(pattern=r"^(audio|video)$")
     packet_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    zk_proof_token: str = Field(min_length=1, max_length=128)
 
 
 class AVTranscribeRequest(BaseModel):
@@ -83,6 +85,7 @@ async def authorize_private_audio_video(
         vault_id=str(principal["vault_id"]), session_id=session_id,
         file_id=payload.file_id, media_kind=payload.media_kind,
         packet_sha256=payload.packet_sha256,
+        zk_proof_token=payload.zk_proof_token,
         legacy_download_offered=False,
     )
     if not code:
@@ -118,12 +121,15 @@ async def transcribe_private_audio_video(
         raise HTTPException(422, detail=str(exc)) from None
 
     def consume_exact(digest: str) -> bool:
-        return consume_media_approval(
+        spent = consume_media_approval(
             vault_id=str(principal["vault_id"]), session_id=session_id,
             file_id=payload.file_id, media_kind=payload.media_kind,
             code=payload.approval_code, packet_sha256=digest,
             legacy_download_offered=False,
         )
+        if spent:
+            enforce_private_media_provider_budget(str(principal["vault_id"]))
+        return spent
 
     try:
         transcript, truncated = await asyncio.to_thread(

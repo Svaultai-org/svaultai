@@ -61,8 +61,10 @@ class ZkPrivateMediaPacket {
 Future<String> sendApprovedPrivateMedia({
   required ZkPrivateMediaPacket packet,
   required Future<bool> Function(ZkPrivateMediaPacket) review,
+  required Future<String> Function() freshProof,
   required Future<String> Function(
-          String fileId, String mediaKind, String packetSha256)
+          String fileId, String mediaKind, String packetSha256,
+          String zkProofToken)
       authorize,
   required Future<String> Function(ZkPrivateMediaPacket packet, String code)
       transmit,
@@ -72,10 +74,16 @@ Future<String> sendApprovedPrivateMedia({
   final approved = await review(packet);
   accessGuard();
   if (!approved) throw const PrivateMediaApprovalDeclined();
+  final proof = await freshProof();
+  accessGuard();
+  if (proof.isEmpty) {
+    throw const FormatException('Fresh vault verification is required');
+  }
   final code = await authorize(
     packet.fileId,
     packet.mediaKind,
     packet.packetSha256,
+    proof,
   );
   accessGuard();
   if (!RegExp(r'^[a-f0-9]{32}$').hasMatch(code)) {

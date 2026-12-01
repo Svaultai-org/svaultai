@@ -82,6 +82,7 @@ BUCKET_RISK_HIGH: frozenset[str] = frozenset({
     "delete_burst",
     "export",
     "crypto_reveal",
+    "private_media_provider",
 })
 
 

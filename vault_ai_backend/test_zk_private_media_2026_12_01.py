@@ -89,13 +89,19 @@ def _digest(question="What is shown?", byte_sha256="b" * 64):
 def test_ticket_binds_file_session_question_bytes_and_one_use():
     state = {"v2": ("client_verified", "client_v2_ready"),
              "legacy": False, "tickets": {}}
-    with mock.patch("vault_core.get_db", side_effect=lambda: _Connection(state)):
+    with mock.patch("vault_core.get_db", side_effect=lambda: _Connection(state)), \
+         mock.patch("routes.auth_zk_routes.consume_recent_zk_proof_on_cursor") as proof:
         code = issue_media_approval(
             vault_id="vault-1", session_id="session-1", file_id="file-1",
             media_kind="image", packet_sha256=_digest(),
+            zk_proof_token="opaque-proof-1",
             legacy_download_offered=False,
         )
         assert code and len(code) == 32
+        assert proof.call_count == 1
+        assert proof.call_args.args[:2] == (
+            "opaque-proof-1", {"vault_id": "vault-1", "token_id": "session-1"},
+        )
         assert "What is shown?" not in repr(state)
         def spend(**changes):
             return consume_media_approval(**{
@@ -115,15 +121,38 @@ def test_ticket_binds_file_session_question_bytes_and_one_use():
 def test_ticket_requires_ready_v2_or_signed_legacy_offer():
     state = {"v2": ("not_verified", "file_v2_written"),
              "legacy": True, "tickets": {}}
-    with mock.patch("vault_core.get_db", side_effect=lambda: _Connection(state)):
+    with mock.patch("vault_core.get_db", side_effect=lambda: _Connection(state)), \
+         mock.patch("routes.auth_zk_routes.consume_recent_zk_proof_on_cursor") as proof:
         kwargs = dict(
             vault_id="vault-1", session_id="session-1", file_id="file-1",
             media_kind="pdf", packet_sha256=_digest(),
+            zk_proof_token="opaque-proof-1",
         )
         assert issue_media_approval(**kwargs, legacy_download_offered=True) is None
+        proof.assert_not_called()
         state["v2"] = None
         assert issue_media_approval(**kwargs, legacy_download_offered=False) is None
         assert issue_media_approval(**kwargs, legacy_download_offered=True)
+        proof.assert_called_once()
+
+
+def test_invalid_opaque_proof_mints_no_media_approval():
+    state = {"v2": ("client_verified", "client_v2_ready"),
+             "legacy": False, "tickets": {}}
+    def reject(*_args):
+        raise HTTPException(401, detail="invalid_opaque_proof")
+    with mock.patch("vault_core.get_db", side_effect=lambda: _Connection(state)), \
+         mock.patch("routes.auth_zk_routes.consume_recent_zk_proof_on_cursor",
+                    side_effect=reject):
+        with pytest.raises(HTTPException) as exc:
+            issue_media_approval(
+                vault_id="vault-1", session_id="session-1", file_id="file-1",
+                media_kind="image", packet_sha256=_digest(),
+                zk_proof_token="stolen-bearer-no-proof",
+                legacy_download_offered=False,
+            )
+        assert exc.value.status_code == 401
+        assert state["tickets"] == {}
 
 
 def test_provider_never_runs_before_exact_ticket_and_bytes_match(monkeypatch):
@@ -142,6 +171,14 @@ def test_provider_never_runs_before_exact_ticket_and_bytes_match(monkeypatch):
     monkeypatch.setattr(
         "routes.zk_private_media_routes.enforce_chat_rate_limit",
         lambda *_args, **_kwargs: None,
+    )
+    monkeypatch.setattr(
+        "routes.zk_private_media_routes.enforce_private_media_provider_budget",
+        lambda *_args, **_kwargs: None,
+    )
+    monkeypatch.setattr(
+        "routes.zk_private_media_routes.normalize_approved_media",
+        lambda *_args, **_kwargs: [raw],
     )
     with mock.patch(
         "routes.zk_private_media_routes.consume_media_approval",
@@ -166,7 +203,7 @@ def test_provider_never_runs_before_exact_ticket_and_bytes_match(monkeypatch):
             payload, request, Response(), principal,
         ))
         assert answer == {"answer": "Synthetic answer", "mode": "private_media"}
-        assert provider.call_args.kwargs["raw"] == raw
+        assert provider.call_args.kwargs["pages"] == [raw]
 
 
 def test_authorization_is_digest_only_and_requires_signed_file_offer(monkeypatch):
@@ -174,6 +211,7 @@ def test_authorization_is_digest_only_and_requires_signed_file_offer(monkeypatch
                        "path": "/chat/zk/media/authorize", "headers": []})
     payload = MediaAuthorizeRequest(
         file_id="file-1", media_kind="image", packet_sha256=_digest(),
+        zk_proof_token="opaque-proof-1",
     )
     principal = {"vault_id": "vault-1", "token_id": "session-1",
                  "pin_free_read_offers": 0}
@@ -181,6 +219,10 @@ def test_authorization_is_digest_only_and_requires_signed_file_offer(monkeypatch
     monkeypatch.setattr(
         "routes.zk_private_media_routes.enforce_chat_rate_limit",
         lambda *_args, **_kwargs: None,
+    )
+    monkeypatch.setattr(
+        "routes.zk_private_media_routes.normalize_approved_media",
+        lambda *_args, **_kwargs: [raw],
     )
     with mock.patch(
         "routes.zk_private_media_routes.issue_media_approval",
@@ -195,9 +237,75 @@ def test_authorization_is_digest_only_and_requires_signed_file_offer(monkeypatch
         assert reply.body == b'{"code":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}'
         assert set(issue.call_args.kwargs) == {
             "vault_id", "session_id", "file_id", "media_kind",
-            "packet_sha256", "legacy_download_offered",
+            "packet_sha256", "zk_proof_token", "legacy_download_offered",
         }
         assert "question" not in repr(issue.call_args)
+
+
+def test_spent_ticket_with_exhausted_budget_never_calls_image_provider(monkeypatch):
+    raw = b"image"
+    payload = MediaAnalyzeRequest(
+        file_id="file-1", media_kind="image", mime_type="image/png",
+        question="What is shown?", byte_sha256=hashlib.sha256(raw).hexdigest(),
+        size_bytes=len(raw), media_base64=base64.b64encode(raw).decode(),
+        approval_code="a" * 32,
+    )
+    request = Request({"type": "http", "method": "POST",
+                       "path": "/chat/zk/media", "headers": []})
+    principal = {"vault_id": "vault-1", "token_id": "session-1",
+                 "pin_free_read_offers": 4}
+    monkeypatch.setenv("VAULTAI_ZK_PRIVATE_MEDIA_ENABLED", "true")
+    monkeypatch.setattr(
+        "routes.zk_private_media_routes.enforce_chat_rate_limit",
+        lambda *_args, **_kwargs: None,
+    )
+    monkeypatch.setattr(
+        "routes.zk_private_media_routes.normalize_approved_media",
+        lambda *_args, **_kwargs: [raw],
+    )
+    def exhausted(_vault):
+        raise HTTPException(429, detail="private_media_budget_exceeded")
+    with mock.patch("routes.zk_private_media_routes.consume_media_approval",
+                    return_value=True), \
+         mock.patch("routes.zk_private_media_routes.enforce_private_media_provider_budget",
+                    side_effect=exhausted), \
+         mock.patch("routes.zk_private_media_routes.analyze_approved_media") as provider:
+        with pytest.raises(HTTPException) as exc:
+            asyncio.run(analyze_private_media(
+                payload, request, Response(), principal,
+            ))
+        assert exc.value.status_code == 429
+        provider.assert_not_called()
+
+
+def test_invalid_image_spends_no_provider_budget(monkeypatch):
+    raw = b"not-an-image"
+    payload = MediaAnalyzeRequest(
+        file_id="file-1", media_kind="image", mime_type="image/png",
+        question="What is shown?", byte_sha256=hashlib.sha256(raw).hexdigest(),
+        size_bytes=len(raw), media_base64=base64.b64encode(raw).decode(),
+        approval_code="a" * 32,
+    )
+    request = Request({"type": "http", "method": "POST",
+                       "path": "/chat/zk/media", "headers": []})
+    principal = {"vault_id": "vault-1", "token_id": "session-1",
+                 "pin_free_read_offers": 4}
+    monkeypatch.setenv("VAULTAI_ZK_PRIVATE_MEDIA_ENABLED", "true")
+    monkeypatch.setattr(
+        "routes.zk_private_media_routes.enforce_chat_rate_limit",
+        lambda *_args, **_kwargs: None,
+    )
+    with mock.patch("routes.zk_private_media_routes.consume_media_approval",
+                    return_value=True), \
+         mock.patch("routes.zk_private_media_routes.enforce_private_media_provider_budget") as budget, \
+         mock.patch("routes.zk_private_media_routes.analyze_approved_media") as provider:
+        with pytest.raises(HTTPException) as exc:
+            asyncio.run(analyze_private_media(
+                payload, request, Response(), principal,
+            ))
+        assert exc.value.status_code == 422
+        budget.assert_not_called()
+        provider.assert_not_called()
 
 
 def test_image_processor_rejects_mismatch_and_oversize():

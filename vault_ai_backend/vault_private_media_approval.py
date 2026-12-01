@@ -12,6 +12,8 @@ import json
 import secrets
 from typing import Any
 
+from fastapi import HTTPException
+
 
 MEDIA_KINDS = frozenset({"image", "pdf", "audio", "video"})
 
@@ -78,10 +80,13 @@ def _file_still_readable(cur: Any, vault_id: str, file_id: str,
 
 def issue_media_approval(*, vault_id: str, session_id: str, file_id: str,
                          media_kind: str, packet_sha256: str,
+                         zk_proof_token: str,
                          legacy_download_offered: bool) -> str | None:
     if not vault_id or not session_id or not _valid_file_id(file_id) \
             or media_kind not in MEDIA_KINDS \
-            or not _valid_hex(packet_sha256, 64):
+            or not _valid_hex(packet_sha256, 64) \
+            or not isinstance(zk_proof_token, str) \
+            or not 1 <= len(zk_proof_token) <= 128:
         return None
     code = secrets.token_hex(16)
     try:
@@ -94,6 +99,14 @@ def issue_media_approval(*, vault_id: str, session_id: str, file_id: str,
                     legacy_download_offered=legacy_download_offered,
                 ):
                     return None
+                # Consume fresh OPAQUE proof in the same transaction as the
+                # approval ticket. A stolen bearer cannot mint a media ticket,
+                # and a failed insert cannot burn the owner's proof.
+                from routes.auth_zk_routes import consume_recent_zk_proof_on_cursor
+                consume_recent_zk_proof_on_cursor(
+                    zk_proof_token,
+                    {"vault_id": vault_id, "token_id": session_id}, cur,
+                )
                 cur.execute(
                     """DELETE FROM provider_search_approvals
                        WHERE code_sha256 IN (
@@ -117,6 +130,8 @@ def issue_media_approval(*, vault_id: str, session_id: str, file_id: str,
             return code
         finally:
             conn.close()
+    except HTTPException:
+        raise
     except Exception:
         return None
 

@@ -38,7 +38,10 @@ void main() {
       sendApprovedPrivateMedia(
         packet: _packet(),
         review: (_) async => false,
-        authorize: (_, __, ___) async {
+        freshProof: () async {
+          fail('Decline must not request OPAQUE proof');
+        },
+        authorize: (_, __, ___, ____) async {
           authorizations++;
           return 'a' * 32;
         },
@@ -61,7 +64,8 @@ void main() {
       sendApprovedPrivateMedia(
         packet: _packet(),
         review: (_) async => true,
-        authorize: (_, __, ___) async {
+        freshProof: () async => 'opaque-proof-1',
+        authorize: (_, __, ___, ____) async {
           current = false;
           return 'a' * 32;
         },
@@ -76,5 +80,32 @@ void main() {
       throwsStateError,
     );
     expect(transmitted, false);
+  });
+
+  test('fresh proof follows consent and reaches only authorization', () async {
+    final calls = <String>[];
+    final result = await sendApprovedPrivateMedia(
+      packet: _packet(),
+      review: (_) async {
+        calls.add('review');
+        return true;
+      },
+      freshProof: () async {
+        calls.add('proof');
+        return 'opaque-proof-1';
+      },
+      authorize: (id, kind, digest, proof) async {
+        calls.add('authorize');
+        expect(proof, 'opaque-proof-1');
+        return 'a' * 32;
+      },
+      transmit: (_, __) async {
+        calls.add('transmit');
+        return 'answer';
+      },
+      accessGuard: () {},
+    );
+    expect(result, 'answer');
+    expect(calls, ['review', 'proof', 'authorize', 'transmit']);
   });
 }

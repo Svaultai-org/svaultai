@@ -18,6 +18,7 @@ from rate_limit_sensitive import enforce_chat_rate_limit
 from vault_private_media_approval import (
     consume_media_approval, issue_media_approval, media_packet_digest,
 )
+from vault_private_media_budget import enforce_private_media_provider_budget
 from vault_private_media_processor import MAX_MEDIA_BYTES, normalize_approved_media
 
 
@@ -40,6 +41,7 @@ class MediaAuthorizeRequest(BaseModel):
     file_id: str = Field(min_length=1, max_length=128)
     media_kind: str = Field(pattern=r"^(image|pdf)$")
     packet_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    zk_proof_token: str = Field(min_length=1, max_length=128)
 
 
 class MediaAnalyzeRequest(BaseModel):
@@ -61,12 +63,9 @@ def _validate_context(*, kind: str, mime: str, question: str) -> None:
         raise HTTPException(422, detail="private_media_question_invalid")
 
 
-def analyze_approved_media(*, raw: bytes, media_kind: str,
-                           mime_type: str, question: str) -> str | None:
-    """Use only normalized media, with no tools and no plaintext logging."""
-    pages = normalize_approved_media(raw, media_kind, mime_type)
-    if not pages:
-        return None
+def analyze_approved_media(*, pages: list[bytes], media_kind: str,
+                           question: str) -> str | None:
+    """Use only bounded, normalized media, with no tools or plaintext logs."""
     try:
         from openai import OpenAI
         from vault_ai_provider import chat_completion_compat_kwargs
@@ -126,6 +125,7 @@ async def authorize_private_media(
         vault_id=str(principal["vault_id"]), session_id=session_id,
         file_id=payload.file_id, media_kind=payload.media_kind,
         packet_sha256=payload.packet_sha256,
+        zk_proof_token=payload.zk_proof_token,
         legacy_download_offered=True,
     )
     if not code:
@@ -173,10 +173,15 @@ async def analyze_private_media(
     )
     if not spent:
         raise HTTPException(409, detail="private_media_approval_invalid")
+    pages = await asyncio.to_thread(
+        normalize_approved_media, raw, payload.media_kind, payload.mime_type,
+    )
+    if not pages:
+        raise HTTPException(422, detail="private_media_format_invalid")
+    enforce_private_media_provider_budget(str(principal["vault_id"]))
     answer = await asyncio.to_thread(
         analyze_approved_media,
-        raw=raw, media_kind=payload.media_kind,
-        mime_type=payload.mime_type, question=payload.question,
+        pages=pages, media_kind=payload.media_kind, question=payload.question,
     )
     if not answer:
         raise HTTPException(503, detail="Private media analysis is unavailable")

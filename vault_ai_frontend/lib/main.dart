@@ -20650,9 +20650,20 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
           );
           return confirmed == true;
         },
-        authorize: (id, kind, digest) => client.authorizeZkPrivateMedia(
+        freshProof: () async {
+          if (!currentAccess()) throw StateError('Vault access changed');
+          final proof = await requestZkDeviceActionProof(
+            context, app, token, 'Verify private media upload',
+          );
+          if (!currentAccess()) throw StateError('Vault access changed');
+          if (proof == null) {
+            throw const zk_media_consent.PrivateMediaApprovalDeclined();
+          }
+          return proof;
+        },
+        authorize: (id, kind, digest, proof) => client.authorizeZkPrivateMedia(
           authToken: token, fileId: id, mediaKind: kind,
-          packetSha256: digest,
+          packetSha256: digest, zkProofToken: proof,
           accessGuard: () {
             if (!currentAccess()) throw StateError('Vault access changed');
           },
