@@ -1664,7 +1664,7 @@ def test_schema_and_routes_preserve_history_and_retire_checkout():
     assert not (root / "stripe_service.py").exists()
     assert "stripe_routes" not in main
     assert "stripe_service" not in main
-    lifespan = main[main.index("async def lifespan"):main.index("app = FastAPI")]
+    lifespan = main[main.index("async def lifespan"):main.index("def _create_application")]
     assert "probe_stripe" not in lifespan
 
 

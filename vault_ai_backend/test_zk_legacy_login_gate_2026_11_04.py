@@ -2,6 +2,7 @@
 
 import base64
 import os
+from datetime import datetime, timezone
 from unittest import mock
 
 import pytest
@@ -17,11 +18,15 @@ from routes import auth_routes as auth
 class _Cursor:
     def __init__(self, row):
         self.row = row
+        self._reading_clock = False
 
     def execute(self, sql, params=()):
-        assert "FROM vaults" in sql
+        self._reading_clock = "SELECT NOW() AS now" in sql
+        assert self._reading_clock or "FROM vaults" in sql
 
     def fetchone(self):
+        if self._reading_clock:
+            return {"now": datetime.now(timezone.utc)}
         return self.row
 
 

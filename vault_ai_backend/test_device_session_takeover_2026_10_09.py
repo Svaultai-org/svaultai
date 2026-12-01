@@ -127,7 +127,9 @@ def test_stolen_unbound_session_cannot_bind_device_under_lock():
     conn.rollback.assert_called_once()
 
 
-def test_register_gate_rejects_unbound_bearer_before_device_lookup():
+def test_register_gate_rejects_unbound_bearer_before_device_lookup(monkeypatch):
+    monkeypatch.setenv("VAULTAI_DEVICE_GATE_ENFORCE", "true")
+    monkeypatch.setenv("VAULTAI_DEVICE_GATE_DEV_DISABLE", "false")
     with mock.patch.object(device_gate, "_lookup_device_status") as lookup:
         with pytest.raises(HTTPException) as err:
             asyncio.run(device_gate.verify_trusted_device(
@@ -139,7 +141,9 @@ def test_register_gate_rejects_unbound_bearer_before_device_lookup():
     lookup.assert_not_called()
 
 
-def test_register_gate_allows_credential_bound_trusted_device():
+def test_register_gate_allows_credential_bound_trusted_device(monkeypatch):
+    monkeypatch.setenv("VAULTAI_DEVICE_GATE_ENFORCE", "true")
+    monkeypatch.setenv("VAULTAI_DEVICE_GATE_DEV_DISABLE", "false")
     principal = {"vault_id": VAULT, "token_id": TOKEN, "device_id": DEVICE}
     with mock.patch.object(device_gate, "_lookup_device_status", return_value="trusted"):
         assert asyncio.run(device_gate.verify_trusted_device(

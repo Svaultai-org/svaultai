@@ -610,16 +610,20 @@ class RpcLowLevelClassification(unittest.TestCase):
         r.status_code = status_code
         if body_bytes is not None:
             r.iter_bytes = mock.MagicMock(return_value=iter([body_bytes]))
+            r.iter_raw = mock.MagicMock(return_value=iter([body_bytes]))
             def _raise():
                 import json as _json
                 raise _json.JSONDecodeError("boom", "x", 0)
             r.json = mock.MagicMock(side_effect=_raise)
         elif body_json is not None:
             import json as _json
-            r.iter_bytes = mock.MagicMock(return_value=iter([_json.dumps(body_json).encode()]))
+            encoded = _json.dumps(body_json).encode()
+            r.iter_bytes = mock.MagicMock(return_value=iter([encoded]))
+            r.iter_raw = mock.MagicMock(return_value=iter([encoded]))
             r.json = mock.MagicMock(return_value=body_json)
         else:
             r.iter_bytes = mock.MagicMock(return_value=iter([b'{"result":"0x1"}']))
+            r.iter_raw = mock.MagicMock(return_value=iter([b'{"result":"0x1"}']))
             r.json = mock.MagicMock(return_value={"result": "0x1"})
         r.headers = {}
         return r

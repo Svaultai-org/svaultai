@@ -321,7 +321,8 @@ class TestQuotaGatesBeforeWrite(unittest.TestCase):
                                                                       
         from routes import chunked_upload_routes
         src = inspect.getsource(chunked_upload_routes)
-        self.assertIn("get_entitlement", src)
+        self.assertIn("account_usage_for_update", src)
+        self.assertIn("vault_storage_limit_exceeded", src)
 
 
 class TestLegacyRoutesUseBillingLimit(unittest.TestCase):
@@ -332,8 +333,9 @@ class TestLegacyRoutesUseBillingLimit(unittest.TestCase):
                                                                         
         import main
         src = inspect.getsource(main.vault_stats_endpoint)
+        collector = inspect.getsource(main._collect_vault_stats)
         self.assertIn(
-            "get_effective_storage_limit", src,
+            "get_effective_storage_limit", collector,
             msg=(
                 "/vault-stats must consult the billing helper for "
                 "storage_limit_bytes; surfacing MAX_VAULT_BYTES "
