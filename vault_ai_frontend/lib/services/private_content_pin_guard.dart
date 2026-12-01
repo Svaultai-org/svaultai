@@ -28,9 +28,9 @@ class PrivateContentSearchUnavailable implements Exception {
 }
 
 const deepScanPrivateMessage =
-    'Deep scan is not available in private mode yet. '
-    'You can search saved names and searchable text in chat.';
+    'This older server scan is unavailable. '
+    'Use Scan remaining in chat to search your files on this device.';
 
 const relatedFilesPrivateMessage =
-    'Related-file suggestions are not available in private mode yet. '
-    'Ask chat to find a file by its saved name or searchable text.';
+    'This older server search is unavailable. '
+    'Open a file in chat and choose Show related to search on this device.';

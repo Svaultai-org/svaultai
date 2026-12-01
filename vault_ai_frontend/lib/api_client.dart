@@ -2359,38 +2359,12 @@ class VaultAIClient {
     String query = '',
     String? resumeJobId,
   }) async {
-    if (kPrivateOnlyTransportRejectPin ||
-        signedPrivateChatOfferedForToken(authToken) ||
-        private_content_guard.blocksZkLegacyContentRoute(
-        vaultHandle: vaultHandle)) {
-      throw const private_content_guard.PrivateContentSearchUnavailable(
-        private_content_guard.deepScanPrivateMessage,
-      );
-    }
-    final uri = Uri.parse('$baseUrl/vault-analysis/deep-answer');
-    final headers = _defaultHeaders(authToken: authToken, json: true);
-    final body = jsonEncode({
-      'pin': pin,
-      'intent': intent,
-      'query': query,
-      if (resumeJobId != null && resumeJobId.isNotEmpty) 'job_id': resumeJobId,
-    });
-    final response = await _sessionHttp.post(uri, headers: headers, body: body);
-    if (response.statusCode != 200) {
-      _throwIfAuthExpired(response.statusCode, response.body);
-      _throwIfDeviceNotTrusted(response.statusCode, response.body);
-      _throwIfLockOrFrozen(response.statusCode, response.body);
-      throw Exception(_formatBackendError(
-        prefix: 'Deep Answer start failed',
-        statusCode: response.statusCode,
-        responseBody: response.body,
-      ));
-    }
-    final decoded = jsonDecode(response.body);
-    if (decoded is! Map<String, dynamic>) {
-      throw Exception('Invalid deep-answer start response format');
-    }
-    return decoded;
+    // Deep file scans now run against client-decrypted private metadata. The
+    // old server job required a raw PIN and must not be reachable by a new
+    // build, even when a session temporarily lacks its signed chat offer.
+    throw const private_content_guard.PrivateContentSearchUnavailable(
+      private_content_guard.deepScanPrivateMessage,
+    );
   }
 
   Future<Map<String, dynamic>> pollDeepAnswerJob({
@@ -2399,38 +2373,9 @@ class VaultAIClient {
     required String jobId,
     String? vaultHandle,
   }) async {
-    if (kPrivateOnlyTransportRejectPin ||
-        signedPrivateChatOfferedForToken(authToken) ||
-        private_content_guard.blocksZkLegacyContentRoute(
-        vaultHandle: vaultHandle)) {
-      throw const private_content_guard.PrivateContentSearchUnavailable(
-        private_content_guard.deepScanPrivateMessage,
-      );
-    }
-    final uri = Uri.parse(
-      '$baseUrl/vault-analysis/deep-answer/$jobId/poll',
+    throw const private_content_guard.PrivateContentSearchUnavailable(
+      private_content_guard.deepScanPrivateMessage,
     );
-    final headers = _defaultHeaders(authToken: authToken, json: true);
-    final body = jsonEncode({'pin': pin});
-    final response = await _sessionHttp.post(uri, headers: headers, body: body);
-    if (response.statusCode == 404) {
-      throw Exception('deep_answer_job_not_found');
-    }
-    if (response.statusCode != 200) {
-      _throwIfAuthExpired(response.statusCode, response.body);
-      _throwIfDeviceNotTrusted(response.statusCode, response.body);
-      _throwIfLockOrFrozen(response.statusCode, response.body);
-      throw Exception(_formatBackendError(
-        prefix: 'Deep Answer poll failed',
-        statusCode: response.statusCode,
-        responseBody: response.body,
-      ));
-    }
-    final decoded = jsonDecode(response.body);
-    if (decoded is! Map<String, dynamic>) {
-      throw Exception('Invalid deep-answer poll response format');
-    }
-    return decoded;
   }
 
   Future<Map<String, dynamic>> getVaultMeta({
@@ -7710,35 +7655,10 @@ class VaultAIClient {
     required String authToken,
     String? vaultHandle,
   }) async {
-    if (kPrivateOnlyTransportRejectPin ||
-        signedPrivateChatOfferedForToken(authToken) ||
-        private_content_guard.blocksZkLegacyContentRoute(
-        vaultHandle: vaultHandle)) {
-      throw const private_content_guard.PrivateContentSearchUnavailable(
-        private_content_guard.relatedFilesPrivateMessage,
-      );
-    }
-    final uri = Uri.parse('$baseUrl/files/$fileId/related');
-    final response = await _sessionHttp.post(
-      uri,
-      headers: _defaultHeaders(authToken: authToken, json: true),
-      body: jsonEncode({'pin': pin}),
+    // Related-file graphs are built from the local private index.
+    throw const private_content_guard.PrivateContentSearchUnavailable(
+      private_content_guard.relatedFilesPrivateMessage,
     );
-    if (response.statusCode != 200) {
-      _throwIfAuthExpired(response.statusCode, response.body);
-      _throwIfDeviceNotTrusted(response.statusCode, response.body);
-      _throwIfLockOrFrozen(response.statusCode, response.body);
-      throw Exception(_formatBackendError(
-        prefix: 'Show related files failed',
-        statusCode: response.statusCode,
-        responseBody: response.body,
-      ));
-    }
-    final decoded = jsonDecode(response.body);
-    if (decoded is! Map<String, dynamic>) {
-      throw Exception('Invalid related-files response format');
-    }
-    return decoded;
   }
 
   Future<Map<String, dynamic>> createCryptoWalletAccount({

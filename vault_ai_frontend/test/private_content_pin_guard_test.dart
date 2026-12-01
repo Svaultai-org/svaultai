@@ -1,5 +1,3 @@
-import 'dart:convert';
-
 import 'package:cryptography/cryptography.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -75,41 +73,43 @@ void main() {
     expect(requests, isEmpty);
   }, skip: !kGuardZkPrivateContentPinRoutes);
 
-  test('legacy-only vault keeps its existing PIN-bearing route contract',
+  test('old deep and related routes never send a PIN even without a key',
       () async {
     final requests = <http.Request>[];
     final client = VaultAIClient(
       baseUrl: 'https://synthetic.example',
       httpClient: MockClient((request) async {
         requests.add(request);
-        expect(request.headers['authorization'], 'Bearer synthetic-session');
-        expect(request.headers['x-device-id'], 'synthetic-private-guard-device');
-        expect((jsonDecode(request.body) as Map)['pin'], syntheticPin);
-        return http.Response('{}', 200);
+        fail('Retired PIN route reached the network');
       }),
     );
 
-    await client.startDeepAnswer(
-      pin: syntheticPin,
-      authToken: 'synthetic-session',
+    await expectLater(
+      client.startDeepAnswer(
+        pin: syntheticPin,
+        authToken: 'synthetic-session',
+      ),
+      throwsA(isA<PrivateContentSearchUnavailable>()),
     );
-    await client.pollDeepAnswerJob(
-      pin: syntheticPin,
-      authToken: 'synthetic-session',
-      jobId: 'synthetic-job',
+    await expectLater(
+      client.pollDeepAnswerJob(
+        pin: syntheticPin,
+        authToken: 'synthetic-session',
+        jobId: 'synthetic-job',
+      ),
+      throwsA(isA<PrivateContentSearchUnavailable>()),
     );
-    await client.fetchRelatedFiles(
-      fileId: 'synthetic-file',
-      pin: syntheticPin,
-      authToken: 'synthetic-session',
+    await expectLater(
+      client.fetchRelatedFiles(
+        fileId: 'synthetic-file',
+        pin: syntheticPin,
+        authToken: 'synthetic-session',
+      ),
+      throwsA(isA<PrivateContentSearchUnavailable>()),
     );
-    expect(requests.map((request) => request.url.path), <String>[
-      '/vault-analysis/deep-answer',
-      '/vault-analysis/deep-answer/synthetic-job/poll',
-      '/files/synthetic-file/related',
-    ]);
+    expect(requests, isEmpty);
     expect(blocksZkLegacyContentRoute(), false);
-  }, skip: kEnableZkPrivateOnlyUnlock);
+  });
 
   test('guard is dormant in ordinary builds', () {
     ZkActiveMvk.set(
