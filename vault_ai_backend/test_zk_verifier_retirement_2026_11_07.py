@@ -20,6 +20,7 @@ from auth_local import (
     PIN_FREE_FILE_LIST_OFFER,
     PIN_FREE_FILE_MUTATION_OFFER,
     PIN_FREE_ITEM_READ_OFFER,
+    PIN_FREE_MEMORY_OFFER,
     PIN_FREE_PASSWORD_ANALYSIS_OFFER,
     PIN_FREE_PRIVATE_CHAT_OFFER,
 )
@@ -32,7 +33,8 @@ OFFERS = (
     PIN_FREE_ITEM_READ_OFFER | PIN_FREE_FILE_LIST_OFFER |
     PIN_FREE_FILE_DOWNLOAD_OFFER | PIN_FREE_FILE_CREATE_OFFER |
     PIN_FREE_FILE_MUTATION_OFFER | PIN_FREE_PASSWORD_ANALYSIS_OFFER |
-    PIN_FREE_BENEFICIARY_OFFER | PIN_FREE_PRIVATE_CHAT_OFFER
+    PIN_FREE_BENEFICIARY_OFFER | PIN_FREE_PRIVATE_CHAT_OFFER |
+    PIN_FREE_MEMORY_OFFER
 )
 BLOCKER_CODES = (
     "legacy_items", "incomplete_items", "legacy_item_edits",
@@ -146,6 +148,7 @@ def test_default_off_retirement_never_opens_database(monkeypatch):
     (True, (), OFFERS, "opaque", 426),
     (True, (b"v1", b"v1"), OFFERS, "opaque", 426),
     (True, (b"v1",), OFFERS & ~PIN_FREE_PRIVATE_CHAT_OFFER, "opaque", 409),
+    (True, (b"v1",), OFFERS & ~PIN_FREE_MEMORY_OFFER, "opaque", 409),
     (True, (b"v1",), OFFERS, "legacy_pin", 409),
 ])
 def test_cutover_requires_server_and_session_parity(
