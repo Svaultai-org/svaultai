@@ -19,6 +19,7 @@ import 'main.dart' show AppState, backendBaseUrl,
 import 'services/zk_active_mvk.dart' as zk_mvk_store;
 import 'services/zk_local_password_analysis.dart';
 import 'services/wallet_backup_v2_preparation.dart';
+import 'ui/sensitive_wallet_backup_reveal_dialog.dart';
 
 // OPAQUE vaults analyze passwords locally. Older ciphertext is exported under
 // a one-use proof and decrypted on the owner device.
@@ -117,7 +118,7 @@ class _SecurityCenterPageState extends State<SecurityCenterPage> {
       if (!mounted || !reader.accessIsCurrent()) return;
       await showDialog<void>(
         context: context,
-        builder: (_) => _SensitiveWalletBackupRevealDialog(
+        builder: (_) => SensitiveWalletBackupRevealDialog(
           revealed: revealed,
           accessIsCurrent: reader.accessIsCurrent,
         ),
@@ -1279,63 +1280,6 @@ class _SecurityCenterPageState extends State<SecurityCenterPage> {
           ),
         ],
       ),
-    );
-  }
-}
-
-class _SensitiveWalletBackupRevealDialog extends StatefulWidget {
-  final WalletBackupV2RevealedSecret revealed;
-  final bool Function() accessIsCurrent;
-
-  const _SensitiveWalletBackupRevealDialog({
-    required this.revealed,
-    required this.accessIsCurrent,
-  });
-
-  @override
-  State<_SensitiveWalletBackupRevealDialog> createState() =>
-      _SensitiveWalletBackupRevealDialogState();
-}
-
-class _SensitiveWalletBackupRevealDialogState
-    extends State<_SensitiveWalletBackupRevealDialog> {
-  Timer? _accessTimer;
-  bool _closing = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _accessTimer = Timer.periodic(const Duration(milliseconds: 250), (_) {
-      if (mounted && !_closing && !widget.accessIsCurrent()) {
-        _closing = true;
-        Navigator.of(context).pop();
-      }
-    });
-  }
-
-  @override
-  void dispose() {
-    _accessTimer?.cancel();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    if (!widget.accessIsCurrent()) return const SizedBox.shrink();
-    return AlertDialog(
-      title: Text(widget.revealed.title),
-      content: SingleChildScrollView(
-        child: SelectableText(
-          widget.revealed.value,
-          key: const Key('security_wallet_backup_revealed_secret'),
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Close'),
-        ),
-      ],
     );
   }
 }
