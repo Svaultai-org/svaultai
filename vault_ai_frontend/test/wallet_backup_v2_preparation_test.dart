@@ -4,6 +4,7 @@ import 'package:cryptography/cryptography.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vault_ai_frontend/services/legacy_ciphertext_export_client.dart';
 import 'package:vault_ai_frontend/services/legacy_ciphertext_migration_codec.dart';
+import 'package:vault_ai_frontend/services/vault_key_hierarchy.dart';
 import 'package:vault_ai_frontend/services/wallet_backup_v2_preparation.dart';
 
 const _snapshotA = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
@@ -49,6 +50,7 @@ class _Export extends LegacyCiphertextExportClient {
 class _Server {
   final rows = <String, Map<String, dynamic>>{};
   final writes = <Map<String, dynamic>>[];
+  final reads = <String>[];
   bool tamperReadback = false;
   bool losePostResponse = false;
   void Function()? afterPost;
@@ -77,6 +79,7 @@ class _Server {
   }
 
   Future<Map<String, dynamic>> get(String path) async {
+    reads.add(path);
     if (path == '/vault/wallet-backup-v2') {
       return {
         'backups': rows.values
@@ -259,5 +262,121 @@ void main() {
     );
     await expectLater(preparation.prepareAll(), throwsStateError);
     expect(setup.server.writes, isEmpty);
+  });
+
+  test('owner verification precedes an exact local secret read', () async {
+    final setup = await _setup();
+    await setup.preparation.prepareAll();
+    final id = setup.server.writes.single['backup_record_id'] as String;
+    setup.server.reads.clear();
+    var verified = 0;
+    final reader = WalletBackupV2Reader(
+      mvk: setup.preparation.mvk,
+      vaultId: 'synthetic-vault',
+      get: setup.server.get,
+      verifyOwner: () async { verified++; },
+      accessIsCurrent: () => true,
+    );
+    final summaries = await reader.listBackups();
+    expect(summaries.single.recordId, id);
+    expect(summaries.single.secretType, 'private_key');
+    expect(verified, 0);
+    final revealed = await reader.revealOne(id);
+    expect(verified, 1);
+    expect(setup.server.reads.last, '/vault/wallet-backup-v2/$id');
+    expect(revealed.title, 'Synthetic wallet key');
+    expect(revealed.secretType, 'private_key');
+    expect(revealed.value, _secret);
+    expect(jsonEncode(setup.server.writes.single), isNot(contains(_secret)));
+  });
+
+  test('failed owner check and stale session never reveal or fetch a secret',
+      () async {
+    final setup = await _setup();
+    await setup.preparation.prepareAll();
+    final id = setup.server.writes.single['backup_record_id'] as String;
+    setup.server.reads.clear();
+    final denied = WalletBackupV2Reader(
+      mvk: setup.preparation.mvk,
+      vaultId: 'synthetic-vault',
+      get: setup.server.get,
+      verifyOwner: () async => throw StateError('Synthetic denied'),
+      accessIsCurrent: () => true,
+    );
+    await expectLater(denied.revealOne(id), throwsStateError);
+    expect(setup.server.reads, isEmpty);
+
+    var current = true;
+    final stale = WalletBackupV2Reader(
+      mvk: setup.preparation.mvk,
+      vaultId: 'synthetic-vault',
+      get: (path) async {
+        final response = await setup.server.get(path);
+        current = false;
+        return response;
+      },
+      verifyOwner: () async {},
+      accessIsCurrent: () => current,
+    );
+    await expectLater(stale.revealOne(id), throwsStateError);
+  });
+
+  test('wrong vault, wrong key, and changed type cannot reveal a copy',
+      () async {
+    final setup = await _setup();
+    await setup.preparation.prepareAll();
+    final id = setup.server.writes.single['backup_record_id'] as String;
+    WalletBackupV2Reader reader(SecretKey key, String vaultId) =>
+        WalletBackupV2Reader(
+          mvk: key,
+          vaultId: vaultId,
+          get: setup.server.get,
+          verifyOwner: () async {},
+          accessIsCurrent: () => true,
+        );
+    await expectLater(
+      reader(setup.preparation.mvk, 'different-vault').revealOne(id),
+      throwsFormatException,
+    );
+    await expectLater(
+      reader(SecretKey(List<int>.filled(32, 10)), 'synthetic-vault')
+          .revealOne(id),
+      throwsFormatException,
+    );
+    setup.server.rows[id]!['secret_type'] = 'seed_phrase';
+    await expectLater(
+      reader(setup.preparation.mvk, 'synthetic-vault').revealOne(id),
+      throwsFormatException,
+    );
+  });
+
+  test('valid ciphertext with forged schema or identity is rejected locally',
+      () async {
+    final setup = await _setup();
+    await setup.preparation.prepareAll();
+    final id = setup.server.writes.single['backup_record_id'] as String;
+    final row = setup.server.rows[id]!;
+    final key = await VaultKeyHierarchy(setup.preparation.mvk)
+        .walletBackupWrapKey();
+    final decoded = jsonDecode(utf8.decode(await aesGcmUnwrap(
+      key,
+      b64urlDecode(row['payload_ciphertext'] as String),
+    ))) as Map<String, dynamic>;
+    final reader = WalletBackupV2Reader(
+      mvk: setup.preparation.mvk,
+      vaultId: 'synthetic-vault',
+      get: setup.server.get,
+      verifyOwner: () async {},
+      accessIsCurrent: () => true,
+    );
+    for (final changed in <Map<String, dynamic>>[
+      {...decoded, 'schema': 'unexpected'},
+      {...decoded, 'backup_record_id': 'wb2_${''.padRight(43, 'A')}'},
+      {...decoded, 'source_item_id': 43},
+    ]) {
+      row['payload_ciphertext'] =
+          b64urlEncode(await aesGcmWrap(key, utf8.encode(jsonEncode(changed))));
+      await expectLater(reader.revealOne(id), throwsFormatException);
+    }
   });
 }

@@ -10,10 +10,15 @@ import 'l10n/app_localizations.dart';
 import 'services/app_release_controller.dart' as release;
 import 'ui/responsive.dart';
 import 'main.dart' show AppState, backendBaseUrl,
+    kEnableWalletBackupV2Preparation, kEnableWalletBackupV2Read,
     createLocalLegacyPasswordSourceForActiveVault,
+    prepareSensitiveWalletBackupsForOwner,
+    promptForSensitiveWalletBackupPin,
+    promptForSensitiveWalletBackupReadPin, walletBackupV2ReaderFor,
     promptForLocalSecurityCheckPin;
 import 'services/zk_active_mvk.dart' as zk_mvk_store;
 import 'services/zk_local_password_analysis.dart';
+import 'services/wallet_backup_v2_preparation.dart';
 
 // OPAQUE vaults analyze passwords locally. Older ciphertext is exported under
 // a one-use proof and decrypted on the owner device.
@@ -44,6 +49,183 @@ class _SecurityCenterPageState extends State<SecurityCenterPage> {
 
   
   bool _analyzing = false;
+  bool _preparingSensitiveBackups = false;
+  bool _viewingSensitiveBackups = false;
+  String? _sensitiveBackupStatus;
+
+  Future<void> _viewSensitiveWalletBackups() async {
+    if (!kEnableWalletBackupV2Read || _viewingSensitiveBackups) return;
+    final app = context.read<AppState>();
+    final token = app.sessionToken;
+    final vaultId = app.vaultId;
+    final reader = walletBackupV2ReaderFor(
+      app,
+      promptPin: () {
+        if (!mounted || app.sessionToken != token || app.vaultId != vaultId) {
+          throw StateError('Vault access changed');
+        }
+        return promptForSensitiveWalletBackupReadPin(context);
+      },
+    );
+    if (reader == null) {
+      setState(() => _sensitiveBackupStatus =
+          'Unlock your vault to view prepared copies.');
+      return;
+    }
+    setState(() {
+      _viewingSensitiveBackups = true;
+      _sensitiveBackupStatus = null;
+    });
+    try {
+      final summaries = await reader.listBackups();
+      if (!mounted || !reader.accessIsCurrent()) return;
+      if (summaries.isEmpty) {
+        setState(() => _sensitiveBackupStatus =
+            'There are no prepared wallet secrets to view.');
+        return;
+      }
+      final selected = await showDialog<WalletBackupV2Summary>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('Prepared wallet secrets'),
+          content: SizedBox(
+            width: 420,
+            height: 360,
+            child: ListView.builder(
+              itemCount: summaries.length,
+              itemBuilder: (_, index) {
+                final summary = summaries[index];
+                return ListTile(
+                  key: Key('security_wallet_backup_choice_$index'),
+                  title: Text(_walletSecretTypeLabel(summary.secretType)),
+                  subtitle: Text('Saved copy ${index + 1}'),
+                  onTap: () => Navigator.of(dialogContext).pop(summary),
+                );
+              },
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: const Text('Close'),
+            ),
+          ],
+        ),
+      );
+      if (selected == null || !mounted || !reader.accessIsCurrent()) return;
+      final revealed = await reader.revealOne(selected.recordId);
+      if (!mounted || !reader.accessIsCurrent()) return;
+      await showDialog<void>(
+        context: context,
+        builder: (_) => _SensitiveWalletBackupRevealDialog(
+          revealed: revealed,
+          accessIsCurrent: reader.accessIsCurrent,
+        ),
+      );
+    } catch (_) {
+      if (mounted && app.sessionToken == token && app.vaultId == vaultId) {
+        setState(() => _sensitiveBackupStatus =
+            'Could not view that saved copy. Your records remain available.');
+      }
+    } finally {
+      if (mounted) setState(() => _viewingSensitiveBackups = false);
+    }
+  }
+
+  String _walletSecretTypeLabel(String type) => switch (type) {
+    'seed_phrase' => 'Seed phrase',
+    'private_key' => 'Private key',
+    'recovery_phrase' => 'Recovery phrase',
+    _ => 'Wallet secret',
+  };
+
+  Future<void> _prepareSensitiveWalletBackups() async {
+    if (!kEnableWalletBackupV2Preparation || _preparingSensitiveBackups) return;
+    final app = context.read<AppState>();
+    final token = app.sessionToken;
+    final vaultId = app.vaultId;
+    setState(() {
+      _preparingSensitiveBackups = true;
+      _sensitiveBackupStatus = null;
+    });
+    try {
+      final result = await prepareSensitiveWalletBackupsForOwner(
+        app,
+        promptPin: () {
+          if (!mounted || app.sessionToken != token || app.vaultId != vaultId) {
+            throw StateError('Vault access changed');
+          }
+          return promptForSensitiveWalletBackupPin(context);
+        },
+      );
+      if (!mounted || app.sessionToken != token || app.vaultId != vaultId) {
+        return;
+      }
+      setState(() => _sensitiveBackupStatus = result.verified == 0
+          ? 'No older saved wallet secrets need preparation.'
+          : 'Checked ${result.verified} private cop${result.verified == 1 ? 'y' : 'ies'}. '
+              'Your original records remain saved.');
+    } catch (_) {
+      if (mounted && app.sessionToken == token && app.vaultId == vaultId) {
+        setState(() => _sensitiveBackupStatus =
+            'Preparation paused. Your saved records remain available.');
+      }
+    } finally {
+      if (mounted) setState(() => _preparingSensitiveBackups = false);
+    }
+  }
+
+  Widget _sensitiveWalletBackupSection() => _card(
+    'SAVED WALLET SECRETS',
+    Column(
+      key: const Key('security_sensitive_wallet_backup_preparation'),
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (kEnableWalletBackupV2Preparation)
+          const Text(
+            'Prepare private copies of saved seed phrases, private keys, and '
+            'recovery phrases. Each copy is checked on this device. Your '
+            'original records stay saved; no funds move.',
+            style: TextStyle(color: VaultColors.textSecondary, fontSize: 13),
+          ),
+        if (kEnableWalletBackupV2Read)
+          const Text(
+            'View one prepared copy after verifying your PIN. The secret '
+            'is opened only on this device.',
+            style: TextStyle(color: VaultColors.textSecondary, fontSize: 13),
+          ),
+        if (_sensitiveBackupStatus != null) ...[
+          const SizedBox(height: 8),
+          Text(_sensitiveBackupStatus!,
+              key: const Key('security_sensitive_wallet_backup_status'),
+              style: const TextStyle(color: VaultColors.textSecondary)),
+        ],
+        const SizedBox(height: 12),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            if (kEnableWalletBackupV2Preparation)
+              OutlinedButton(
+                key: const Key('security_prepare_sensitive_wallet_backups'),
+                onPressed: _preparingSensitiveBackups
+                    ? null : _prepareSensitiveWalletBackups,
+                child: Text(_preparingSensitiveBackups
+                    ? 'Preparing…' : 'Prepare saved wallet secrets'),
+              ),
+            if (kEnableWalletBackupV2Read)
+              OutlinedButton(
+                key: const Key('security_view_sensitive_wallet_backups'),
+                onPressed: _viewingSensitiveBackups
+                    ? null : _viewSensitiveWalletBackups,
+                child: Text(_viewingSensitiveBackups
+                    ? 'Opening…' : 'View prepared copies'),
+              ),
+          ],
+        ),
+      ],
+    ),
+  );
 
   bool get _useLocalZkAnalysis {
     final app = context.read<AppState>();
@@ -998,6 +1180,11 @@ class _SecurityCenterPageState extends State<SecurityCenterPage> {
   @override
   Widget build(BuildContext context) {
     final localZkAnalysis = _useLocalZkAnalysis;
+    final app = context.read<AppState>();
+    final canUseSensitiveBackups =
+        (kEnableWalletBackupV2Preparation || kEnableWalletBackupV2Read) &&
+        app.vaultHandle?.isNotEmpty == true &&
+        zk_mvk_store.ZkActiveMvk.currentVaultId() == app.vaultId;
     return Scaffold(
       backgroundColor: VaultColors.canvas,
       appBar: AppBar(
@@ -1049,6 +1236,8 @@ class _SecurityCenterPageState extends State<SecurityCenterPage> {
                                 _passwordSection(_summary!),
                               _vaultSection(_summary!),
                               _storageSection(_summary!),
+                              if (canUseSensitiveBackups)
+                                _sensitiveWalletBackupSection(),
                               _inheritanceSection(_summary!),
                               if (!localZkAnalysis)
                                 _recommendationsSection(_summary!),
@@ -1086,6 +1275,63 @@ class _SecurityCenterPageState extends State<SecurityCenterPage> {
           ),
         ],
       ),
+    );
+  }
+}
+
+class _SensitiveWalletBackupRevealDialog extends StatefulWidget {
+  final WalletBackupV2RevealedSecret revealed;
+  final bool Function() accessIsCurrent;
+
+  const _SensitiveWalletBackupRevealDialog({
+    required this.revealed,
+    required this.accessIsCurrent,
+  });
+
+  @override
+  State<_SensitiveWalletBackupRevealDialog> createState() =>
+      _SensitiveWalletBackupRevealDialogState();
+}
+
+class _SensitiveWalletBackupRevealDialogState
+    extends State<_SensitiveWalletBackupRevealDialog> {
+  Timer? _accessTimer;
+  bool _closing = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _accessTimer = Timer.periodic(const Duration(milliseconds: 250), (_) {
+      if (mounted && !_closing && !widget.accessIsCurrent()) {
+        _closing = true;
+        Navigator.of(context).pop();
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _accessTimer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!widget.accessIsCurrent()) return const SizedBox.shrink();
+    return AlertDialog(
+      title: Text(widget.revealed.title),
+      content: SingleChildScrollView(
+        child: SelectableText(
+          widget.revealed.value,
+          key: const Key('security_wallet_backup_revealed_secret'),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Close'),
+        ),
+      ],
     );
   }
 }

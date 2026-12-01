@@ -55,6 +55,7 @@ import 'services/file_v2_writer.dart';
 import 'services/wallet_v2_active_client.dart';
 import 'services/wallet_v2_migration.dart';
 import 'services/wallet_v2_owner_upgrade.dart';
+import 'services/wallet_backup_v2_preparation.dart';
 import 'services/native_secure_store.dart';
 import 'services/session_persistence_lock.dart'
     if (dart.library.html) 'services/session_persistence_lock_web.dart' as session_store;
@@ -1055,6 +1056,12 @@ Future<String?> _promptForActionPin(BuildContext context, String title) async {
 Future<String?> promptForLocalSecurityCheckPin(BuildContext context) =>
     _promptForActionPin(context, 'Verify local password check');
 
+Future<String?> promptForSensitiveWalletBackupPin(BuildContext context) =>
+    _promptForActionPin(context, 'Prepare saved wallet secrets');
+
+Future<String?> promptForSensitiveWalletBackupReadPin(BuildContext context) =>
+    _promptForActionPin(context, 'View saved wallet secret');
+
 class ZkActionPinDialog extends StatefulWidget {
   const ZkActionPinDialog({super.key, required this.title});
 
@@ -1301,6 +1308,18 @@ const bool kEnableWalletV2UiRetirement = bool.fromEnvironment(
   'VAULTAI_ENABLE_WALLET_V2_UI_RETIREMENT',
   defaultValue: false,
 ) && kEnableWalletV2UiMigration && kEnableWalletV2UiSend;
+
+// Copies older seed phrases, private keys and recovery phrases into locally
+// verified MVK ciphertext. Existing records remain available.
+const bool kEnableWalletBackupV2Preparation = bool.fromEnvironment(
+  'VAULTAI_ENABLE_WALLET_BACKUP_V2_PREPARATION',
+  defaultValue: false,
+);
+
+const bool kEnableWalletBackupV2Read = bool.fromEnvironment(
+  'VAULTAI_ENABLE_WALLET_BACKUP_V2_READ',
+  defaultValue: false,
+);
 
 bool legacyAuthFallbackPermitted({
   required bool opaqueLookupMissed,
@@ -5726,6 +5745,120 @@ WalletV2ActiveClient? _walletV2ClientFor(AppState app) {
       final response = await _zkHttpGet(path, bearerToken: token)
           .timeout(const Duration(seconds: 30));
       if (!current()) throw StateError('Wallet access changed');
+      return response;
+    },
+  );
+}
+
+/// Prepare only owner-verified encrypted copies of older wallet backups.
+Future<WalletBackupV2PreparationResult> prepareSensitiveWalletBackupsForOwner(
+  AppState app, {
+  required Future<String?> Function() promptPin,
+}) async {
+  if (!kEnableWalletBackupV2Preparation) {
+    throw StateError('Private wallet backup preparation is disabled');
+  }
+  final token = app.sessionToken;
+  final vaultId = app.vaultId;
+  final mvk = zk_mvk_store.ZkActiveMvk.current();
+  if (token == null || vaultId == null || mvk == null ||
+      zk_mvk_store.ZkActiveMvk.currentVaultId() != vaultId) {
+    throw StateError('Unlock your vault before preparing saved secrets');
+  }
+  final source = await createLocalLegacyPasswordSourceForActiveVault(
+    app, promptPin: promptPin,
+  );
+  try {
+    if (!source.stillCurrent()) throw StateError('Vault access changed');
+    return await WalletBackupV2Preparation(
+      export: source.export,
+      legacyCodec: source.codec,
+      mvk: mvk,
+      vaultId: vaultId,
+      accessIsCurrent: source.stillCurrent,
+      post: (path, body) async {
+        if (path != '/vault/wallet-backup-v2' || !source.stillCurrent()) {
+          throw StateError('Wallet backup access changed');
+        }
+        assertPrivateOnlyPinFreeBody(body);
+        final response = await _zkHttpPost(path, body, bearerToken: token);
+        if (!source.stillCurrent()) throw StateError('Vault access changed');
+        return response;
+      },
+      get: (path) async {
+        if (path != '/vault/wallet-backup-v2' &&
+            !RegExp(r'^/vault/wallet-backup-v2/wb2_[A-Za-z0-9_-]{43}$')
+                .hasMatch(path)) {
+          throw StateError('Invalid wallet backup path');
+        }
+        if (!source.stillCurrent()) throw StateError('Vault access changed');
+        final response = await _zkHttpGet(path, bearerToken: token);
+        if (!source.stillCurrent()) throw StateError('Vault access changed');
+        return response;
+      },
+    ).prepareAll();
+  } finally {
+    source.close();
+  }
+}
+
+/// Read one private encrypted wallet backup after a fresh OPAQUE proof.
+WalletBackupV2Reader? walletBackupV2ReaderFor(
+  AppState app, {
+  required Future<String?> Function() promptPin,
+}) {
+  if (!kEnableWalletBackupV2Read) return null;
+  final token = app.sessionToken;
+  final vaultId = app.vaultId;
+  final handle = app.vaultHandle;
+  final epoch = app._sessionEpoch;
+  final foregroundEpoch = app._sessionProbeEpoch;
+  final terminationGeneration = st.SessionTermination.instance.generation;
+  final mvk = zk_mvk_store.ZkActiveMvk.current();
+  final deviceId = apiClientDeviceId();
+  if (!app.authed || !app.unlocked || !app._sessionForeground ||
+      app.sessionVerificationBlocked ||
+      st.SessionTermination.instance.isTerminated ||
+      token == null || vaultId == null ||
+      handle == null || handle.isEmpty || mvk == null ||
+      deviceId == null || deviceId.isEmpty ||
+      zk_mvk_store.ZkActiveMvk.currentVaultId() != vaultId ||
+      zk_mvk_store.ZkActiveMvk.currentVaultHandle() != handle) {
+    return null;
+  }
+  bool current() => app.authed && app.unlocked &&
+      app._sessionForeground && !app.sessionVerificationBlocked &&
+      app._sessionProbeEpoch == foregroundEpoch &&
+      st.SessionTermination.instance.generation == terminationGeneration &&
+      !st.SessionTermination.instance.isTerminated &&
+      app._isCurrentSession(token, epoch) &&
+      app.vaultId == vaultId && app.vaultHandle == handle &&
+      apiClientDeviceId() == deviceId &&
+      identical(zk_mvk_store.ZkActiveMvk.current(), mvk) &&
+      zk_mvk_store.ZkActiveMvk.currentVaultId() == vaultId &&
+      zk_mvk_store.ZkActiveMvk.currentVaultHandle() == handle;
+  return WalletBackupV2Reader(
+    mvk: mvk,
+    vaultId: vaultId,
+    accessIsCurrent: current,
+    verifyOwner: () async {
+      if (!current()) throw StateError('Wallet backup access changed');
+      final pin = await promptPin();
+      if (pin == null) throw StateError('Wallet backup view cancelled');
+      if (!current()) throw StateError('Wallet backup access changed');
+      await _zkActionProof(app, token, pin);
+      if (!current()) throw StateError('Wallet backup access changed');
+    },
+    get: (path) async {
+      if (path != '/vault/wallet-backup-v2' &&
+          !RegExp(r'^/vault/wallet-backup-v2/wb2_[A-Za-z0-9_-]{43}$')
+              .hasMatch(path)) {
+        throw StateError('Invalid wallet backup path');
+      }
+      if (!current()) throw StateError('Wallet backup access changed');
+      final response = await _zkHttpGet(path, bearerToken: token)
+          .timeout(const Duration(seconds: 30));
+      if (!current()) throw StateError('Wallet backup access changed');
       return response;
     },
   );

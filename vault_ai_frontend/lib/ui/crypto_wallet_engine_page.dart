@@ -342,7 +342,9 @@ class _CryptoWalletEnginePageState extends State<CryptoWalletEnginePage> {
     final accessIsCurrent = widget.walletUpgradeAccessIsCurrent ??
         widget.walletV2?.accessIsCurrent;
     if (_upgradingWallets || action == null ||
-        accessIsCurrent?.call() != true) return;
+        accessIsCurrent?.call() != true) {
+      return;
+    }
     setState(() {
       _upgradingWallets = true;
       _walletUpgradeStatus = null;

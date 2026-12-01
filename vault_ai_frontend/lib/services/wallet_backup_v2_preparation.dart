@@ -1,6 +1,7 @@
 // Owner-only, copy-only upgrade for older sensitive wallet backups. The old
 // PIN-key ciphertext is exported with a one-use OPAQUE proof, decrypted only
-// on this device, and preserved. No route here deletes or reveals a backup.
+// on this device, and preserved. A separate explicit owner read can reveal
+// one verified V2 copy locally; no route here deletes a backup.
 
 import 'dart:convert';
 import 'dart:typed_data';
@@ -19,11 +20,55 @@ const _backupSchema = 'vaultai.wallet.backup.v2';
 const _legacySchema = 'crypto_sensitive_backup_v1';
 const _envelopeVersion = 'client_mvk_v2';
 const _maxLegacyCiphertextChars = 128 * 1024;
+const _maxBackupCiphertextChars = 256 * 1024;
+final _backupRecordIdPattern = RegExp(r'^wb2_[A-Za-z0-9_-]{43}$');
+final _sourceSnapshotPattern = RegExp(r'^[A-Za-z0-9_-]{43}$');
 const _secretTypeForItem = <String, String>{
   'crypto_seed_phrase': 'seed_phrase',
   'crypto_private_key': 'private_key',
   'crypto_recovery_phrase': 'recovery_phrase',
 };
+
+Future<String> _walletBackupRecordId({
+  required SecretKey mvk,
+  required String vaultId,
+  required int itemId,
+  required String sourceSnapshot,
+}) async {
+  final key = await VaultKeyHierarchy(mvk).walletBackupIdKey();
+  final mac = await Hmac.sha256().calculateMac(
+    utf8.encode('$vaultId\x00$itemId\x00$sourceSnapshot'),
+    secretKey: key,
+  );
+  return 'wb2_${base64Url.encode(mac.bytes).replaceAll('=', '')}';
+}
+
+Map<String, dynamic> _validatedLegacyBackup(
+  Map<String, dynamic> record,
+  String itemType,
+  String secretType,
+) {
+  final fields = record['fields'];
+  if (record['schema'] != _legacySchema ||
+      record['category'] != itemType ||
+      record['item_id'] is! String ||
+      (record['item_id'] as String).isEmpty ||
+      fields is! Map<String, dynamic> ||
+      fields['secret_type'] != secretType ||
+      fields[secretType] is! String ||
+      (fields[secretType] as String).trim().isEmpty ||
+      record['warningConfirmed'] != true) {
+    throw const FormatException('Unsupported older wallet backup');
+  }
+  for (final other in _secretTypeForItem.values) {
+    if (other != secretType &&
+        fields[other] is String &&
+        (fields[other] as String).isNotEmpty) {
+      throw const FormatException('Ambiguous older wallet backup');
+    }
+  }
+  return record;
+}
 
 class WalletBackupV2PreparationResult {
   final int inspected;
@@ -63,40 +108,14 @@ class WalletBackupV2Preparation {
   }
 
   Future<String> _recordId(int itemId, String sourceSnapshot) async {
-    final key = await VaultKeyHierarchy(mvk).walletBackupIdKey();
-    final mac = await Hmac.sha256().calculateMac(
-      utf8.encode('$vaultId\x00$itemId\x00$sourceSnapshot'),
-      secretKey: key,
+    final id = await _walletBackupRecordId(
+      mvk: mvk,
+      vaultId: vaultId,
+      itemId: itemId,
+      sourceSnapshot: sourceSnapshot,
     );
     _checkAccess();
-    return 'wb2_${base64Url.encode(mac.bytes).replaceAll('=', '')}';
-  }
-
-  Map<String, dynamic> _validateLegacyRecord(
-    Map<String, dynamic> record,
-    String itemType,
-    String secretType,
-  ) {
-    final fields = record['fields'];
-    if (record['schema'] != _legacySchema ||
-        record['category'] != itemType ||
-        record['item_id'] is! String ||
-        (record['item_id'] as String).isEmpty ||
-        fields is! Map<String, dynamic> ||
-        fields['secret_type'] != secretType ||
-        fields[secretType] is! String ||
-        (fields[secretType] as String).trim().isEmpty ||
-        record['warningConfirmed'] != true) {
-      throw const FormatException('Unsupported older wallet backup');
-    }
-    for (final other in _secretTypeForItem.values) {
-      if (other != secretType &&
-          fields[other] is String &&
-          (fields[other] as String).isNotEmpty) {
-        throw const FormatException('Ambiguous older wallet backup');
-      }
-    }
-    return record;
+    return id;
   }
 
   Future<String> _wrap(Map<String, dynamic> payload) async {
@@ -198,10 +217,10 @@ class WalletBackupV2Preparation {
           await export.readItemSource(itemId: itemId, ciphertextChars: chars);
       _checkAccess();
       if (source.sourceMetadata['item_type'] != itemType ||
-          !RegExp(r'^[A-Za-z0-9_-]{43}$').hasMatch(source.sourceSnapshot)) {
+          !_sourceSnapshotPattern.hasMatch(source.sourceSnapshot)) {
         throw const FormatException('Older wallet backup source changed');
       }
-      final legacyRecord = _validateLegacyRecord(
+      final legacyRecord = _validatedLegacyBackup(
           await legacyCodec.decodeLegacyItem(source.ciphertext),
           itemType as String,
           secretType);
@@ -276,5 +295,156 @@ class WalletBackupV2Preparation {
     }
     return WalletBackupV2PreparationResult(
         inspected: inspected, created: created, verified: verified);
+  }
+}
+
+class WalletBackupV2Summary {
+  final String recordId;
+  final String secretType;
+
+  const WalletBackupV2Summary({
+    required this.recordId,
+    required this.secretType,
+  });
+}
+
+class WalletBackupV2RevealedSecret {
+  final String recordId;
+  final String secretType;
+  final String title;
+  final String value;
+
+  const WalletBackupV2RevealedSecret({
+    required this.recordId,
+    required this.secretType,
+    required this.title,
+    required this.value,
+  });
+}
+
+/// Read one MVK-encrypted copy only after a fresh owner check. The server
+/// returns ciphertext; this reader verifies the payload schema and keyed ID
+/// before returning a single secret for an explicit local reveal.
+class WalletBackupV2Reader {
+  final SecretKey mvk;
+  final String vaultId;
+  final WalletBackupV2Get get;
+  final Future<void> Function() verifyOwner;
+  final bool Function() accessIsCurrent;
+
+  const WalletBackupV2Reader({
+    required this.mvk,
+    required this.vaultId,
+    required this.get,
+    required this.verifyOwner,
+    required this.accessIsCurrent,
+  });
+
+  void _checkAccess() {
+    if (vaultId.isEmpty || !accessIsCurrent()) {
+      throw StateError('Wallet backup access changed');
+    }
+  }
+
+  Future<List<WalletBackupV2Summary>> listBackups() async {
+    _checkAccess();
+    final response = await get('/vault/wallet-backup-v2');
+    _checkAccess();
+    final rows = response['backups'];
+    if (rows is! List || rows.length > 5000) {
+      throw const FormatException('Invalid wallet backup list');
+    }
+    final seen = <String>{};
+    final result = <WalletBackupV2Summary>[];
+    for (final row in rows) {
+      if (row is! Map<String, dynamic>) {
+        throw const FormatException('Invalid wallet backup list');
+      }
+      final id = row['backup_record_id'];
+      final type = row['secret_type'];
+      if (id is! String || !_backupRecordIdPattern.hasMatch(id) ||
+          !seen.add(id) || type is! String ||
+          !_secretTypeForItem.containsValue(type) ||
+          row['envelope_version'] != _envelopeVersion) {
+        throw const FormatException('Invalid wallet backup list');
+      }
+      result.add(WalletBackupV2Summary(recordId: id, secretType: type));
+    }
+    _checkAccess();
+    return List<WalletBackupV2Summary>.unmodifiable(result);
+  }
+
+  Future<WalletBackupV2RevealedSecret> revealOne(String recordId) async {
+    _checkAccess();
+    if (!_backupRecordIdPattern.hasMatch(recordId)) {
+      throw const FormatException('Invalid wallet backup ID');
+    }
+    await verifyOwner();
+    _checkAccess();
+    final row = await get('/vault/wallet-backup-v2/$recordId');
+    _checkAccess();
+    final type = row['secret_type'];
+    final encoded = row['payload_ciphertext'];
+    if (row['backup_record_id'] != recordId ||
+        type is! String || !_secretTypeForItem.containsValue(type) ||
+        row['envelope_version'] != _envelopeVersion ||
+        encoded is! String || encoded.isEmpty ||
+        encoded.length > _maxBackupCiphertextChars ||
+        !RegExp(r'^[A-Za-z0-9_-]+$').hasMatch(encoded)) {
+      throw const FormatException('Invalid wallet backup readback');
+    }
+    late final Map<String, dynamic> payload;
+    try {
+      final envelope = base64Url.decode(base64Url.normalize(encoded));
+      final key = await VaultKeyHierarchy(mvk).walletBackupWrapKey();
+      final plaintext = await aesGcmUnwrap(key, Uint8List.fromList(envelope));
+      try {
+        final decoded = jsonDecode(utf8.decode(plaintext));
+        if (decoded is! Map<String, dynamic>) {
+          throw const FormatException('Invalid wallet backup readback');
+        }
+        payload = decoded;
+      } finally {
+        plaintext.fillRange(0, plaintext.length, 0);
+      }
+    } catch (_) {
+      throw const FormatException('Invalid wallet backup readback');
+    }
+    _checkAccess();
+    final itemId = payload['source_item_id'];
+    final snapshot = payload['source_snapshot'];
+    final legacy = payload['legacy_record'];
+    final category = _secretTypeForItem.entries
+        .where((entry) => entry.value == type)
+        .single.key;
+    if (payload['schema'] != _backupSchema ||
+        payload['backup_record_id'] != recordId ||
+        payload['secret_type'] != type ||
+        itemId is! int || itemId <= 0 ||
+        snapshot is! String || !_sourceSnapshotPattern.hasMatch(snapshot) ||
+        legacy is! Map<String, dynamic>) {
+      throw const FormatException('Invalid wallet backup readback');
+    }
+    _validatedLegacyBackup(legacy, category, type);
+    final expectedId = await _walletBackupRecordId(
+      mvk: mvk,
+      vaultId: vaultId,
+      itemId: itemId,
+      sourceSnapshot: snapshot,
+    );
+    _checkAccess();
+    if (expectedId != recordId) {
+      throw const FormatException('Wallet backup identity mismatch');
+    }
+    final title = legacy['title'];
+    final value = (legacy['fields'] as Map<String, dynamic>)[type] as String;
+    return WalletBackupV2RevealedSecret(
+      recordId: recordId,
+      secretType: type,
+      title: title is String && title.trim().isNotEmpty
+          ? title.trim()
+          : 'Saved wallet secret',
+      value: value,
+    );
   }
 }
