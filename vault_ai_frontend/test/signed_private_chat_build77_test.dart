@@ -11,6 +11,9 @@ void main() {
       .encode(<int>[4, (bits >> 8) & 255, bits & 255,
         ...List<int>.filled(48, 7)])
       .replaceAll('=', '');
+  String signedPartialToken(int bits) => base64Url
+      .encode(<int>[3, bits, ...List<int>.filled(48, 7)])
+      .replaceAll('=', '');
 
   test('chat offer is off until complete local readers are integrated', () {
     expect(kSignedPrivateChatClientEnabled, isFalse);
@@ -39,6 +42,65 @@ void main() {
         isFalse);
   });
 
+  test('requested chat may defer only for a signed partial file offer', () {
+    final incomplete = <String, dynamic>{
+      'session_token': signedPartialToken(1),
+      'pin_free_read_offers_signed': true,
+      'pin_free_private_chat_signed': false,
+      'pin_free_legacy_item_read': true,
+      'pin_free_legacy_file_list': false,
+      'pin_free_legacy_file_download': false,
+    };
+    expect(signedOfferTokenMatches(incomplete,
+        requirePrivateChatOffer: true), isFalse);
+    expect(signedOfferTokenMatches(incomplete,
+        requirePrivateChatOffer: true,
+        allowDeferredPrivateChatOffer: true), isTrue);
+    expect(signedPrivateChatOfferedForToken(
+        incomplete['session_token'] as String), isFalse);
+
+    final listedButNotDownloadable = <String, dynamic>{
+      ...incomplete,
+      'session_token': signedPartialToken(3),
+      'pin_free_legacy_file_list': true,
+    };
+    expect(signedOfferTokenMatches(listedButNotDownloadable,
+        requirePrivateChatOffer: true,
+        allowDeferredPrivateChatOffer: true), isTrue);
+
+    final fullyReadyWithoutChat = <String, dynamic>{
+      ...incomplete,
+      'session_token': signedPartialToken(7),
+      'pin_free_legacy_file_list': true,
+      'pin_free_legacy_file_download': true,
+    };
+    expect(signedOfferTokenMatches(fullyReadyWithoutChat,
+        requirePrivateChatOffer: true,
+        allowDeferredPrivateChatOffer: true), isFalse);
+    expect(signedOfferTokenMatches({
+      ...incomplete,
+      'pin_free_private_chat_signed': null,
+    }, requirePrivateChatOffer: true,
+        allowDeferredPrivateChatOffer: true), isFalse);
+    expect(signedOfferTokenMatches({
+      ...incomplete,
+      'session_token': signedPartialToken(0),
+      'pin_free_legacy_item_read': false,
+    }, requirePrivateChatOffer: true,
+        allowDeferredPrivateChatOffer: true), isFalse);
+  });
+
+  test('strict transport rejects raw PIN from a deferred-chat session', () {
+    if (!kPrivateOnlyTransportRejectPin) return;
+    final token = signedPartialToken(1);
+    expect(signedPrivateChatOfferedForToken(token), isFalse);
+    expect(() => assertOutboundPinFreeRequest(
+      Uri.parse('https://synthetic.example/chat'),
+      <String, String>{'Authorization': 'Bearer $token'},
+      body: '{"pin":"synthetic-marker"}',
+    ), throwsStateError);
+  });
+
   test('issued chat offer fences only replaced PIN routes before transport',
       () async {
     final token = signedChatToken();
@@ -58,8 +120,9 @@ void main() {
         throwsStateError,
       );
     }
-    assertOfferedReadPinFreeRequest(
-      Uri.parse('https://synthetic.example/chat'), headers, body: '{}');
+    expect(() => assertOfferedReadPinFreeRequest(
+      Uri.parse('https://synthetic.example/chat'), headers, body: '{}',
+    ), throwsStateError);
     assertOfferedReadPinFreeRequest(
       Uri.parse('https://synthetic.example/update-secure-item'), headers,
       body: '{"pin":"synthetic-marker"}');

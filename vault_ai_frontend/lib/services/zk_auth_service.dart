@@ -157,6 +157,7 @@ bool signedOfferTokenMatches(
   bool requireFileCreateOffer = false,
   bool requireFileMutationOffer = false,
   bool requirePrivateChatOffer = false,
+  bool allowDeferredPrivateChatOffer = false,
   bool requirePasswordAnalysisOffer = false,
   bool requireBeneficiaryOffer = false,
   bool requireAuthDeviceOffer = false,
@@ -175,12 +176,21 @@ bool signedOfferTokenMatches(
       response['pin_free_file_mutation_signed'] != true) return false;
   if (!requireFileMutationOffer &&
       response['pin_free_file_mutation_signed'] == true) return false;
-  if (requirePrivateChatOffer &&
-      response['pin_free_private_chat_signed'] != true) {
+  final chatOffered = response['pin_free_private_chat_signed'] == true;
+  if (requirePrivateChatOffer && !chatOffered &&
+      !(allowDeferredPrivateChatOffer &&
+          response['pin_free_private_chat_signed'] == false &&
+          response['pin_free_legacy_item_read'] == true &&
+          response['pin_free_legacy_file_list'] is bool &&
+          response['pin_free_legacy_file_download'] is bool &&
+          (response['pin_free_legacy_file_list'] == false ||
+              response['pin_free_legacy_file_download'] == false))) {
+    // A requested private-chat offer may be deferred only while the owner's
+    // older file metadata still fails the complete file-readiness check.
+    // Its signed bit stays absent until the owner repairs those labels.
     return false;
   }
-  if (!requirePrivateChatOffer &&
-      response['pin_free_private_chat_signed'] == true) {
+  if (!requirePrivateChatOffer && chatOffered) {
     return false;
   }
   if (requirePasswordAnalysisOffer &&
@@ -240,7 +250,7 @@ bool signedOfferTokenMatches(
         (requireMemoryOffer && response['pin_free_memory_v2'] == true
             ? 1024
             : 0) |
-        (requirePrivateChatOffer ? 512 : 0);
+        (chatOffered ? 512 : 0);
     if ((expected & 4) != 0 && (expected & 2) == 0) return false;
     if (expected > 255) {
       if ((expected & 512) != 0 && (expected & 7) != 7) return false;
@@ -1116,6 +1126,7 @@ class ZkAuthService {
           requireFileCreateOffer: kSignedFileCreateClientEnabled,
           requireFileMutationOffer: kSignedFileMutationClientEnabled,
           requirePrivateChatOffer: kSignedPrivateChatClientEnabled,
+          allowDeferredPrivateChatOffer: kSignedPrivateChatClientEnabled,
           requirePasswordAnalysisOffer: kSignedPasswordAnalysisClientEnabled,
           requireBeneficiaryOffer: kSignedBeneficiaryClientEnabled,
           requireAuthDeviceOffer: kSignedAuthDeviceClientEnabled,

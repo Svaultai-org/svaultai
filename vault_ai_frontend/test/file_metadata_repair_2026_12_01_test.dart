@@ -151,4 +151,27 @@ void main() {
       'migration-next', 'migration-status', 'offer-refresh',
     ]);
   });
+
+  test('completed repair rechecks offers after another device repaired labels',
+      () async {
+    var refreshed = false;
+    final result = await runMetadataMigrationBestEffort(
+      mvk: SecretKey(Uint8List(32)),
+      sessionToken: 'synthetic-session',
+      proofProvider: () async => 'synthetic-proof',
+      post: (path, body, {bearerToken}) async {
+        if (path.endsWith('/repair-next')) return {'rows': []};
+        expect(path, '/vault/metadata-migration/next-batch');
+        return {'table': '', 'rows': []};
+      },
+      get: (path, {bearerToken}) async => {'completed_at': null},
+      afterFileRepair: (repair) async {
+        expect(repair.completed, isTrue);
+        expect(repair.rowsApplied, 0);
+        refreshed = true;
+      },
+    );
+    expect(result.error, isNull);
+    expect(refreshed, isTrue);
+  });
 }

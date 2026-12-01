@@ -425,7 +425,10 @@ Future<MigrationRunResult> runMetadataMigrationBestEffort({
     // endpoint is absent during a rolling server/client deployment.
     final repair = await client.repairFileLabelsOnce();
     final result = await client.runOnce();
-    if (repair.completed && repair.rowsApplied > 0 && afterFileRepair != null) {
+    // A second device may have repaired the labels after this session's
+    // partial offer was issued. Recheck readiness even when this pass applied
+    // no rows; the caller skips the refresh if its token already has file bits.
+    if (repair.completed && afterFileRepair != null) {
       await afterFileRepair(repair);
     }
     return result;
