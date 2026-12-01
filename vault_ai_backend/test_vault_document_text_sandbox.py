@@ -1,10 +1,12 @@
 import io
+import zipfile
 
 import openpyxl
 import pymupdf
 
 from vault_document_text_sandbox import (
     MAX_EXTRACTED_CHARS, MAX_SOURCE_BYTES, extract_text_bounded,
+    index_archive_bounded,
 )
 
 
@@ -31,3 +33,13 @@ def test_large_source_and_large_plain_text_skip_derivatives():
 
 def test_malformed_compressed_document_fails_without_crashing_upload():
     assert extract_text_bounded("bad.pdf", b"not a pdf") is None
+
+
+def test_archive_indexing_runs_in_bounded_worker():
+    output = io.BytesIO()
+    with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("note.txt", "synthetic archive note")
+    report = index_archive_bounded("archive.zip", output.getvalue())
+    assert report is not None and report["ok"]
+    assert "synthetic archive note" in report["aggregated_text"]
+    assert index_archive_bounded("huge.zip", b"x" * (MAX_SOURCE_BYTES + 1)) is None

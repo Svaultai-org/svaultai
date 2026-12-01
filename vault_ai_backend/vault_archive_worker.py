@@ -149,10 +149,9 @@ def _process_one_archive_job(
     report: Optional[dict] = None
     try:
         try:
-            report = ai.index_archive(
-                plaintext_bytes,
-                file_name=file_name,
-                content_type=content_type,
+            from vault_document_text_sandbox import index_archive_bounded
+            report = index_archive_bounded(
+                file_name, plaintext_bytes, content_type,
             )
         except ai.ArchiveIndexingError as exc:
             va.mark_file_analysis_failed(

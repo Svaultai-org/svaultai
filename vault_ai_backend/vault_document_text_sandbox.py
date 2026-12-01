@@ -12,6 +12,7 @@ MAX_SOURCE_BYTES = 16 * 1024 * 1024
 MAX_EXTRACTED_CHARS = 4 * 1024 * 1024
 EXTRACTION_TIMEOUT_SECONDS = 10
 WORKER_MEMORY_BYTES = 512 * 1024 * 1024
+MAX_ARCHIVE_REPORT_BYTES = 8 * 1024 * 1024
 
 def _parse_document(file_name: str, file_bytes: bytes) -> str | None:
     lower = file_name.lower()
@@ -81,7 +82,10 @@ def _parse_document(file_name: str, file_bytes: bytes) -> str | None:
     return None
 
 
-def _worker(connection, file_name: str, file_bytes: bytes) -> None:
+def _worker(
+    connection, mode: str, file_name: str, file_bytes: bytes,
+    content_type: str | None,
+) -> None:
     try:
         import resource
 
@@ -106,17 +110,59 @@ def _worker(connection, file_name: str, file_bytes: bytes) -> None:
             connection.close()
             return
     try:
-        text = _parse_document(file_name, file_bytes)
-        if text is not None and (
-            len(text) > MAX_EXTRACTED_CHARS
-            or len(text.encode("utf-8")) > MAX_EXTRACTED_CHARS
-        ):
-            text = None
-        connection.send(text)
+        if mode == "archive":
+            from vault_archive_indexing import index_archive
+
+            result = index_archive(
+                file_bytes, file_name=file_name, content_type=content_type,
+            )
+            if len(json.dumps(result).encode("utf-8")) > MAX_ARCHIVE_REPORT_BYTES:
+                result = None
+        else:
+            result = _parse_document(file_name, file_bytes)
+            if result is not None and (
+                len(result) > MAX_EXTRACTED_CHARS
+                or len(result.encode("utf-8")) > MAX_EXTRACTED_CHARS
+            ):
+                result = None
+        connection.send(result)
     except BaseException:
         connection.send(None)
     finally:
         connection.close()
+
+
+def _run_untrusted(
+    mode: str, file_name: str, file_bytes: bytes,
+    content_type: str | None = None,
+) -> object:
+    context = multiprocessing.get_context("spawn")
+    parent, child = context.Pipe(duplex=False)
+    process = context.Process(
+        target=_worker,
+        args=(child, mode, file_name, file_bytes, content_type),
+    )
+    process.daemon = True
+    started = False
+    try:
+        process.start()
+        started = True
+        child.close()
+        if not parent.poll(EXTRACTION_TIMEOUT_SECONDS):
+            return None
+        return parent.recv()
+    except (AssertionError, EOFError, OSError, RuntimeError):
+        return None
+    finally:
+        if started:
+            if process.is_alive():
+                process.terminate()
+            process.join(timeout=1)
+            if process.is_alive():
+                process.kill()
+                process.join(timeout=1)
+        parent.close()
+        child.close()
 
 
 def extract_text_bounded(file_name: str, file_bytes: bytes) -> str | None:
@@ -137,29 +183,15 @@ def extract_text_bounded(file_name: str, file_bytes: bytes) -> str | None:
         return decoded.strip()
     if not lower.endswith((".pdf", ".docx", ".xlsx")):
         return None
+    text = _run_untrusted("document", file_name, file_bytes)
+    return text if isinstance(text, str) and len(text.encode("utf-8")) <= MAX_EXTRACTED_CHARS else None
 
-    context = multiprocessing.get_context("spawn")
-    parent, child = context.Pipe(duplex=False)
-    process = context.Process(target=_worker, args=(child, file_name, file_bytes))
-    process.daemon = True
-    started = False
-    try:
-        process.start()
-        started = True
-        child.close()
-        if not parent.poll(EXTRACTION_TIMEOUT_SECONDS):
-            return None
-        text = parent.recv()
-        return text if isinstance(text, str) and len(text) <= MAX_EXTRACTED_CHARS else None
-    except (EOFError, OSError, RuntimeError):
+
+def index_archive_bounded(
+    file_name: str, file_bytes: bytes, content_type: str | None = None,
+) -> dict | None:
+    """Run archive indexing outside the request process under the same caps."""
+    if len(file_bytes) > MAX_SOURCE_BYTES:
         return None
-    finally:
-        if started:
-            if process.is_alive():
-                process.terminate()
-            process.join(timeout=1)
-            if process.is_alive():
-                process.kill()
-                process.join(timeout=1)
-        parent.close()
-        child.close()
+    report = _run_untrusted("archive", file_name, file_bytes, content_type)
+    return report if isinstance(report, dict) else None
