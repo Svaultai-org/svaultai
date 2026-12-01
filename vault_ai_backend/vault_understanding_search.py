@@ -1166,11 +1166,12 @@ def format_search_reply(
         )
 
     def _embedding_pending_note() -> str:
-        return (
-            f"{pending_emb} file"
-            f"{'s' if pending_emb != 1 else ''} "
+        state = (
             "still being indexed for semantic search."
+            if semantic_available
+            else "awaiting semantic indexing."
         )
+        return f"{pending_emb} file{'s' if pending_emb != 1 else ''} {state}"
 
     def _semantic_unavailable_note() -> str:
         return (

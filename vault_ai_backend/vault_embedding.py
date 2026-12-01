@@ -196,30 +196,13 @@ def generate_embedding(
 def _default_engine(text: str) -> list[float]:
 
 
-    from vault_ai_analysis_consent import trusted_cloud_analysis_consented
-    if not trusted_cloud_analysis_consented("file"):
-        raise EmbeddingError("cloud_analysis_consent_required")
-    try:
-        from openai import OpenAI                
-    except Exception as exc:
-        raise EmbeddingError(
-            f"openai SDK unavailable: {exc}"
-        ) from exc
-    api_key = os.environ.get("OPENAI_API_KEY", "").strip()
-    if not api_key:
-        raise EmbeddingError("OPENAI_API_KEY not set")
-    client = OpenAI(api_key=api_key)
-    trimmed = text[:MAX_INPUT_CHARS]
-    try:
-        from vault_config import ai as _ai_cfg
-        _model = _ai_cfg().embedding_model
-    except Exception:
-        _model = EMBEDDING_MODEL_DEFAULT.split(":", 1)[-1]
-    resp = client.embeddings.create(
-        model=_model,
-        input=trimmed,
-    )
-    return list(resp.data[0].embedding)
+    # A standing per-file opt-in does not identify the exact decrypted
+    # summary, filename, names, or excerpt built for this background job.
+    # Keep the cloud sink closed until an owner-visible exact-packet preview
+    # and one-use approval can be attached to the embedding request. Local
+    # lexical and saved-metadata search does not need this provider call.
+    del text
+    raise EmbeddingError("exact_embedding_approval_required")
 
 
 def hash_safe_input(text: str) -> str:

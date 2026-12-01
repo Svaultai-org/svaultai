@@ -373,7 +373,7 @@ def test_embedding_and_audio_provider_sinks_require_trusted_consent():
         assert asyncio.run(semantic_embedder.embed_text(client, "private")) is None
     assert asyncio.run(brain_embedder.embed_for_brain(client, "private")) is None
     client.embeddings.create.assert_not_awaited()
-    with pytest.raises(embedding.EmbeddingError, match="cloud_analysis_consent_required"):
+    with pytest.raises(embedding.EmbeddingError, match="exact_embedding_approval_required"):
         embedding._default_engine("private")
     with pytest.raises(audio.AudioTranscriptionError, match="cloud_analysis_consent_required"):
         audio._default_engine(b"private audio", "audio/wav", "private.wav")
@@ -402,9 +402,9 @@ def test_background_cloud_jobs_wait_without_claiming_private_file():
         assert vault_embedding_worker.drain_file_embedding(
             vault_id="synthetic-vault", key=b"x" * 32,
         )["processed"] == 0
-    assert claim.call_count == 3
+    assert claim.call_count == 2
     for call, stage in zip(claim.call_args_list, (
-        "audio_transcription", "video_transcription", "file_embedding",
+        "audio_transcription", "video_transcription",
     )):
         assert call.kwargs == {
             "vault_id": "synthetic-vault",

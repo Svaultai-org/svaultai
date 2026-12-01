@@ -33,6 +33,13 @@ def drain_file_embedding(
         return _empty_report()
     from vault_ai_analysis_consent import trusted_file_cloud_analysis_turn
     cloud_engine = ve.uses_default_cloud_embedding_engine()
+    if cloud_engine:
+        # No exact, one-use embedding packet approval is issued by the UI.
+        # Leave queued jobs unclaimed instead of repeatedly failing them or
+        # sending an approximate redaction to the provider. Injected local
+        # engines continue through the normal worker path.
+        return {**_empty_report(),
+                "deferred_reason": "exact_embedding_approval_required"}
 
     succeeded = 0
     failed = 0
