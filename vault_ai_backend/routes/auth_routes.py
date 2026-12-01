@@ -279,6 +279,26 @@ def _login_impl(
             with _login_phase(timings, "kdf"):
                 _do_dummy_derive(payload.pin)
             raise HTTPException(status_code=401, detail=GENERIC_LOGIN_ERROR)
+        # Enforce a pre-existing account lock before checking this PIN. If the
+        # verifier ran first, its success/failure would become an oracle while
+        # the account was meant to be locked.
+        with _login_phase(timings, "db"):
+            cur.execute("SELECT NOW() AS now")
+            now_row = cur.fetchone() or {}
+        now = now_row.get("now")
+        locked_until = row.get("locked_until")
+        if locked_until and now and locked_until > now:
+            retry = max(1, int((locked_until - now).total_seconds()) + 1)
+            raise HTTPException(
+                status_code=423,
+                detail={
+                    "code": "pin_locked",
+                    "message": f"This vault is temporarily locked. Try again in {retry} seconds.",
+                    "locked_until": locked_until.isoformat(),
+                    "reset_in_seconds": retry,
+                },
+                headers={"Retry-After": str(retry)},
+            )
         pin_salt = row["pin_salt"]
         pin_verifier = row["pin_verifier"]
         iterations = int(row.get("kdf_iterations") or KDF_LEGACY_ITERATIONS)
@@ -309,25 +329,6 @@ def _login_impl(
             )
 
         with _login_phase(timings, "db"):
-            cur.execute("SELECT NOW() AS now")
-            now_row = cur.fetchone() or {}
-        now = now_row.get("now")
-        locked_until = row.get("locked_until")
-        if locked_until and now and locked_until > now:
-            retry = max(1, int((locked_until - now).total_seconds()) + 1)
-            raise HTTPException(
-                status_code=423,
-                detail={
-                    "code":          "pin_locked",
-                    "message":       f"This vault is temporarily locked. Try again in {retry} seconds.",
-                    "locked_until":  locked_until.isoformat(),
-                    "reset_in_seconds": retry,
-                },
-                headers={"Retry-After": str(retry)},
-            )
-
-
-        with _login_phase(timings, "db"):
             cur.execute(
                 """
                 UPDATE vaults
@@ -337,9 +338,19 @@ def _login_impl(
                     last_vault_unlock_at = NOW(),
                     last_any_activity_at = NOW()
                 WHERE vault_id = %s
+                  AND (locked_until IS NULL OR locked_until <= NOW())
+                RETURNING vault_id
                 """,
                 (vault_id,),
             )
+            if cur.fetchone() is None:
+                conn.rollback()
+                raise HTTPException(
+                    status_code=423,
+                    detail={"code": "pin_locked",
+                            "message": "This vault is temporarily locked."},
+                    headers={"Retry-After": "60"},
+                )
             conn.commit()
     except HTTPException:
         raise

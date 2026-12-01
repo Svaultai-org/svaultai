@@ -185,6 +185,7 @@ class LegacyConnection:
         self.statements = []
         self.commits = 0
         self.closed = False
+        self.update_returns_row = True
 
     def cursor(self, **kwargs):
         return self
@@ -193,7 +194,11 @@ class LegacyConnection:
         self.statements.append(" ".join(sql.lower().split()))
 
     def fetchone(self):
-        return {"now": self.now} if self.statements[-1].startswith("select now()") else self.row
+        if self.statements[-1].startswith("select now()"):
+            return {"now": self.now}
+        if self.statements[-1].startswith("update") and not self.update_returns_row:
+            return None
+        return self.row
 
     def commit(self):
         self.commits += 1
@@ -227,18 +232,26 @@ def legacy_fixture(monkeypatch, *, correct, locked=False):
 
 
 @pytest.mark.parametrize("locked", [False, True])
-def test_wrong_legacy_pin_does_not_change_global_vault_lock_or_reveal_lock(monkeypatch, locked):
+def test_wrong_legacy_pin_never_changes_existing_lock(monkeypatch, locked):
     routes, payload, connection = legacy_fixture(monkeypatch, correct=False, locked=locked)
+    if locked:
+        monkeypatch.setattr(routes, "derive_key", lambda *a, **k: pytest.fail(
+            "a locked vault must reject before PIN derivation"))
     with pytest.raises(HTTPException) as caught:
         routes.login(payload, request())
-    assert caught.value.status_code == 401
-    assert caught.value.detail == routes.GENERIC_LOGIN_ERROR
+    assert caught.value.status_code == (423 if locked else 401)
+    if locked:
+        assert caught.value.detail["code"] == "pin_locked"
+    else:
+        assert caught.value.detail == routes.GENERIC_LOGIN_ERROR
     assert not any(sql.startswith("update") for sql in connection.statements)
     assert connection.commits == 0 and connection.closed
 
 
 def test_verified_legacy_pin_preserves_existing_lock_with_retry_after(monkeypatch):
     routes, payload, connection = legacy_fixture(monkeypatch, correct=True, locked=True)
+    monkeypatch.setattr(routes, "derive_key", lambda *a, **k: pytest.fail(
+        "a locked vault must reject before PIN derivation"))
     with pytest.raises(HTTPException) as caught:
         routes.login(payload, request())
     error = caught.value
@@ -248,6 +261,18 @@ def test_verified_legacy_pin_preserves_existing_lock_with_retry_after(monkeypatc
     assert error.headers["Retry-After"] == "60"
     assert "60 seconds" in error.detail["message"]
     assert not any(sql.startswith("update") for sql in connection.statements)
+    assert connection.commits == 0 and connection.closed
+
+
+def test_lock_racing_successful_legacy_pin_blocks_session(monkeypatch):
+    routes, payload, connection = legacy_fixture(monkeypatch, correct=True)
+    connection.update_returns_row = False
+    with pytest.raises(HTTPException) as caught:
+        routes.login(payload, request())
+    assert caught.value.status_code == 423
+    assert "locked_until is null or locked_until <= now()" in (
+        connection.statements[-1]
+    )
     assert connection.commits == 0 and connection.closed
 
 
