@@ -388,6 +388,28 @@ def test_integrated_middleware_order_keeps_cors_outside_strict_fence():
     assert classes.index(CORSMiddleware) < classes.index(StrictRawPinIngressGate)
 
 
+def test_integrated_body_limit_stays_inside_prebody_pin_fence(monkeypatch):
+    monkeypatch.delenv(FLAG_NAME, raising=False)
+    monkeypatch.delenv(LEGACY_ROUTES_FLAG_NAME, raising=False)
+    monkeypatch.delenv(LEGACY_LOGIN_FLAG_NAME, raising=False)
+    monkeypatch.setattr(main, "MAX_JSON_BODY_BYTES", 8)
+    reads, starts, _ = asyncio.run(_probe(
+        main.app, "POST", "/synthetic-unregistered-route",
+        body_payload=b"synthetic-more-than-eight-bytes",
+    ))
+    assert reads == [True]
+    assert [start["status"] for start in starts] == [413]
+
+    monkeypatch.setenv(FLAG_NAME, "true")
+    reads, starts, body = asyncio.run(_probe(
+        main.app, "POST", "/auth/login",
+        body_payload=b"synthetic-more-than-eight-bytes",
+    ))
+    assert reads == []
+    assert [start["status"] for start in starts] == [426]
+    assert json.loads(body)["detail"]["code"] == "client_upgrade_required"
+
+
 def test_browser_preflight_accepts_strict_client_signal(monkeypatch):
     monkeypatch.setenv(FLAG_NAME, "true")
     reads, starts, _ = asyncio.run(_probe(

@@ -753,30 +753,6 @@ CORS_ALLOWED_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
 from signed_private_chat_prebody_gate import SignedPrivateChatPreBodyGate
 from strict_raw_pin_ingress_gate import StrictRawPinIngressGate
 from signed_offer_prebody_pin_fence import SignedOfferPrebodyPinFence
-
-# Inert for ordinary sessions. Keep CORS outside this gate so a rejected
-# browser request receives the usual response headers without body parsing.
-app.add_middleware(SignedPrivateChatPreBodyGate)
-
-# Default-off strict cutover. CORS remains outside this gate so browsers see
-# the upgrade response; the outer logging/size middleware reads headers only.
-app.add_middleware(StrictRawPinIngressGate)
-
-# The currently deployed signed-offer fence remains active during the
-# opt-in migration and the later strict cutover.
-app.add_middleware(SignedOfferPrebodyPinFence)
-
-app.add_middleware(
-    CORSMiddleware,
-    allow_origin_regex=CORS_ALLOWED_ORIGIN_REGEX,
-    allow_credentials=True,
-    allow_methods=CORS_ALLOWED_METHODS,
-    allow_headers=CORS_ALLOWED_HEADERS,
-    expose_headers=["X-Chat-Request-Id"],
-    max_age=600,
-)
-
-
 from security_headers import (
     SecurityHeadersMiddleware,
     CHAT_PATH_AI_PLANNER_DIRECT,
@@ -788,7 +764,6 @@ from security_headers import (
     CHAT_PATH_STATE_MACHINE_SHOWN,
     CHAT_PATH_STATE_MACHINE_UPDATED,
 )
-app.add_middleware(SecurityHeadersMiddleware)
 
 
 @app.middleware("http")
@@ -939,6 +914,25 @@ async def debug_request_logger(request: Request, call_next):
             )
 
     return response
+
+
+# Starlette runs the last registered middleware first. Keep the request-body
+# limiter inside every body-free PIN fence, then put CORS and security headers
+# outside the fences so an upgrade response is still usable in browsers.
+# Otherwise the limiter reads a PIN body before the strict gate can reject it.
+app.add_middleware(SignedPrivateChatPreBodyGate)
+app.add_middleware(StrictRawPinIngressGate)
+app.add_middleware(SignedOfferPrebodyPinFence)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origin_regex=CORS_ALLOWED_ORIGIN_REGEX,
+    allow_credentials=True,
+    allow_methods=CORS_ALLOWED_METHODS,
+    allow_headers=CORS_ALLOWED_HEADERS,
+    expose_headers=["X-Chat-Request-Id"],
+    max_age=600,
+)
+app.add_middleware(SecurityHeadersMiddleware)
 
 
 def _debug_endpoints_enabled() -> bool:
