@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from fastapi import HTTPException
 
-from rate_limit_backend import get_rate_limit_backend
+from rate_limit_backend import _is_production, get_rate_limit_backend
 
 
 BUCKET = "private_media_provider"
@@ -17,10 +17,20 @@ def enforce_private_media_provider_budget(vault_id: str) -> None:
     if not vault_id:
         raise HTTPException(401, detail="session_required")
     try:
-        decision = get_rate_limit_backend().check_and_increment(
+        backend = get_rate_limit_backend()
+        # A process-local counter is not a vault-wide budget across workers.
+        # Keep the feature unavailable in production until Redis is configured.
+        if _is_production() and backend.backend_name != "redis":
+            raise HTTPException(
+                503, detail="private_media_budget_unavailable",
+                headers={"Retry-After": "2"},
+            )
+        decision = backend.check_and_increment(
             user_id=f"private_media:{vault_id}", bucket=BUCKET,
             limit_per_window=CALLS_PER_HOUR, window_seconds=WINDOW_SECONDS,
         )
+    except HTTPException:
+        raise
     except Exception:
         raise HTTPException(
             503, detail="private_media_budget_unavailable",

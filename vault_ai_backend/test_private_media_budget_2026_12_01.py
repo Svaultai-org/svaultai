@@ -39,3 +39,14 @@ def test_provider_budget_fails_closed_if_redis_is_unavailable():
         with pytest.raises(HTTPException) as exc:
             enforce_private_media_provider_budget("vault-one")
         assert exc.value.status_code == 503
+
+
+def test_production_rejects_process_local_budget(monkeypatch):
+    monkeypatch.setenv("VAULTAI_ENV", "production")
+    backend = InMemoryRateLimitBackend()
+    with patch("vault_private_media_budget.get_rate_limit_backend",
+               return_value=backend):
+        with pytest.raises(HTTPException) as exc:
+            enforce_private_media_provider_budget("vault-one")
+        assert exc.value.status_code == 503
+        assert exc.value.detail == "private_media_budget_unavailable"
