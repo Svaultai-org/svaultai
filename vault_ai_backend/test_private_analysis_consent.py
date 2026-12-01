@@ -373,6 +373,13 @@ def test_embedding_and_audio_provider_sinks_require_trusted_consent():
         assert asyncio.run(semantic_embedder.embed_text(client, "private")) is None
     assert asyncio.run(brain_embedder.embed_for_brain(client, "private")) is None
     client.embeddings.create.assert_not_awaited()
+    with trusted_cloud_analysis_turn(
+        "Send these search results to OpenAI to summarize them."
+    ):
+        assert asyncio.run(brain_embedder.embed_for_brain(
+            client, "PIN=123456 private chunk",
+        )) is None
+    client.embeddings.create.assert_not_awaited()
     assert len(embedding._default_engine(
         "private", key=b"synthetic-vault-key",
     )) == embedding.EMBEDDING_DIM
@@ -561,7 +568,7 @@ def test_audio_job_does_not_claim_cloud_work_after_standing_file_opt_in():
     assert not trusted_cloud_analysis_consented()
 
 
-def test_opaque_legacy_file_embedding_opt_in_and_v2_default_block():
+def test_opaque_legacy_file_embedding_opt_in_still_cannot_send_metadata():
     import semantic_embedder
 
     client = mock.Mock()
@@ -588,7 +595,7 @@ def test_opaque_legacy_file_embedding_opt_in_and_v2_default_block():
         ))
     opaque.assert_not_called()
     assert file_allowed.call_count == 2
-    assert client.embeddings.create.await_count == 2
+    client.embeddings.create.assert_not_awaited()
 
     client.embeddings.create.reset_mock()
     with mock.patch.object(
@@ -604,6 +611,14 @@ def test_opaque_legacy_file_embedding_opt_in_and_v2_default_block():
             client, conn, "owner-vault", "v2-file",
             "file_name", "private name",
         ))
+    client.embeddings.create.assert_not_awaited()
+
+    with trusted_cloud_analysis_turn(
+        "Send these search results to OpenAI to summarize them."
+    ), mock.patch.object(semantic_embedder, "is_enabled", return_value=True):
+        assert asyncio.run(semantic_embedder.embed_text(
+            client, "PIN=123456 private saved name",
+        )) is None
     client.embeddings.create.assert_not_awaited()
 
 
@@ -623,6 +638,16 @@ def test_service_metadata_provider_sinks_wait_for_consent():
     assert asyncio.run(username_policy.infer_policy_via_llm(
         "private service", client,
     )) is None
+    client.chat.completions.create.assert_not_awaited()
+    with trusted_cloud_analysis_turn(
+        "Send this service to OpenAI to analyze it."
+    ):
+        assert service_resolver._llm_classify(
+            "PIN=123456 private service", "en",
+        ) is None
+        assert asyncio.run(username_policy.infer_policy_via_llm(
+            "PIN=123456 private service", client,
+        )) is None
     client.chat.completions.create.assert_not_awaited()
 
 

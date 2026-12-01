@@ -76,20 +76,12 @@ def content_hash(text: str) -> bytes:
 
 
 async def embed_text(openai_client, text: str) -> Optional[list[float]]:
-
-
-    if not is_enabled() or not text:
-        return None
-    # Upload, rename, and saved-item routes can enqueue this without any
-    # instruction to share their metadata with OpenAI. The trusted context
-    # comes from the current chat turn or a durable, owner-bound file choice;
-    # otherwise lexical search remains usable.
-    from vault_ai_analysis_consent import trusted_cloud_analysis_consented
-    if not trusted_cloud_analysis_consented("search"):
-        return None
-    trimmed = text[:MAX_INPUT_CHARS]
-    resp = await openai_client.embeddings.create(model=EMBED_MODEL, input=trimmed)
-    return list(resp.data[0].embedding)
+    # A filename, saved name, or service field is private vault metadata.
+    # Neither a standing file opt-in nor a broad chat command previews this
+    # exact embedding input. Keep the old semantic_index provider path closed;
+    # filename/metadata and file-understanding search remain local.
+    del openai_client, text
+    return None
 
 
 async def upsert_uploaded_file_inline(

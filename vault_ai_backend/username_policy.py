@@ -437,9 +437,12 @@ class PolicyCache:
                 ),
             )
             conn.commit()
-        except Exception:
+        except Exception as exc:
             conn.rollback()
-            logger.exception("[USERNAME-POLICY] cache write failed for %r", key)
+            logger.warning(
+                "[USERNAME-POLICY] cache write failed error_type=%s",
+                type(exc).__name__,
+            )
         finally:
             conn.close()
 
@@ -460,79 +463,14 @@ async def infer_policy_via_llm(
     openai_client: Any,
     model: Optional[str] = None,
 ) -> Optional[dict]:
+    """Keep arbitrary vault service labels out of a secondary provider call.
 
-
-    from vault_ai_analysis_consent import trusted_cloud_analysis_consented
-    if not trusted_cloud_analysis_consented("service"):
-        return None
-    prompt = (
-        "You are a research helper that returns ONLY a strict JSON object "
-        "describing the username rules for a named online service.\n"
-        "\n"
-        "Service: " + (service or "").strip()[:200] + "\n"
-        "\n"
-        "Return EXACTLY this JSON shape and no prose:\n"
-        "{\n"
-        '  "allowed_chars": one of '
-        '"letters_numbers" | "letters_numbers_underscore" | '
-        '"letters_numbers_dot_underscore" | "email",\n'
-        '  "min_length": integer 1-64,\n'
-        '  "max_length": integer 1-64,\n'
-        '  "disallow_symbols": true | false,\n'
-        '  "disallow_underscore": true | false,\n'
-        '  "email_required": true | false,\n'
-        '  "source_url": short URL or null,\n'
-        '  "confidence": "official" | "inferred" | "unknown"\n'
-        "}\n"
-        "\n"
-        "Be conservative. If you do not know the service, return "
-        '"confidence": "unknown" and the strictest letters_numbers shape '
-        "with min=8 max=16."
-    )
-
-    resolved_model = model if model else _default_intent_model()
-    try:
-                                                            
-                                                               
-        if openai_client is not None and hasattr(
-            openai_client, "chat",
-        ):
-            response = await openai_client.chat.completions.create(
-                model=resolved_model,
-                messages=[{"role": "user", "content": prompt}],
-                temperature=0.0,
-                max_tokens=200,
-                response_format={"type": "json_object"},
-            )
-            raw = response.choices[0].message.content or ""
-        else:
-            from vault_ai_provider import chat_complete_with_fallback
-            result = await chat_complete_with_fallback(
-                messages=[{"role": "user", "content": prompt}],
-                model=resolved_model,
-                model_kind="intent",
-                temperature=0.0,
-                max_tokens=200,
-                response_format={"type": "json_object"},
-            )
-            raw = result.content or ""
-    except Exception as exc:
-        logger.warning(
-            "[USERNAME-POLICY] LLM inference failed for %r: %s", service, exc,
-        )
-        return None
-
-    import json
-    try:
-        data = json.loads(raw)
-    except Exception:
-        logger.warning(
-            "[USERNAME-POLICY] LLM returned non-JSON for %r: %r", service, raw[:200],
-        )
-        return None
-    if not isinstance(data, dict):
-        return None
-    return data
+    The cached/official lookup and conservative local policy continue to work.
+    An exact owner-visible packet and one-use approval would be required to
+    restore provider research for a user-entered service field.
+    """
+    del service, openai_client, model
+    return None
 
 
 _web_lookup_hook: Optional[Callable[[str], Awaitable[Optional[dict]]]] = None

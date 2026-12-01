@@ -94,13 +94,16 @@ def test_upsert_vault_item_inline_short_circuits_for_zk_vault() -> None:
 
 
 def test_legacy_vault_still_indexes_via_plaintext_content_hash() -> None:
-    """Non-adopted vaults must keep the plaintext-hash indexing path
-    so the product does not regress for un-migrated users."""
+    """An injected local embedder can still index an opted-in legacy file."""
     import semantic_embedder as se
     conn = _ConnSpy()
     fake_embed = mock.AsyncMock(return_value=[0.1, 0.2])
     with mock.patch("vault_core.is_vault_zk_adopted",
                     return_value=False), \
+         mock.patch(
+             "vault_ai_analysis_consent.file_cloud_analysis_allowed",
+             return_value=True,
+         ), \
          mock.patch("semantic_embedder.is_enabled",
                     return_value=True), \
          mock.patch("semantic_embedder.embed_text", fake_embed):

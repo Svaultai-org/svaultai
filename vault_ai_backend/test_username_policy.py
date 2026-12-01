@@ -6,7 +6,7 @@ import asyncio
 import re
 import string
 import unittest
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 from username_policy import (
     ALLOWED_CHARS_EMAIL,
@@ -213,55 +213,22 @@ class ResolveUsernamePolicyCascadeTests(unittest.TestCase):
 class LlmInferenceSecretsSafetyTests(unittest.TestCase):
 
 
-    def test_llm_prompt_contains_only_the_service_name(self):
-        captured_prompt = {}
-
-        class FakeResponse:
-            class _Choice:
-                class _Message:
-                    content = (
-                        '{"allowed_chars":"letters_numbers",'
-                        '"min_length":8,"max_length":16,'
-                        '"disallow_symbols":true,"disallow_underscore":true,'
-                        '"email_required":false,'
-                        '"source_url":null,"confidence":"unknown"}'
-                    )
-                message = _Message()
-            choices = [_Choice()]
-
-        async def fake_create(**kwargs):
-            captured_prompt["messages"] = kwargs.get("messages")
-            return FakeResponse()
-
+    def test_service_label_is_never_sent_to_provider(self):
         class FakeOpenAI:
-            class chat:
-                class completions:
-                    create = staticmethod(fake_create)
-
-                                                                     
-        SERVICE = "BNB Bank"
-        FORBIDDEN = [
-            "PIN=981273",
-            "password=Hunter2!@#",
-            "session_jwt=ey.fake.token",
-            "encrypted_blob=ZmFrZWJsb2I=",
-            "user_id=descope_user_abc",
-        ]
-
+            chat = Mock()
+            chat.completions.create = AsyncMock(
+                side_effect=AssertionError("service label reached provider"),
+            )
         from vault_ai_analysis_consent import trusted_cloud_analysis_turn
         with trusted_cloud_analysis_turn(
             "Send this service to OpenAI to analyze it."
         ):
-            result = _run(infer_policy_via_llm(SERVICE, FakeOpenAI()))
-        self.assertIsNotNone(result)
-        messages = captured_prompt["messages"]
-        joined = " ".join(m.get("content", "") for m in messages)
-                                                              
-        self.assertIn(SERVICE, joined)
-        for forbidden in FORBIDDEN:
-            self.assertNotIn(forbidden, joined)
-                                                                  
-        self.assertNotRegex(joined, r"(?i)(pin|password|jwt|token)\s*=")
+            result = _run(infer_policy_via_llm(
+                "BNB Bank PIN=981273 password=Hunter2!@#",
+                FakeOpenAI(),
+            ))
+        self.assertIsNone(result)
+        FakeOpenAI.chat.completions.create.assert_not_awaited()
 
 
 class FormatPolicyNoteTests(unittest.TestCase):

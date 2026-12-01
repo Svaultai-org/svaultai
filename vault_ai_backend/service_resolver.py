@@ -93,8 +93,8 @@ def _cache_get(service_name: str, locale: str) -> Optional[str]:
         return cat
     except Exception as e:
         logger.warning(
-            "service_resolver._cache_get failed service=%s locale=%s: %s",
-            service_name, locale, e,
+            "service_resolver._cache_get failed error_type=%s",
+            type(e).__name__,
         )
         return None
 
@@ -128,8 +128,8 @@ def _cache_put(
             _INPROC_CACHE[(service_name, locale)] = category
     except Exception as e:
         logger.warning(
-            "service_resolver._cache_put failed service=%s locale=%s: %s",
-            service_name, locale, e,
+            "service_resolver._cache_put failed error_type=%s",
+            type(e).__name__,
         )
 
 
@@ -147,34 +147,11 @@ def _parse_llm_output(raw: Optional[str]) -> Optional[str]:
 
 
 def _llm_classify(service_name: str, locale: str) -> Optional[str]:
-
-
-    from vault_ai_analysis_consent import trusted_cloud_analysis_consented
-    if not trusted_cloud_analysis_consented("service"):
-        return None
-    try:
-                                                          
-                                                              
-        from vault_ai_provider import get_chat_client_sync
-        client = get_chat_client_sync()
-        resp = client.chat.completions.create(
-            model=_resolver_model(),
-            messages=[
-                {"role": "system", "content": _SYSTEM_PROMPT},
-                {"role": "user",
-                 "content": f"Service: {service_name}\nLocale: {locale}"},
-            ],
-            temperature=0,
-            max_tokens=6,
-        )
-        raw = resp.choices[0].message.content if resp.choices else None
-        return _parse_llm_output(raw)
-    except Exception as e:
-        logger.warning(
-            "service_resolver._llm_classify failed service=%s: %s",
-            service_name, e,
-        )
-        return None
+    # User-entered service labels can contain account identifiers or secrets.
+    # There is no exact owner preview for this secondary provider request.
+    # Classification remains available from cached/local metadata.
+    del service_name, locale
+    return None
 
 
 def resolve_service_category(
@@ -210,7 +187,10 @@ def resolve_service_category(
             return None
         return result
     except Exception as e:
-        logger.warning("resolve_service_category failed: %s", e)
+        logger.warning(
+            "resolve_service_category failed error_type=%s",
+            type(e).__name__,
+        )
         return None
 
 
