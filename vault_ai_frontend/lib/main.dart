@@ -6049,6 +6049,18 @@ Future<void> _prepareOlderMemoriesOnDemand({
       if (token == null || !source.stillCurrent()) {
         throw StateError('Vault session changed');
       }
+      final activeInventory = await VaultAIClient(baseUrl: backendBaseUrl)
+          .listZkMemories(authToken: token, limit: 0);
+      if (!source.stillCurrent()) throw StateError('Vault session changed');
+      final verifiedSnapshots = <int, String>{};
+      for (final row in activeInventory['items'] as List? ?? const []) {
+        if (row is Map && row['owner_verified'] == true &&
+            row['legacy_memory_id'] is int &&
+            row['source_snapshot'] is String) {
+          verifiedSnapshots[row['legacy_memory_id'] as int] =
+              row['source_snapshot'] as String;
+        }
+      }
       await memory_prep.LegacyMemoryV2Preparation(
         export: source.export,
         codec: source.codec,
@@ -6078,7 +6090,10 @@ Future<void> _prepareOlderMemoriesOnDemand({
           if (!source.stillCurrent()) throw StateError('Vault session changed');
           return reply;
         },
-      ).prepare(maxRecords: 5000);
+      ).prepare(
+        maxRecords: 5000,
+        existingVerifiedSnapshots: verifiedSnapshots,
+      );
     } finally {
       source.close();
     }

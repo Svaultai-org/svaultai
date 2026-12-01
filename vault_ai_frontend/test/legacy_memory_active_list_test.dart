@@ -64,6 +64,7 @@ void main() {
               'memory_record_id': 'memory-migrated-42',
               'source_snapshot': List<String>.filled(43, 'S').join(),
               'memory_type': 'note',
+              'owner_verified': true,
               'payload_ciphertext': first,
             }],
             'unavailable_count': 19,
@@ -78,6 +79,7 @@ void main() {
             'memory_record_id': 'memory-migrated-62',
             'source_snapshot': List<String>.filled(43, 'T').join(),
             'memory_type': 'note',
+            'owner_verified': false,
             'payload_ciphertext': second,
           }],
           'unavailable_count': 0,
@@ -96,6 +98,8 @@ void main() {
       'native-1', 'memory-migrated-42', 'memory-migrated-62',
     ]);
     expect((inventory['items'] as List)[1]['legacy_memory_id'], 42);
+    expect((inventory['items'] as List)[1]['owner_verified'], true);
+    expect((inventory['items'] as List)[2].containsKey('owner_verified'), false);
     expect((inventory['items'] as List)[2]['source_snapshot'],
         List<String>.filled(43, 'T').join());
   }, skip: !kEnableLegacyMemoryV2ActiveRead);

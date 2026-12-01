@@ -45,7 +45,10 @@ class LegacyMemoryV2Preparation {
     if (!accessIsCurrent()) throw StateError('Vault session changed');
   }
 
-  Future<int> prepare({int maxRecords = 5000}) async {
+  Future<int> prepare({
+    int maxRecords = 5000,
+    Map<int, String> existingVerifiedSnapshots = const <int, String>{},
+  }) async {
     _requireAccess();
     final inventory = await export.listMemoriesBounded(maxRecords: maxRecords);
     _requireAccess();
@@ -73,6 +76,12 @@ class LegacyMemoryV2Preparation {
       if (source.sourceMetadata['memory_type'] != type ||
           !RegExp(r'^[A-Za-z0-9_-]{43}$').hasMatch(source.sourceSnapshot)) {
         throw const FormatException('Older Memory source changed');
+      }
+      // The active reader has already decrypted and verified this exact
+      // owner-protected copy. A fresh stage is forbidden after an owner edit;
+      // leave that edit intact and prepare only missing rows.
+      if (existingVerifiedSnapshots[id] == source.sourceSnapshot) {
+        continue;
       }
       final plaintext = await codec.decodeLegacyString(source.ciphertext);
       _requireAccess();

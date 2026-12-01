@@ -78,6 +78,67 @@ def test_active_memory_header_allowed_for_browser_preflight():
     assert "X-SVaultAI-Memory-Active-Copy" in ast.literal_eval(allowed)
 
 
+@pytest.mark.parametrize("owner_edited", [False, True])
+def test_stage_reuses_confirmed_copy_but_refuses_owner_edit(monkeypatch, owner_edited):
+    """A later stage cannot silently claim the owner's dual-write as its own."""
+    snapshot = "A" * 43
+    class Cursor:
+        def execute(self, sql, _params):
+            assert "FROM memory_v2_prepared_copies" in sql
+
+        def fetchone(self):
+            return {"source_snapshot": snapshot, "memory_type": "note",
+                    "memory_record_id": "memory-migrated-42",
+                    "owner_verified_edit": owner_edited,
+                    "owner_verified_stage": not owner_edited}
+
+    class Connection:
+        commits = 0
+        rollbacks = 0
+
+        def cursor(self, **_kwargs):
+            return Cursor()
+
+        def commit(self):
+            self.commits += 1
+
+        def rollback(self):
+            self.rollbacks += 1
+
+        def close(self):
+            pass
+
+    conn = Connection()
+    monkeypatch.setenv("VAULTAI_ZK_LEGACY_MEMORY_COPY_ENABLED", "true")
+    monkeypatch.setattr(copy, "get_db", lambda: conn)
+    monkeypatch.setattr(copy, "require_content_write", lambda _principal: None)
+    monkeypatch.setattr(copy, "_load_active_legacy_memory",
+                        lambda *_args: {"memory_type": "note"})
+    monkeypatch.setattr(copy, "source_snapshot", lambda *_args, **_kwargs: snapshot)
+    monkeypatch.setattr(copy, "consume_recent_zk_proof_on_cursor",
+                        lambda *_args: None)
+    payload = copy.LegacyMemoryCopyStageRequest(
+        source_snapshot=snapshot,
+        payload_ciphertext=base64.urlsafe_b64encode(
+            b"\x01" + b"x" * 28,
+        ).decode().rstrip("="),
+        zk_proof_token="synthetic-proof",
+        client_verified_source=True,
+    )
+    if owner_edited:
+        with pytest.raises(HTTPException) as rejected:
+            copy.stage_legacy_memory_copy(42, payload, {"vault_id": "synthetic"})
+        assert rejected.value.status_code == 409
+        assert rejected.value.detail == "memory_copy_protected"
+        assert conn.commits == 0 and conn.rollbacks == 1
+    else:
+        reused = copy.stage_legacy_memory_copy(
+            42, payload, {"vault_id": "synthetic"},
+        )
+        assert reused["reused_verified_copy"] is True
+        assert conn.commits == 1 and conn.rollbacks == 0
+
+
 def test_signed_memory_offer_requires_exact_active_source_copy(monkeypatch):
     monkeypatch.setenv("VAULTAI_ZK_LEGACY_MEMORY_COPY_ENABLED", "true")
     monkeypatch.setenv("VAULTAI_ZK_LEGACY_MEMORY_ACTIVE_ENABLED", "true")
@@ -295,6 +356,7 @@ def test_owner_copy_is_source_bound_and_keeps_legacy_active(monkeypatch):
                 "source_snapshot": snapshot,
                 "memory_record_id": f"memory-migrated-{memory_id}",
                 "memory_type": "note",
+                "owner_verified": False,
                 "payload_ciphertext": encoded_copy,
             }],
             "unavailable_count": 1,
@@ -502,6 +564,10 @@ def test_owner_copy_is_source_bound_and_keeps_legacy_active(monkeypatch):
         })
         assert refused_stage.status_code == 409
         assert refused_stage.json()["detail"] == "memory_copy_protected"
+        with psycopg2.connect(dsn) as conn, conn.cursor() as cur:
+            cur.execute("SELECT COUNT(*) FROM qa_memory_proofs WHERE proof=%s",
+                        ("restage-after-edit",))
+            assert cur.fetchone()[0] == 1
         assert client.get(path + "/readback").json()["payload_ciphertext"] == third_v2_encoded
         # Soft deletion hides the old-client row while retaining its bytes.
         delete_body = {"source_snapshot": snapshot3,

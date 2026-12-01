@@ -6223,6 +6223,8 @@ class VaultAIClient {
             'legacy_memory_id': raw['legacy_memory_id'],
           if (raw['source_snapshot'] is String)
             'source_snapshot': raw['source_snapshot'],
+          if (raw['owner_verified'] == true)
+            'owner_verified': true,
         });
         counts[type] = (counts[type] ?? 0) + 1;
       } catch (_) {

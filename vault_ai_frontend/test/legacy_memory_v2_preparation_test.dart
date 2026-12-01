@@ -189,6 +189,24 @@ void main() {
     expect(action.calls.last, '/vault/memory/legacy-copy/42/confirm');
   });
 
+  test('on-demand preparation skips an exact active owner-edited copy',
+      () async {
+    final action = await setup(confirmAfterReadback: true);
+    expect(await action.preparation.prepare(
+      existingVerifiedSnapshots: <int, String>{42: snapshot},
+    ), 0);
+    expect(action.calls, <String>[
+      '/vault/legacy-ciphertext/export/start',
+      '/vault/legacy-ciphertext/export/page',
+      '/vault/legacy-ciphertext/export/page',
+    ]);
+    final changed = await setup();
+    expect(await changed.preparation.prepare(
+      existingVerifiedSnapshots: <int, String>{42: 'X' * 43},
+    ), 1);
+    expect(changed.calls, contains('/vault/memory/legacy-copy/42/stage'));
+  });
+
   test('confirmation never follows a changed readback', () async {
     final action = await setup(
       confirmAfterReadback: true,

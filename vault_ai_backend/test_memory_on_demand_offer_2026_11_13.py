@@ -153,6 +153,7 @@ def test_signed_memory_list_hides_unverified_owner_copy(monkeypatch):
         principal={"vault_id": vault_id, "pin_free_read_offers": 0},
     )
     assert len(transitional["copies"]) == 1
+    assert transitional["copies"][0]["owner_verified"] is False
     row["owner_verified_stage"] = True
     verified = copies.list_active_legacy_memory_copies(
         Response(), after_memory_id=0, limit=20,
@@ -160,4 +161,5 @@ def test_signed_memory_list_hides_unverified_owner_copy(monkeypatch):
                    "pin_free_read_offers": PIN_FREE_MEMORY_OFFER},
     )
     assert len(verified["copies"]) == 1
+    assert verified["copies"][0]["owner_verified"] is True
     assert verified["unavailable_count"] == 0

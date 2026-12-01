@@ -179,6 +179,12 @@ def stage_legacy_memory_copy(
                     prior["memory_type"] != row["memory_type"] or
                     prior["memory_record_id"] != f"memory-migrated-{memory_id}"):
                 raise HTTPException(status_code=409, detail="legacy_memory_changed")
+            # An owner edit atomically replaced both formats. A stage request
+            # must never report that older, unrelated ciphertext as a safe
+            # reuse of the edited copy. Confirmed initial copies may still be
+            # reused after a fresh owner-side plaintext comparison.
+            if prior["owner_verified_edit"]:
+                raise HTTPException(status_code=409, detail="memory_copy_protected")
             conn.commit()
             return {"memory_id": memory_id, "prepared": True,
                     "active_legacy_unchanged": True,
@@ -371,6 +377,8 @@ def list_active_legacy_memory_copies(
                 "source_snapshot": snapshot,
                 "memory_record_id": row["copy_record_id"],
                 "memory_type": row["copy_type"],
+                "owner_verified": bool(row["owner_verified_edit"] or
+                                       row["owner_verified_stage"]),
                 "payload_ciphertext": base64.urlsafe_b64encode(
                     bytes(row["copy_ciphertext"]),
                 ).decode("ascii").rstrip("="),
