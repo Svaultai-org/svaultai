@@ -7,8 +7,8 @@ its plaintext excerpt are never stored in this table.
 from alembic import op
 
 
-revision = "0076_file_excerpt_approval"
-down_revision = "0075_linked_inheritance_v2_stage"
+revision = "0082_file_excerpt_approval"
+down_revision = "0081_linked_inheritance_memory_copies"
 branch_labels = None
 depends_on = None
 
