@@ -398,7 +398,8 @@ class DictPrincipalRegressionTests(unittest.TestCase):
         from routes import auth_zk_routes
         src = inspect.getsource(auth_zk_routes._zk_adopt_sync)
         self.assertNotIn("principal.vault_id", src)
-        self.assertIn('principal["vault_id"]', src)
+        self.assertNotIn("UPDATE vaults", src)
+        self.assertIn("legacy_adoption_retired", src)
 
     def test_metadata_migration_next_batch_uses_subscript(self) -> None:
         from routes import vault_metadata_migration_routes as m
@@ -479,11 +480,9 @@ class DictPrincipalRegressionTests(unittest.TestCase):
             )
         finally:
             m.get_db = orig
-        # Before the fix: 500 with AttributeError. After the fix: 404
-        # because the SELECT returned None. Anything OTHER than 500
-        # confirms principal access no longer crashes.
+        # Legacy adoption is retired before any database operation.
         self.assertNotEqual(resp.status_code, 500, resp.text)
-        self.assertEqual(resp.status_code, 404, resp.text)
+        self.assertEqual(resp.status_code, 410, resp.text)
 
 
 if __name__ == "__main__":

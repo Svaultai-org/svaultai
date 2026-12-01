@@ -2579,110 +2579,17 @@ async def zk_adopt(
 def _zk_adopt_sync(
     payload: ZkAdoptRequest, principal: SessionPrincipal,
 ) -> ZkAdoptResponse:
-    if _verifier_free_registration_enabled() or raw_pin_content_disabled():
-        # Legacy content can itself act as an offline PIN oracle until it is
-        # re-encrypted under a random vault key. Do not label a legacy row ZK
-        # while preserving its verifier during the private-PIN cutover.
-        raise HTTPException(
-            status_code=409,
-            detail={
-                "code": "private_adoption_requires_migration",
-                "message": "Update SVaultAI before moving this vault to private sign-in.",
-            },
-        )
-    handle_bytes = _decode_handle_or_400(payload.vault_handle)
-    record = _b64url_decode(
-        payload.opaque_registration_record,
-        name="opaque_registration_record",
-        max_bytes=MAX_OPAQUE_MESSAGE_BYTES,
-    )
-    wrapped_mvk = _b64url_decode(
-        payload.wrapped_mvk, name="wrapped_mvk",
-        max_bytes=MAX_WRAPPED_BLOB_BYTES,
-    )
-    wrapped_sk_vault = _b64url_decode(
-        payload.wrapped_sk_vault, name="wrapped_sk_vault",
-        max_bytes=MAX_WRAPPED_BLOB_BYTES,
-    )
-    pk_vault_public = _b64url_decode(
-        payload.pk_vault_public, name="pk_vault_public",
-        max_bytes=64,
-    )
-    if len(pk_vault_public) != 32:
-        raise HTTPException(
-            status_code=400,
-            detail="pk_vault_public must be 32 bytes",
-        )
-    display_name_ciphertext = _b64url_decode(
-        payload.display_name_ciphertext,
-        name="display_name_ciphertext",
-        max_bytes=MAX_WRAPPED_BLOB_BYTES,
-    )
-
-    conn = get_db()
-    try:
-        cur = conn.cursor(cursor_factory=RealDictCursor)
-        cur.execute(
-            """
-            SELECT vault_handle IS NOT NULL AS already_zk
-            FROM vaults
-            WHERE vault_id = %s
-            """,
-            (principal["vault_id"],),
-        )
-        row = cur.fetchone()
-        if row is None:
-            raise HTTPException(status_code=404, detail="vault not found")
-        if row["already_zk"]:
-            raise HTTPException(
-                status_code=409, detail="vault is already zk-adopted",
-            )
-
-        try:
-            # Adoption preserves the legacy pin_salt/pin_verifier: the
-            # user is the same person with the same PIN, and the
-            # /beneficiary/link endpoint's PIN cross-check still uses
-            # that verifier. The wire representation of the PIN never
-            # left the legacy signup — this row was populated at
-            # legacy account creation. Wiping it here would break the
-            # inheritance-link path for adopted users.
-            cur.execute(
-                """
-                UPDATE vaults
-                  SET vault_handle                  = %s,
-                      opaque_registration_record    = %s,
-                      wrapped_mvk                   = %s,
-                      wrapped_sk_vault              = %s,
-                      pk_vault_public               = %s,
-                      display_name_ciphertext       = %s,
-                      legacy_vault_name_cleared_at  = NOW()
-                  WHERE vault_id = %s
-                    AND vault_handle IS NULL
-                """,
-                (
-                    handle_bytes, record,
-                    wrapped_mvk, wrapped_sk_vault, pk_vault_public,
-                    display_name_ciphertext,
-                    principal["vault_id"],
-                ),
-            )
-        except pg_errors.UniqueViolation as exc:
-            conn.rollback()
-            raise HTTPException(
-                status_code=409, detail="vault_handle collision",
-            ) from exc
-        if cur.rowcount != 1:
-            conn.rollback()
-            raise HTTPException(
-                status_code=409, detail="adopt failed",
-            )
-        conn.commit()
-    finally:
-        conn.close()
-
-    return ZkAdoptResponse(
-        adopted=True,
-        vault_handle=to_display(handle_bytes),
+    # A pre-adoption vault has no OPAQUE credential with which to prove the
+    # owner's presence. A legacy bearer is insufficient to install a new
+    # credential, even when its device binding passes. Retire this route until
+    # an owner-verified recovery protocol can replace it. Existing OPAQUE
+    # vaults do not use adoption.
+    raise HTTPException(
+        status_code=410,
+        detail={
+            "code": "legacy_adoption_retired",
+            "message": "Legacy vault adoption is unavailable.",
+        },
     )
 
 

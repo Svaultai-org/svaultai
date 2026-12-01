@@ -353,27 +353,15 @@ class VaultsInsertTests(unittest.TestCase):
 
 
 class AdoptPreservesPinTests(unittest.TestCase):
-    """``/auth/zk-adopt`` used to wipe pin_salt / pin_verifier to ''.
-    That broke the beneficiary-link PIN check for legacy users who
-    adopted ZK. Post-fix, the UPDATE must NOT touch either column.
-    """
+    """The retired adoption route cannot alter legacy PIN state."""
 
     def test_adopt_update_does_not_reset_pin_state(self) -> None:
-        # Read the SQL source of the endpoint and confirm the UPDATE
-        # no longer references pin_salt / pin_verifier. This is a
-        # source-level guard because the row-level effect is a
-        # non-write and would require a real DB round-trip to observe.
+        # No SQL write may remain in the retired route.
         import inspect
         from routes import auth_zk_routes as m
         src = inspect.getsource(m._zk_adopt_sync)
-        # The UPDATE block runs against the ``vaults`` row.
-        self.assertNotIn("pin_salt                      = ''", src)
-        self.assertNotIn("pin_verifier                  = ''", src)
-        # The comment explaining why must be present as a permanent
-        # forward-guard.
-        self.assertIn("preserves the legacy pin_salt", src.lower(),
-                      "the intent comment was removed — future refactor "
-                      "may re-wipe pin_salt without realizing why")
+        self.assertNotIn("UPDATE vaults", src)
+        self.assertIn("legacy_adoption_retired", src)
 
 
 if __name__ == "__main__":

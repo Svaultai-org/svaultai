@@ -52,16 +52,16 @@ def test_zk_signup_flag_matrix(
 
 
 @pytest.mark.parametrize(
-    "raw_pin_disabled,verifier_free,blocked",
+    "raw_pin_disabled,verifier_free",
     [
-        (False, False, False),
-        (True, False, True),
-        (False, True, True),
-        (True, True, True),
+        (False, False),
+        (True, False),
+        (False, True),
+        (True, True),
     ],
 )
 def test_adoption_never_preserves_legacy_verifier_under_cutover(
-    raw_pin_disabled, verifier_free, blocked,
+    raw_pin_disabled, verifier_free,
 ):
     from routes import auth_zk_routes as zk
 
@@ -84,15 +84,8 @@ def test_adoption_never_preserves_legacy_verifier_under_cutover(
         mock.patch.object(zk, "get_db", side_effect=RuntimeError("synthetic DB"))
         as get_db,
     ):
-        if blocked:
-            with pytest.raises(HTTPException) as caught:
-                zk._zk_adopt_sync(payload, {"vault_id": "synthetic-vault"})
-            assert caught.value.status_code == 409
-            assert caught.value.detail["code"] == "private_adoption_requires_migration"
-            get_db.assert_not_called()
-        else:
-            # With both cutover flags off, legacy adoption still reaches the
-            # existing storage path. No real database is opened in this test.
-            with pytest.raises(RuntimeError, match="synthetic DB"):
-                zk._zk_adopt_sync(payload, {"vault_id": "synthetic-vault"})
-            get_db.assert_called_once()
+        with pytest.raises(HTTPException) as caught:
+            zk._zk_adopt_sync(payload, {"vault_id": "synthetic-vault"})
+        assert caught.value.status_code == 410
+        assert caught.value.detail["code"] == "legacy_adoption_retired"
+        get_db.assert_not_called()
