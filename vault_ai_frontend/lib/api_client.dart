@@ -24,6 +24,7 @@ import 'services/vault_handle.dart' as vault_handle;
 import 'services/vault_key_hierarchy.dart' as vault_key_hierarchy;
 import 'services/zk_active_mvk.dart' as zk_mvk_store;
 import 'services/zk_private_chat.dart' as zk_private_chat;
+import 'services/zk_private_media_consent.dart' as zk_private_media;
 import 'services/file_v2_reader.dart';
 import 'services/file_v2_renamer.dart';
 import 'services/file_v2_writer.dart';
@@ -2144,6 +2145,91 @@ class VaultAIClient {
       throw const FormatException('Invalid general chat response');
     }
     return (decoded['reply'] as String).trim();
+  }
+
+  /// The authorization request has only opaque file ID and exact digest.
+  /// No media bytes, PIN, or vault name reach it before local approval.
+  Future<String> authorizeZkPrivateMedia({
+    required String authToken,
+    required String fileId,
+    required String mediaKind,
+    required String packetSha256,
+    void Function()? accessGuard,
+  }) async {
+    accessGuard?.call();
+    if (!RegExp(r'^[a-f0-9]{64}$').hasMatch(packetSha256)) {
+      throw ArgumentError('Invalid private media digest');
+    }
+    final response = await _sessionHttp.post(
+      Uri.parse('$baseUrl/chat/zk/media/authorize'),
+      headers: _defaultHeaders(authToken: authToken, json: true),
+      body: jsonEncode({
+        'file_id': fileId,
+        'media_kind': mediaKind,
+        'packet_sha256': packetSha256,
+      }),
+    );
+    accessGuard?.call();
+    if (response.statusCode != 200) {
+      _throwIfAuthExpired(response.statusCode, response.body);
+      _throwIfDeviceNotTrusted(response.statusCode, response.body);
+      throw Exception(_formatBackendError(
+        prefix: 'Private media approval failed',
+        statusCode: response.statusCode,
+        responseBody: response.body,
+      ));
+    }
+    final decoded = jsonDecode(response.body);
+    final code = decoded is Map ? decoded['code'] : null;
+    if (code is! String || !RegExp(r'^[a-f0-9]{32}$').hasMatch(code)) {
+      throw const FormatException('Invalid private media approval response');
+    }
+    return code;
+  }
+
+  Future<String> zkPrivateMedia({
+    required String authToken,
+    required zk_private_media.ZkPrivateMediaPacket packet,
+    required String approvalCode,
+    void Function()? accessGuard,
+  }) async {
+    accessGuard?.call();
+    if (!RegExp(r'^[a-f0-9]{32}$').hasMatch(approvalCode)) {
+      throw ArgumentError('Invalid private media approval');
+    }
+    final response = await _sessionHttp.post(
+      Uri.parse('$baseUrl/chat/zk/media'),
+      headers: _defaultHeaders(authToken: authToken, json: true),
+      body: jsonEncode({
+        'file_id': packet.fileId,
+        'media_kind': packet.mediaKind,
+        'mime_type': packet.mimeType,
+        'question': packet.question,
+        'byte_sha256': packet.byteSha256,
+        'size_bytes': packet.sizeBytes,
+        'media_base64': base64Encode(packet.bytes),
+        'approval_code': approvalCode,
+      }),
+    );
+    accessGuard?.call();
+    if (response.statusCode != 200) {
+      _throwIfAuthExpired(response.statusCode, response.body);
+      _throwIfDeviceNotTrusted(response.statusCode, response.body);
+      throw Exception(_formatBackendError(
+        prefix: 'Private media analysis failed',
+        statusCode: response.statusCode,
+        responseBody: response.body,
+      ));
+    }
+    final decoded = jsonDecode(response.body);
+    accessGuard?.call();
+    if (decoded is! Map<String, dynamic> ||
+        decoded['mode'] != 'private_media' ||
+        decoded['answer'] is! String ||
+        (decoded['answer'] as String).trim().isEmpty) {
+      throw const FormatException('Invalid private media answer');
+    }
+    return (decoded['answer'] as String).trim();
   }
 
   /// Read only the ciphertext endpoints needed by the ephemeral private

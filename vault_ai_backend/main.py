@@ -58,6 +58,9 @@ from routes.legacy_ciphertext_export_routes import (
     router as legacy_ciphertext_export_router,
 )
 from routes.zk_general_chat_routes import router as zk_general_chat_router
+from routes.zk_private_media_routes import (
+    router as zk_private_media_router, MAX_PRIVATE_MEDIA_BODY_BYTES,
+)
 from routes.legacy_ciphertext_migration_routes import (
     router as legacy_ciphertext_migration_router,
 )
@@ -472,6 +475,7 @@ app.include_router(auth_router)
 app.include_router(auth_zk_router)
 app.include_router(legacy_ciphertext_export_router)
 app.include_router(zk_general_chat_router)
+app.include_router(zk_private_media_router)
 app.include_router(legacy_ciphertext_migration_router)
 app.include_router(legacy_memory_v2_copy_router)
 app.include_router(zk_metadata_inventory_router)
@@ -811,6 +815,8 @@ async def limit_request_body_size(request: Request, call_next):
             limit = MAX_UPLOAD_BYTES
         elif path == "/upload-file/chunk":
             limit = CHUNK_UPLOAD_MAX_FRAME_BYTES
+        elif path == "/chat/zk/media":
+            limit = MAX_PRIVATE_MEDIA_BODY_BYTES
         else:
             limit = MAX_JSON_BODY_BYTES
 
@@ -851,6 +857,7 @@ async def limit_request_body_size(request: Request, call_next):
         limit = (
             MAX_UPLOAD_BYTES if path == "/upload-file"
             else CHUNK_UPLOAD_MAX_FRAME_BYTES if path == "/upload-file/chunk"
+            else MAX_PRIVATE_MEDIA_BODY_BYTES if path == "/chat/zk/media"
             else MAX_JSON_BODY_BYTES
         )
         try:

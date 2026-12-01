@@ -70,6 +70,7 @@ import 'services/private_content_pin_guard.dart' as private_content_guard;
 import 'services/zk_private_chat.dart' as zk_private_chat;
 import 'services/zk_general_chat_bridge.dart' as zk_general_bridge;
 import 'services/zk_general_chat_consent.dart' as zk_general_consent;
+import 'services/zk_private_media_consent.dart' as zk_media_consent;
 import 'services/zk_private_chat_flow.dart' as zk_chat_flow;
 import 'services/zk_private_chat_index.dart' as zk_chat_index;
 import 'services/zk_private_provider_evidence.dart' as zk_provider_evidence;
@@ -1032,6 +1033,12 @@ const bool kEnableZkGeneralChatBridge = bool.fromEnvironment(
 // This does not claim that the legacy /chat path is retired.
 const bool kEnableZkGeneralOnlyChatBridge = bool.fromEnvironment(
   'VAULTAI_ENABLE_ZK_GENERAL_ONLY_CHAT_BRIDGE',
+  defaultValue: false,
+);
+// Per-file image/PDF analysis requires a signed PIN-free file offer and a
+// separately enabled server route. No media is sent before local approval.
+const bool kEnableZkPrivateMedia = bool.fromEnvironment(
+  'VAULTAI_ENABLE_ZK_PRIVATE_MEDIA',
   defaultValue: false,
 );
 const bool kZkChatFileCardsEnabled = bool.fromEnvironment(
@@ -20304,16 +20311,27 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
         fallbackFileName: msg.fileName!,
         fallbackMime: msg.mimeType,
         requireReadyV2: msg.payload?['zk_private_chat_v2'] == true,
-        requirePinFreeChat: msg.payload?['pin_free_chat_file'] == true,
+        requirePinFreeChat: msg.payload?['pin_free_chat_file'] == true ||
+            (kEnableZkPrivateMedia && ZkPinFreeFileSession.instance
+                .downloadOfferedForToken(token)),
       );
 
       if (!mounted) return;
       final bytes = fetched.bytes;
       final mime = fetched.contentType;
+      final mediaKind = mime == 'application/pdf'
+          ? 'pdf'
+          : {'image/jpeg', 'image/png', 'image/webp'}.contains(mime)
+              ? 'image'
+              : null;
+      final canAskAboutMedia = kEnableZkPrivateMedia &&
+          mediaKind != null && bytes.isNotEmpty &&
+          bytes.length <= 6 * 1024 * 1024 &&
+          ZkPinFreeFileSession.instance.downloadOfferedForToken(token);
 
       if (_isImageMime(mime)) {
         if (!mounted) return;
-        await showDialog(
+        final ask = await showDialog<bool>(
           context: context,
           useRootNavigator: false,
           builder: (dCtx) {
@@ -20338,6 +20356,12 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
                         overflow: TextOverflow.ellipsis,
                       ),
                       actions: [
+                        if (canAskAboutMedia)
+                          IconButton(
+                            tooltip: 'Ask SVaultAI about this image',
+                            onPressed: () => Navigator.pop(dCtx, true),
+                            icon: const Icon(Icons.auto_awesome),
+                          ),
                         IconButton(
                           key: const Key('image_viewer_dialog_close'),
                           onPressed: () => Navigator.pop(dCtx),
@@ -20356,6 +20380,13 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
             );
           },
         );
+        if (ask == true && mounted && canAskAboutMedia) {
+          await _analyzePrivateMediaFile(
+            app: app, token: token, fileId: msg.fileId!,
+            fileName: fetched.fileName, mediaKind: 'image',
+            mimeType: mime!, bytes: bytes,
+          );
+        }
         return;
       }
 
@@ -20418,10 +20449,18 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
 
       if ((mime ?? '').toLowerCase() == 'application/pdf') {
         if (!mounted) return;
-        await _openPdfPreviewDialog(
+        final ask = await _openPdfPreviewDialog(
           fileName: msg.fileName!,
           bytes: bytes,
+          allowAnalysis: canAskAboutMedia,
         );
+        if (ask && mounted && canAskAboutMedia) {
+          await _analyzePrivateMediaFile(
+            app: app, token: token, fileId: msg.fileId!,
+            fileName: fetched.fileName, mediaKind: 'pdf',
+            mimeType: 'application/pdf', bytes: bytes,
+          );
+        }
         return;
       }
 
@@ -20440,6 +20479,160 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
       // threw before opening a dialog. Otherwise the button stays
       // stuck in the loading state.
       app.endFileView(msg.fileId!);
+    }
+  }
+
+  Future<void> _analyzePrivateMediaFile({
+    required AppState app,
+    required String token,
+    required String fileId,
+    required String fileName,
+    required String mediaKind,
+    required String mimeType,
+    required Uint8List bytes,
+  }) async {
+    final vaultId = app.vaultId;
+    final vaultName = app.vaultName;
+    final mvk = zk_mvk_store.ZkActiveMvk.current();
+    final sessionEpoch = app._sessionEpoch;
+    final foregroundEpoch = app._sessionProbeEpoch;
+    final terminationGeneration = st.SessionTermination.instance.generation;
+    bool currentAccess() => mounted && app.authed && app.unlocked &&
+        app._sessionForeground && !app.sessionVerificationBlocked &&
+        app.sessionToken == token && app.vaultId == vaultId &&
+        app.vaultName == vaultName && app._sessionEpoch == sessionEpoch &&
+        app._sessionProbeEpoch == foregroundEpoch &&
+        st.SessionTermination.instance.generation == terminationGeneration &&
+        !st.SessionTermination.instance.isTerminated &&
+        mvk != null && identical(zk_mvk_store.ZkActiveMvk.current(), mvk) &&
+        ZkPinFreeFileSession.instance.downloadOfferedForToken(token);
+    if (!currentAccess()) return;
+
+    final questionController = TextEditingController();
+    String? question;
+    try {
+      question = await showDialog<String>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: Text('Ask about $fileName'),
+          content: TextField(
+            controller: questionController,
+            autofocus: true,
+            maxLength: 500,
+            maxLines: 3,
+            decoration: const InputDecoration(
+              hintText: 'What would you like to know about this file?',
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () {
+                final entered = questionController.text.trim();
+                if (entered.isNotEmpty) Navigator.pop(dialogContext, entered);
+              },
+              child: const Text('Review file and question'),
+            ),
+          ],
+        ),
+      );
+    } finally {
+      questionController.dispose();
+    }
+    if (question == null || !currentAccess()) return;
+    try {
+      final packet = zk_media_consent.ZkPrivateMediaPacket(
+        fileId: fileId,
+        fileName: fileName,
+        mediaKind: mediaKind,
+        mimeType: mimeType,
+        question: question,
+        bytes: bytes,
+      );
+      final client = VaultAIClient(baseUrl: backendBaseUrl);
+      final answer = await zk_media_consent.sendApprovedPrivateMedia(
+        packet: packet,
+        accessGuard: () {
+          if (!currentAccess()) throw StateError('Vault access changed');
+        },
+        review: (approvedPacket) async {
+          if (!mounted) return false;
+          final confirmed = await showDialog<bool>(
+            context: context,
+            builder: (dialogContext) => AlertDialog(
+              title: const Text('Send this file to OpenAI?'),
+              content: SizedBox(
+                width: 560,
+                child: SingleChildScrollView(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text('File: ${approvedPacket.fileName}'),
+                      Text('Size: ${_formatBytes(approvedPacket.sizeBytes)}'),
+                      Text('Question: ${approvedPacket.question}'),
+                      const SizedBox(height: 12),
+                      if (approvedPacket.mediaKind == 'image')
+                        Image.memory(
+                          approvedPacket.bytes, height: 180,
+                          fit: BoxFit.contain,
+                        )
+                      else
+                        const Text(
+                          'You just viewed this PDF. SVaultAI will receive '
+                          'the selected PDF and send images of its first '
+                          'two pages to OpenAI.',
+                        ),
+                      const SizedBox(height: 12),
+                      const Text('Selected file SHA-256:'),
+                      SelectableText(approvedPacket.byteSha256),
+                    ],
+                  ),
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(dialogContext, false),
+                  child: const Text('Keep on this device'),
+                ),
+                FilledButton(
+                  onPressed: () => Navigator.pop(dialogContext, true),
+                  child: const Text('Send to OpenAI'),
+                ),
+              ],
+            ),
+          );
+          return confirmed == true;
+        },
+        authorize: (id, kind, digest) => client.authorizeZkPrivateMedia(
+          authToken: token, fileId: id, mediaKind: kind,
+          packetSha256: digest,
+          accessGuard: () {
+            if (!currentAccess()) throw StateError('Vault access changed');
+          },
+        ),
+        transmit: (approvedPacket, code) => client.zkPrivateMedia(
+          authToken: token, packet: approvedPacket, approvalCode: code,
+          accessGuard: () {
+            if (!currentAccess()) throw StateError('Vault access changed');
+          },
+        ),
+      );
+      if (!currentAccess()) return;
+      setState(() {
+        selectedSection = _DashboardSection.chat;
+        msgs.add(_Msg('user', question!));
+        msgs.add(_Msg('assistant', answer));
+      });
+      _scrollToBottom();
+    } on zk_media_consent.PrivateMediaApprovalDeclined {
+      // Decline sends no authorization or media request.
+    } catch (error) {
+      if (app.handleApiException(error)) return;
+      if (mounted) _showSnack('Could not analyze this file. Please try again.');
     }
   }
 
@@ -20563,9 +20756,10 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
     );
   }
 
-  Future<void> _openPdfPreviewDialog({
+  Future<bool> _openPdfPreviewDialog({
     required String fileName,
     required Uint8List bytes,
+    bool allowAnalysis = false,
   }) async {
     final previewer = VaultPdfPreviewer();
     final canPreview = previewer.available && kIsWeb;
@@ -20574,7 +20768,7 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
         fileName: fileName,
         bytes: bytes,
       );
-      return;
+      return false;
     }
     final viewType = 'vault-pdf-${DateTime.now().microsecondsSinceEpoch}';
     final registered = previewer.register(
@@ -20587,10 +20781,10 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
         fileName: fileName,
         bytes: bytes,
       );
-      return;
+      return false;
     }
 
-    await showDialog(
+    final ask = await showDialog<bool>(
       context: context,
       builder: (ctx) {
         final size = MediaQuery.of(ctx).size;
@@ -20611,6 +20805,12 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
                   backgroundColor: VaultColors.surface,
                   title: Text(fileName),
                   actions: [
+                    if (allowAnalysis)
+                      IconButton(
+                        tooltip: 'Ask SVaultAI about this PDF',
+                        onPressed: () => Navigator.pop(ctx, true),
+                        icon: const Icon(Icons.auto_awesome),
+                      ),
                     IconButton(
                       tooltip: 'Download',
                       onPressed: () {
@@ -20653,6 +20853,7 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
       },
     );
     previewer.dispose();
+    return ask == true;
   }
 
   Future<void> _showPdfPreviewFailureDialog({
