@@ -75,6 +75,7 @@ import 'services/zk_private_media_consent.dart' as zk_media_consent;
 import 'services/zk_private_audio_video_consent.dart' as zk_av_consent;
 import 'services/zk_private_chat_flow.dart' as zk_chat_flow;
 import 'services/zk_private_chat_index.dart' as zk_chat_index;
+import 'services/zk_private_upload_followup.dart' as zk_upload_followup;
 import 'services/zk_private_visual_colors.dart' as zk_visual_colors;
 import 'services/zk_private_provider_evidence.dart' as zk_provider_evidence;
 import 'services/zk_private_credential_scan.dart' as zk_credential_scan;
@@ -11182,6 +11183,8 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
   final List<_Msg> msgs = <_Msg>[];
   final List<_Attachment> attachments = [];
   zk_chat_flow.ZkPrivateChatFlow? _zkPrivateChatFlow;
+  final zk_upload_followup.ZkPrivateUploadFollowup
+      _zkPrivateUploadFollowup = zk_upload_followup.ZkPrivateUploadFollowup();
   String? _zkPrivateChatToken;
   String? _zkPrivateChatVaultId;
   SecretKey? _zkPrivateChatMvk;
@@ -16701,6 +16704,7 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
   @override
   void dispose() {
     _zkPrivateChatFlow?.clear();
+    _zkPrivateUploadFollowup.clear();
     _zkPrivateChatFlow = null;
     _zkPrivateChatMvk = null;
     _zkGeneralChatBridge?.clear();
@@ -23122,6 +23126,7 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
         identical(zk_mvk_store.ZkActiveMvk.current(), mvk);
     if (!currentAccess()) return;
     if (attachments.isNotEmpty) {
+      _zkPrivateUploadFollowup.clear();
       if (safeBridgeOnly) {
         _appendLocalVaultReply(text,
             'Private attachment analysis is unavailable in this version.');
@@ -23136,6 +23141,12 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
       );
       return;
     }
+    final uploadedFollowup = _zkPrivateUploadFollowup.takeForPrompt(
+      sessionEpoch: app._sessionEpoch,
+      vaultId: vaultId,
+      keyIdentity: mvk,
+      prompt: text,
+    );
     if (zk_credential_scan.ZkPrivateCredentialScan.shouldRouteLocally(
       text,
       privateChatEnabled: kEnableZkPrivateChat,
@@ -23263,6 +23274,10 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
         ),
         vaultName: app.vaultName,
       );
+    }
+    if (uploadedFollowup != null) {
+      if (!memoryAccessIsCurrent()) return;
+      _zkPrivateChatFlow!.rememberLocalSelection(uploadedFollowup);
     }
     try {
       if (await _tryPinFreeChatFileLookup(
@@ -23522,6 +23537,31 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
         }
       }
       if (saved.isNotEmpty) {
+        // A new upload can precede the first private chat lookup. Keep only a
+        // one-shot, session-bound V2 card hint for an immediate "show it".
+        _zkPrivateUploadFollowup.clear();
+        if (saved.length == 1 && app.vaultId?.isNotEmpty == true) {
+          final savedFile = saved.single;
+          final prepared = pending[selected.indexOf(savedFile)];
+          final title = (prepared.displayName ?? prepared.name).trim();
+          final fileId = savedFile.uploadedFileId;
+          if (fileId != null && fileId.isNotEmpty && title.isNotEmpty) {
+            _zkPrivateUploadFollowup.rememberSingleV2File(
+              sessionEpoch: app._sessionEpoch,
+              vaultId: app.vaultId!,
+              keyIdentity: mvk,
+              record: zk_private_chat.ZkLocalChatRecord(
+                kind: zk_private_chat.ZkLocalChatKind.file,
+                id: fileId,
+                title: title,
+                mimeType: savedFile.mimeType,
+                mediaKind: zk_chat_index.ZkPrivateChatIndexLoader.mediaKindFor(
+                  savedFile.mimeType, prepared.name,
+                ),
+              ),
+            );
+          }
+        }
         final summaries = <ChatAttachmentSummary>[
           for (final attachment in saved)
             ChatAttachmentSummary(
@@ -23616,6 +23656,7 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
       return;
     }
     if (bridgeRoute == zk_general_bridge.ZkGeneralBridgeRoute.general) {
+      _zkPrivateUploadFollowup.clear();
       await _sendZkGeneralBridgeChat(
         app: app, token: authToken, vaultId: activeVaultId!,
         mvk: zkChatMvk!, text: text,
