@@ -2325,8 +2325,12 @@ class VaultAIClient {
     final filePath = RegExp(
       r'^/vault/file-v2/[^/?#]+/(?:manifest|chunk/[0-9]+)$',
     );
+    final fileListPage = RegExp(
+      r'^/vault/file-v2\?limit=(?:[1-9]|[1-9][0-9]|100)(?:&cursor=[A-Za-z0-9_-]{1,512})?$',
+    );
     if (path != '/vault/ciphertext/vault-items' &&
         path != '/vault/file-v2' &&
+        !fileListPage.hasMatch(path) &&
         !filePath.hasMatch(path)) {
       throw ArgumentError.value(path, 'path', 'Unsupported private search route');
     }

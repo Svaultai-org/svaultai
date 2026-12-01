@@ -189,6 +189,43 @@ void main() {
     expect(requests, 1);
   });
 
+  test('private index transport permits only bounded V2 page cursors',
+      () async {
+    var requests = 0;
+    final mock = MockClient((request) async {
+      requests++;
+      expect(request.method, 'GET');
+      expect(request.url.path, '/vault/file-v2');
+      expect(request.url.queryParameters, {'limit': '100', 'cursor': 'abc_123'});
+      expect(request.body, isEmpty);
+      expect(request.headers['Authorization'], 'Bearer synthetic-token');
+      return http.Response('{"files":[],"next_cursor":null}', 200);
+    });
+    final client = VaultAIClient(
+      baseUrl: 'https://example.invalid', httpClient: mock,
+    );
+    final page = await client.zkPrivateChatCiphertextGet(
+      authToken: 'synthetic-token',
+      path: '/vault/file-v2?limit=100&cursor=abc_123',
+    );
+    expect((page as Map)['files'], isEmpty);
+    await expectLater(
+      client.zkPrivateChatCiphertextGet(
+        authToken: 'synthetic-token',
+        path: '/vault/file-v2?limit=101&cursor=abc_123',
+      ),
+      throwsArgumentError,
+    );
+    await expectLater(
+      client.zkPrivateChatCiphertextGet(
+        authToken: 'synthetic-token',
+        path: '/vault/file-v2?limit=100&cursor=abc%26pin%3D123456',
+      ),
+      throwsArgumentError,
+    );
+    expect(requests, 1);
+  });
+
   test('dispatch never sends saved-item or file lookup to general AI',
       () async {
     var sent = 0;

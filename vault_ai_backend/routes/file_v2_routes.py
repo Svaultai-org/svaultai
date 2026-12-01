@@ -1,5 +1,6 @@
 from __future__ import annotations
-import base64, binascii, os
+import base64, binascii, json, os
+from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from psycopg2.extras import RealDictCursor
@@ -26,6 +27,7 @@ MAX_MANIFEST_CIPHERTEXT_BYTES = 64 * 1024
 MAX_EXTRA_MANIFEST_CIPHERTEXT_BYTES = 512 * 1024
 MAX_EXTRA_V3_MANIFEST_CIPHERTEXT_BYTES = 2 * 1024 * 1024
 MAX_ENCRYPTED_SAVED_NAME_BYTES = 4096
+MAX_FILE_LIST_PAGE_SIZE = 100
 # vault_key_hierarchy.aesGcmWrap emits version(1) || nonce(12) ||
 # ciphertext || tag(16). The version byte is part of every client V2 chunk.
 GCM_FRAMING_BYTES = 1 + 12 + 16
@@ -400,9 +402,42 @@ def put_chunk(payload: Chunk, principal: SessionPrincipal = Depends(verify_trust
     finally: conn.close()
     return {'file_id': payload.file_id, 'chunk_index': payload.chunk_index}
 
+def _file_list_cursor(row: dict) -> str:
+    value = json.dumps(
+        [row['created_at'].isoformat(), row['file_id']],
+        separators=(',', ':'),
+    ).encode('utf-8')
+    return base64.urlsafe_b64encode(value).decode('ascii').rstrip('=')
+
+
+def _parse_file_list_cursor(cursor: str) -> tuple[datetime, str]:
+    if not cursor or len(cursor) > 512:
+        raise HTTPException(400, detail='invalid_file_list_cursor')
+    try:
+        decoded = base64.urlsafe_b64decode(cursor + '=' * (-len(cursor) % 4))
+        created_at, file_id = json.loads(decoded)
+        timestamp = datetime.fromisoformat(created_at)
+        if (timestamp.tzinfo is None or not isinstance(file_id, str)
+                or not 0 < len(file_id) <= 128):
+            raise ValueError('invalid cursor fields')
+        return timestamp, file_id
+    except (ValueError, TypeError, UnicodeError, binascii.Error):
+        raise HTTPException(400, detail='invalid_file_list_cursor') from None
+
+
 @router.get('/vault/file-v2')
-def list_files(principal: SessionPrincipal = Depends(verify_trusted_device)):
-    _enabled(False); conn = get_db(); cur = conn.cursor(cursor_factory=RealDictCursor)
+def list_files(
+    principal: SessionPrincipal = Depends(verify_trusted_device),
+    limit: int | None = None,
+    cursor: str | None = None,
+):
+    _enabled(False)
+    if limit is None and cursor is not None:
+        raise HTTPException(400, detail='file_list_limit_required')
+    if limit is not None and not 1 <= limit <= MAX_FILE_LIST_PAGE_SIZE:
+        raise HTTPException(400, detail='invalid_file_list_limit')
+    position = _parse_file_list_cursor(cursor) if cursor is not None else None
+    conn = get_db(); cur = conn.cursor(cursor_factory=RealDictCursor)
     try:
         # Listing must be read-only. The previous best-effort stale-upload
         # deletion compared uploaded_files.vault_id (UUID) with
@@ -410,7 +445,24 @@ def list_files(principal: SessionPrincipal = Depends(verify_trusted_device)):
         # with "operator does not exist: uuid = text". More importantly, a
         # GET must not delete an unfinished upload or a migration sidecar as
         # a side effect of opening Files.
-        cur.execute('''SELECT file_id,crypto_version,total_bytes,chunk_size,chunk_count,lifecycle_state,verification_state,created_at FROM file_v2_records WHERE vault_id=%s ORDER BY created_at DESC''', (principal['vault_id'],)); return {'files':[dict(r) for r in cur.fetchall()]}
+        if limit is None:
+            # Preserve the existing response for older app versions.
+            cur.execute('''SELECT file_id,crypto_version,total_bytes,chunk_size,chunk_count,lifecycle_state,verification_state,created_at FROM file_v2_records WHERE vault_id=%s ORDER BY created_at DESC,file_id DESC''', (principal['vault_id'],))
+            return {'files': [dict(r) for r in cur.fetchall()]}
+        query = '''SELECT file_id,crypto_version,total_bytes,chunk_size,chunk_count,lifecycle_state,verification_state,created_at FROM file_v2_records WHERE vault_id=%s'''
+        params: tuple = (principal['vault_id'],)
+        if position is not None:
+            query += ' AND (created_at,file_id)<(%s,%s)'
+            params += position
+        query += ' ORDER BY created_at DESC,file_id DESC LIMIT %s'
+        cur.execute(query, params + (limit + 1,))
+        rows = [dict(r) for r in cur.fetchall()]
+        has_more = len(rows) > limit
+        page = rows[:limit]
+        return {
+            'files': page,
+            'next_cursor': _file_list_cursor(page[-1]) if has_more else None,
+        }
     finally: conn.close()
 
 @router.get('/vault/file-v2/{file_id}/manifest')

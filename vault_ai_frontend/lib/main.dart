@@ -19813,6 +19813,7 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
         mvk: mvk!,
         accessIsCurrent: currentAccess,
         allowPartialFileListing: true,
+        paginateFiles: true,
         loadAdditionalFiles:
             ZkPinFreeFileSession.instance.listOfferedForToken(token) &&
             ZkPinFreeFileSession.instance.downloadOfferedForToken(token)
@@ -23227,6 +23228,7 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
         mvk: mvk,
         accessIsCurrent: currentAccess,
         allowPartialFileListing: true,
+        paginateFiles: true,
         visualQuery: visualQuery,
         loadAdditionalFiles:
             ZkPinFreeFileSession.instance.listOfferedForToken(token) &&

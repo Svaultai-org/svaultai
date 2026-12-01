@@ -404,4 +404,131 @@ void main() {
     expect(result.disposition, ZkLocalChatDisposition.needsPrivateIndex);
     expect(result.maySendToGeneralAi, isFalse);
   });
+
+  test('paged private search indexes V2 metadata beyond the first page',
+      () async {
+    final manifests = <String, Map<String, dynamic>>{
+      for (var i = 1; i <= 5; i++)
+        'photo-$i': await _fileManifest(
+          id: 'photo-$i',
+          name: 'private-photo-$i.jpg',
+          mime: 'image/jpeg',
+          size: 0,
+        ),
+    };
+    final requested = <String>[];
+    Map<String, Object?> page(List<String> ids, String? next) => {
+          'files': [
+            for (final id in ids)
+              {
+                'file_id': id,
+                'verification_state': 'client_verified',
+                'lifecycle_state': 'client_v2_ready',
+              },
+          ],
+          'next_cursor': next,
+        };
+    final index = await ZkPrivateChatIndexLoader(
+      mvk: _mvk,
+      includeSavedItems: false,
+      fileLimit: 2,
+      paginateFiles: true,
+      accessIsCurrent: () => true,
+      get: (path) async {
+        requested.add(path);
+        if (path == '/vault/file-v2?limit=2') {
+          return page(['photo-1', 'photo-2'], 'page1');
+        }
+        if (path == '/vault/file-v2?limit=2&cursor=page1') {
+          return page(['photo-3', 'photo-4'], 'page2');
+        }
+        if (path == '/vault/file-v2?limit=2&cursor=page2') {
+          return page(['photo-5'], null);
+        }
+        if (path.endsWith('/manifest')) {
+          return manifests[path.split('/')[3]];
+        }
+        fail('Unexpected private GET: $path');
+      },
+    ).load();
+    expect(index.files, hasLength(5));
+    expect(index.files.last.title, 'private-photo-5.jpg');
+    expect(index.totalListedFiles, 5);
+    expect(index.incomplete, isFalse);
+    expect(requested.where((path) => path.contains('?limit=')), hasLength(3));
+    expect(requested.any((path) => path.contains('/chunk/')), isFalse);
+    expect(requested.join(' '), isNot(contains('private-photo-5')));
+  });
+
+  test('paged search retains the bounded older-server fallback', () async {
+    final manifest = await _fileManifest(
+      id: 'photo-1',
+      name: 'first.jpg',
+      mime: 'image/jpeg',
+      size: 0,
+    );
+    final index = await ZkPrivateChatIndexLoader(
+      mvk: _mvk,
+      includeSavedItems: false,
+      fileLimit: 1,
+      paginateFiles: true,
+      allowPartialFileListing: true,
+      accessIsCurrent: () => true,
+      get: (path) async {
+        if (path == '/vault/file-v2?limit=1') {
+          return {
+            'files': [
+              for (final id in ['photo-1', 'photo-2'])
+                {
+                  'file_id': id,
+                  'verification_state': 'client_verified',
+                  'lifecycle_state': 'client_v2_ready',
+                },
+            ],
+          };
+        }
+        if (path == '/vault/file-v2/photo-1/manifest') return manifest;
+        fail('Unexpected private GET: $path');
+      },
+    ).load();
+    expect(index.files.single.id, 'photo-1');
+    expect(index.totalListedFiles, 2);
+    expect(index.incomplete, isTrue);
+  });
+
+  test('paged search rejects a repeating cursor', () async {
+    final manifest = await _fileManifest(
+      id: 'photo-1',
+      name: 'first.jpg',
+      mime: 'image/jpeg',
+      size: 0,
+    );
+    var pageRequests = 0;
+    final load = ZkPrivateChatIndexLoader(
+      mvk: _mvk,
+      includeSavedItems: false,
+      fileLimit: 1,
+      paginateFiles: true,
+      accessIsCurrent: () => true,
+      get: (path) async {
+        if (path.startsWith('/vault/file-v2?')) {
+          pageRequests++;
+          return {
+            'files': [
+              {
+                'file_id': 'photo-1',
+                'verification_state': 'client_verified',
+                'lifecycle_state': 'client_v2_ready',
+              },
+            ],
+            'next_cursor': 'repeat',
+          };
+        }
+        if (path == '/vault/file-v2/photo-1/manifest') return manifest;
+        fail('Unexpected private GET: $path');
+      },
+    ).load();
+    await expectLater(load, throwsFormatException);
+    expect(pageRequests, 2);
+  });
 }

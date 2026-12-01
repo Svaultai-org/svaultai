@@ -52,6 +52,7 @@ class ZkPrivateChatIndexLoader {
   final int extractedTextByteLimit;
   final int totalTextByteLimit;
   final bool allowPartialFileListing;
+  final bool paginateFiles;
   final String? visualQuery;
 
   /// Locally decrypted, proof-readable file metadata from this same session.
@@ -69,6 +70,7 @@ class ZkPrivateChatIndexLoader {
     this.extractedTextByteLimit = maxTotalTextBytes,
     this.totalTextByteLimit = maxTotalTextBytes,
     this.allowPartialFileListing = false,
+    this.paginateFiles = false,
     this.visualQuery,
     this.loadAdditionalFiles,
   });
@@ -165,22 +167,79 @@ class ZkPrivateChatIndexLoader {
       }
     }
 
-    final listing = await _get('/vault/file-v2');
-    if (listing is! Map || listing['files'] is! List) {
-      throw const FormatException('Private file index is unavailable');
-    }
-    final fileRows = listing['files'] as List;
     if (fileLimit < 1 ||
+        (paginateFiles && fileLimit > maxFiles) ||
         textFileLimit < 0 ||
         textFileByteLimit < 0 ||
         extractedTextByteLimit < 0 ||
         totalTextByteLimit < 0) {
       throw ArgumentError('Invalid private file scan limits');
     }
-    if (fileRows.length > fileLimit && !allowPartialFileListing) {
-      throw const FormatException('Private file index exceeds safe limit');
+    var totalListedFiles = 0;
+    Stream<Object?> fileRows() async* {
+      if (!paginateFiles) {
+        final listing = await _get('/vault/file-v2');
+        if (listing is! Map || listing['files'] is! List) {
+          throw const FormatException('Private file index is unavailable');
+        }
+        final rows = listing['files'] as List;
+        totalListedFiles = rows.length;
+        if (rows.length > fileLimit && !allowPartialFileListing) {
+          throw const FormatException('Private file index exceeds safe limit');
+        }
+        if (rows.length > fileLimit) incomplete = true;
+        for (final row in rows.take(fileLimit)) {
+          yield row;
+        }
+        return;
+      }
+
+      String? cursor;
+      final seenCursors = <String>{};
+      do {
+        final path = cursor == null
+            ? '/vault/file-v2?limit=$fileLimit'
+            : '/vault/file-v2?limit=$fileLimit&cursor=$cursor';
+        final listing = await _get(path);
+        if (listing is! Map || listing['files'] is! List) {
+          throw const FormatException('Private file index is unavailable');
+        }
+        final rows = listing['files'] as List;
+        if (!listing.containsKey('next_cursor')) {
+          // An older server ignores the new query arguments. Preserve the
+          // previous bounded behavior until that server is upgraded.
+          totalListedFiles = rows.length;
+          if (rows.length > fileLimit && !allowPartialFileListing) {
+            throw const FormatException('Private file index exceeds safe limit');
+          }
+          if (rows.length > fileLimit) incomplete = true;
+          for (final row in rows.take(fileLimit)) {
+            yield row;
+          }
+          return;
+        }
+        if (rows.length > fileLimit) {
+          throw const FormatException('Private file page exceeds safe limit');
+        }
+        final next = listing['next_cursor'];
+        if (next != null &&
+            (next is! String ||
+                next.isEmpty ||
+                next.length > 512 ||
+                !RegExp(r'^[A-Za-z0-9_-]+$').hasMatch(next) ||
+                rows.isEmpty ||
+                !seenCursors.add(next))) {
+          throw const FormatException('Invalid private file page cursor');
+        }
+        totalListedFiles += rows.length;
+        for (final row in rows) {
+          yield row;
+        }
+        if (next == null) return;
+        cursor = next;
+      } while (true);
     }
-    if (fileRows.length > fileLimit) incomplete = true;
+
     final reader = FileV2Reader(
       mvk: mvk,
       get: (path) async {
@@ -199,7 +258,7 @@ class ZkPrivateChatIndexLoader {
         ZkVisualColorQuery.tryParse(visualQuery!) != null;
     var visualFiles = 0;
     var visualBytes = 0;
-    for (final row in fileRows.take(fileLimit)) {
+    await for (final row in fileRows()) {
       _checkAccess();
       if (row is! Map || row['file_id'] is! String) {
         incomplete = true;
@@ -334,7 +393,7 @@ class ZkPrivateChatIndexLoader {
       files: files,
       incomplete: incomplete,
       totalListedFiles:
-          fileRows.length > files.length ? fileRows.length : files.length,
+          totalListedFiles > files.length ? totalListedFiles : files.length,
       contentIndexedFiles: contentIndexedFiles,
     );
   }
