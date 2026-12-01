@@ -8,6 +8,7 @@ billing entitlement.
 from __future__ import annotations
 
 import json
+import logging
 import os
 from typing import Any, Mapping
 
@@ -46,6 +47,34 @@ app = FastAPI(
     openapi_url=None,
 )
 _replay_cache = NonceReplayCache()
+_logger = logging.getLogger("svaultai.google_play_billing_bridge")
+
+_CATALOG_REJECTION_CODES = {
+    "request JSON is invalid": "request_json_invalid",
+    "request fields are invalid": "request_fields_invalid",
+    "product is not in the fixed catalog": "product_not_allowed",
+    "Android Publisher returned invalid JSON": "publisher_json_invalid",
+    "Google Play package mismatch": "package_mismatch",
+    "Google Play product mismatch": "product_mismatch",
+    "Google Play base plans missing": "base_plans_missing",
+    "Google Play base plan mismatch": "base_plan_mismatch",
+    "Google Play active auto-renewing plan mismatch": "plan_mismatch",
+}
+
+
+def _catalog_rejection_code(error: PublisherVerificationError) -> str:
+    # Only fixed codes reach logs. Never log an upstream exception, request,
+    # product, purchase token, response body, or credential.
+    cause = error.__cause__
+    if isinstance(cause, PublisherVerificationError):
+        if str(cause) == "Publisher response is too large":
+            return "publisher_response_too_large"
+        if str(cause) == "compressed Publisher response is forbidden":
+            return "publisher_response_compressed"
+    message = str(error)
+    if message.startswith("Android Publisher rejected request ("):
+        return "publisher_http_rejected"
+    return _CATALOG_REJECTION_CODES.get(message, "other_verification_error")
 
 
 def _secret() -> bytes:
@@ -165,7 +194,12 @@ async def _run(request: Request, operation) -> Response:
             auth=auth,
             secret=secret,
         )
-    except PublisherVerificationError:
+    except PublisherVerificationError as exc:
+        if request.url.path == "/v1/catalog:verify":
+            _logger.warning(
+                "catalog_verify_rejected reason=%s",
+                _catalog_rejection_code(exc),
+            )
         return _signed_response(
             {"error": "publisher_request_rejected"},
             status=400,

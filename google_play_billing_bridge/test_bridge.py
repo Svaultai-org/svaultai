@@ -218,6 +218,81 @@ def test_catalog_probe_returns_only_fixed_safe_metadata(monkeypatch):
     _assert_signed(response, timestamp=timestamp, nonce="n" * 32)
 
 
+@pytest.mark.parametrize(
+    ("message", "cause_message", "expected_code"),
+    [
+        (
+            "Android Publisher returned invalid JSON",
+            "Publisher response is too large",
+            "publisher_response_too_large",
+        ),
+        (
+            "Android Publisher returned invalid JSON",
+            "compressed Publisher response is forbidden",
+            "publisher_response_compressed",
+        ),
+        ("Google Play base plan mismatch", None, "base_plan_mismatch"),
+        ("PRIVATE_MARKER_DO_NOT_LOG", None, "other_verification_error"),
+    ],
+)
+def test_catalog_rejection_logs_only_fixed_reason_code(
+    monkeypatch, caplog, message, cause_message, expected_code,
+):
+    monkeypatch.setenv(
+        "VAULTAI_GOOGLE_PLAY_BRIDGE_HMAC_SECRET", SECRET.decode(),
+    )
+    error = publisher.PublisherVerificationError(message)
+    if cause_message:
+        error.__cause__ = publisher.PublisherVerificationError(cause_message)
+
+    def reject_catalog(_product_id):
+        raise error
+
+    monkeypatch.setattr(main, "verify_catalog", reject_catalog)
+    body, timestamp, headers = _request(
+        "/v1/catalog:verify", {"product_id": publisher.PRODUCT_ID},
+    )
+    with caplog.at_level("WARNING", logger="svaultai.google_play_billing_bridge"):
+        response = TestClient(main.app).post(
+            "/v1/catalog:verify", content=body, headers=headers,
+        )
+    assert response.status_code == 400
+    assert response.json() == {"error": "publisher_request_rejected"}
+    _assert_signed(response, timestamp=timestamp, nonce="n" * 32)
+    messages = [
+        record.getMessage() for record in caplog.records
+        if record.name == "svaultai.google_play_billing_bridge"
+    ]
+    assert messages == [f"catalog_verify_rejected reason={expected_code}"]
+    assert "PRIVATE_MARKER_DO_NOT_LOG" not in caplog.text
+
+
+def test_subscription_rejection_does_not_log_private_error(monkeypatch, caplog):
+    monkeypatch.setenv(
+        "VAULTAI_GOOGLE_PLAY_BRIDGE_HMAC_SECRET", SECRET.decode(),
+    )
+
+    def reject_subscription(_token):
+        raise publisher.PublisherVerificationError("PRIVATE_TOKEN_DO_NOT_LOG")
+
+    monkeypatch.setattr(main, "get_subscription", reject_subscription)
+    body, timestamp, headers = _request(
+        "/v1/subscriptions:get", {"purchase_token": "PRIVATE_TOKEN_DO_NOT_LOG"},
+    )
+    with caplog.at_level("WARNING", logger="svaultai.google_play_billing_bridge"):
+        response = TestClient(main.app).post(
+            "/v1/subscriptions:get", content=body, headers=headers,
+        )
+    assert response.status_code == 400
+    assert response.json() == {"error": "publisher_request_rejected"}
+    _assert_signed(response, timestamp=timestamp, nonce="n" * 32)
+    assert not [
+        record for record in caplog.records
+        if record.name == "svaultai.google_play_billing_bridge"
+    ]
+    assert "PRIVATE_TOKEN_DO_NOT_LOG" not in caplog.text
+
+
 @pytest.mark.parametrize("product_id", sorted(publisher.PRODUCT_IDS))
 def test_each_storage_tier_is_routed_to_publisher_for_acknowledgement(
     monkeypatch, product_id,
