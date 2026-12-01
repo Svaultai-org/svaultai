@@ -311,6 +311,70 @@ def build_vault_memory_facts(
     }
 
 
+def provider_memory_packet(facts: dict) -> dict:
+    """Project only reviewable search evidence, without internal IDs/paths."""
+    coverage = facts.get("coverage") or {}
+    return {
+        "user_question": str(facts.get("user_question") or "")[:500],
+        "intent": str(facts.get("intent") or "")[:80],
+        "matching_file_count": int(facts.get("matching_file_count") or 0),
+        "matching_files": [
+            {"file_name": str(row.get("file_name") or "")[:240]}
+            for row in (facts.get("matching_files") or [])[:12]
+            if isinstance(row, dict)
+        ],
+        "evidence_chunks": [
+            {
+                "file_name": str(row.get("file_name") or "")[:240],
+                "snippet": str(row.get("snippet") or "")[:600],
+            }
+            for row in (facts.get("evidence_chunks") or [])[:12]
+            if isinstance(row, dict)
+        ],
+        "verified_records": [
+            {
+                "file_name": str(row.get("file_name") or "")[:240],
+                "service": str(row.get("service") or "")[:160],
+                "secret_fields_present": [
+                    str(value)[:50] for value in
+                    (row.get("secret_fields_present") or [])[:10]
+                ],
+            }
+            for row in (facts.get("verified_records") or [])[:12]
+            if isinstance(row, dict)
+        ],
+        "verified_record_count": int(facts.get("verified_record_count") or 0),
+        "coverage": {
+            key: coverage.get(key) for key in (
+                "total_files", "analyzed_files", "pending_files",
+                "unsupported_files", "failed_files", "is_complete",
+            )
+        },
+        "allow_secret_reveal": False,
+    }
+
+
+def prepare_vault_memory_approval(*, facts: dict, vault_id: str,
+                                  session_id: str) -> dict | None:
+    from vault_provider_search_approval import issue_approval, packet_json
+
+    file_ids = [
+        str(row.get("file_id"))
+        for row in facts.get("matching_files") or []
+        if isinstance(row, dict) and row.get("file_id")
+    ]
+    if not file_ids:
+        return None
+    packet = provider_memory_packet(facts)
+    code = issue_approval(
+        vault_id=vault_id, session_id=session_id,
+        kind="memory_search", packet=packet, source_file_ids=file_ids,
+    )
+    return {
+        "code": code, "preview_json": packet_json(packet),
+    } if code else None
+
+
 async def compose_vault_memory_answer(
     *,
     openai_client: Any,
@@ -381,6 +445,8 @@ async def compose_vault_memory_answer(
 __all__ = [
     "SYSTEM_PROMPT",
     "build_vault_memory_facts",
+    "provider_memory_packet",
+    "prepare_vault_memory_approval",
     "compose_vault_memory_answer",
     "strip_markdown_for_chat_bubble",
 ]

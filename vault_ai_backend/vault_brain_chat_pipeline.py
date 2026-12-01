@@ -53,6 +53,7 @@ class BrainPipelineDecision:
     continuation_available:  bool = False
     reason:                  str = ""
     debug:                   dict = field(default_factory=dict)
+    provider_approval:       dict = field(default_factory=dict)
 
     def to_dict(self) -> dict:
         return {
@@ -68,6 +69,7 @@ class BrainPipelineDecision:
             "continuation_available": bool(self.continuation_available),
             "reason":                 str(self.reason),
             "debug":                  dict(self.debug),
+            "provider_approval":      dict(self.provider_approval),
         }
 
 
@@ -91,6 +93,7 @@ async def run_brain_chat_pipeline(
     continuation_setter=None,
     grounded_answer_client=None,
     grounded_answer_compose_fn: Optional[GroundedAnswerComposeFn] = None,
+    session_id: Optional[str] = None,
     now_unix: Optional[float] = None,
 ) -> BrainPipelineDecision:
 
@@ -331,6 +334,35 @@ async def run_brain_chat_pipeline(
             )
             final_reply_body = answer.reply_body
 
+    provider_approval: dict = {}
+    if session_id and grounded_answer_client is not None:
+        try:
+            from vault_memory_answer_composer import (
+                build_vault_memory_facts,
+                prepare_vault_memory_approval,
+            )
+            review_facts = build_vault_memory_facts(
+                user_question=message,
+                intent=(
+                    classification.intent
+                    if classification.intent != "continue_last_search"
+                    else "search_vault_content"
+                ),
+                bundle=bundle,
+                evidence_rows=answer.evidence_rows,
+                brain_coverage=brain_coverage,
+                authorized_unlocked=True,
+                result_type=classification.intent,
+                allow_secret_reveal=False,
+            )
+            provider_approval = prepare_vault_memory_approval(
+                facts=review_facts, vault_id=vault_id,
+                session_id=session_id,
+            ) or {}
+        except Exception:
+            # A failed preview must not remove the local search result.
+            provider_approval = {}
+
                                                         
     should_persist = (
         continuation_setter is not None
@@ -445,6 +477,7 @@ async def run_brain_chat_pipeline(
             ),
             "brain_coverage": brain_coverage_dict,
         },
+        provider_approval=provider_approval,
     )
 
 

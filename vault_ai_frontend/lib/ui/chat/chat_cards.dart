@@ -16,6 +16,105 @@ void setDeepScanDebugUiEnabled(bool enabled) {
   _vaultAiDeepScanDebugUiEnabled = enabled;
 }
 
+/// Shows the exact JSON packet proposed for OpenAI before an owner action.
+/// The approved request is parsed from the displayed string, never a hidden
+/// second packet that could diverge from what the owner reviewed.
+class ProviderEvidenceApprovalPanel extends StatefulWidget {
+  final Map<String, dynamic> approval;
+  final FutureOr<void> Function(Map<String, dynamic> approval)? onApprove;
+
+  const ProviderEvidenceApprovalPanel({
+    super.key,
+    required this.approval,
+    this.onApprove,
+  });
+
+  @override
+  State<ProviderEvidenceApprovalPanel> createState() =>
+      _ProviderEvidenceApprovalPanelState();
+}
+
+class _ProviderEvidenceApprovalPanelState
+    extends State<ProviderEvidenceApprovalPanel> {
+  bool _busy = false;
+  bool _approved = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final code = widget.approval['code'];
+    final preview = widget.approval['preview_json'];
+    if (code is! String || !RegExp(r'^[a-f0-9]{32}$').hasMatch(code) ||
+        preview is! String || preview.isEmpty || preview.length > 16000) {
+      return const SizedBox.shrink();
+    }
+    Map<String, dynamic> packet;
+    try {
+      final decoded = jsonDecode(preview);
+      if (decoded is! Map<String, dynamic>) return const SizedBox.shrink();
+      packet = decoded;
+    } catch (_) {
+      return const SizedBox.shrink();
+    }
+    return Container(
+      padding: const EdgeInsets.all(VaultSpacing.md),
+      decoration: BoxDecoration(
+        color: VaultColors.severityWarnSoft,
+        borderRadius: BorderRadius.circular(VaultRadius.md),
+        border: Border.all(color: VaultColors.severityWarn),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text('Review data for OpenAI', style: VaultText.subtitle),
+          const SizedBox(height: VaultSpacing.xs),
+          const Text(
+            'This exact search text and these file details will be sent '
+            'to OpenAI only if you approve. It may contain private details.',
+            style: VaultText.caption,
+          ),
+          const SizedBox(height: VaultSpacing.sm),
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 220),
+            child: SingleChildScrollView(
+              child: SelectableText(preview, style: VaultText.caption),
+            ),
+          ),
+          const SizedBox(height: VaultSpacing.sm),
+          FilledButton.icon(
+            onPressed: _busy || _approved || widget.onApprove == null
+                ? null
+                : () async {
+                    setState(() => _busy = true);
+                    try {
+                      await widget.onApprove!(<String, dynamic>{
+                        'code': code,
+                        'packet': packet,
+                      });
+                      if (mounted) setState(() => _approved = true);
+                    } catch (_) {
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text(
+                              'That approval could not be completed. '
+                              'Review fresh results and try again.',
+                            ),
+                          ),
+                        );
+                      }
+                    } finally {
+                      if (mounted) setState(() => _busy = false);
+                    }
+                  },
+            icon: Icon(_approved ? Icons.check : Icons.shield_outlined),
+            label: Text(_approved ? 'Approved' : 'Approve this data once'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 bool _isImageMime(String? mime) =>
     (mime ?? '').toLowerCase().startsWith('image/');
 bool _isVideoMime(String? mime) =>
@@ -1926,6 +2025,8 @@ class CredentialFileSearchCard extends StatefulWidget {
   final void Function(String fileId)? onShowRelated;
 
   final void Function()? onScanRemaining;
+  final FutureOr<void> Function(Map<String, dynamic> approval)?
+      onApproveEvidence;
 
   final bool Function({
     required String intent,
@@ -1942,6 +2043,7 @@ class CredentialFileSearchCard extends StatefulWidget {
     this.onLoadRelated,
     this.onShowRelated,
     this.onScanRemaining,
+    this.onApproveEvidence,
     this.isDeepScanActive,
   });
 
@@ -2139,6 +2241,14 @@ class _CredentialFileSearchCardState extends State<CredentialFileSearchCard> {
               ),
             ),
           ),
+          if (p['provider_approval'] is Map) ...[
+            const SizedBox(height: VaultSpacing.md),
+            ProviderEvidenceApprovalPanel(
+              approval: (p['provider_approval'] as Map)
+                  .cast<String, dynamic>(),
+              onApprove: widget.onApproveEvidence,
+            ),
+          ],
           if (isDeepScanDebugUiEnabled() && notScanned > 0) ...[
             const SizedBox(height: VaultSpacing.md),
             _NotScannedFooter(count: notScanned),
@@ -5953,6 +6063,8 @@ class VaultBrainAnswerCard extends StatelessWidget {
   final void Function(ChatMessage fileMsg)? onOpen;
 
   final VoidCallback? onSearchDeeper;
+  final FutureOr<void> Function(Map<String, dynamic> approval)?
+      onApproveEvidence;
 
   static const int maxRows = 12;
 
@@ -5963,6 +6075,7 @@ class VaultBrainAnswerCard extends StatelessWidget {
     required this.msg,
     this.onOpen,
     this.onSearchDeeper,
+    this.onApproveEvidence,
   });
 
   @override
@@ -6051,6 +6164,14 @@ class VaultBrainAnswerCard extends StatelessWidget {
                   );
                 },
               ),
+            ),
+          ],
+          if (p['provider_approval'] is Map) ...[
+            const SizedBox(height: VaultSpacing.md),
+            ProviderEvidenceApprovalPanel(
+              approval: (p['provider_approval'] as Map)
+                  .cast<String, dynamic>(),
+              onApprove: onApproveEvidence,
             ),
           ],
           if (continuationAvailable && onSearchDeeper != null) ...[

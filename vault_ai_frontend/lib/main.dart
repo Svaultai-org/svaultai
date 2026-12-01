@@ -11019,6 +11019,7 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
   bool thinking = false;
   final Set<String> _generatedLoginDraftActionsInFlight = <String>{};
   final Set<String> _resolvedGeneratedLoginDrafts = <String>{};
+  final Set<String> _providerEvidenceApprovalsInFlight = <String>{};
   String? _pendingClientSecureItemDeleteService;
   String? _pendingClientSecureItemDeleteType;
   String? _pendingClientSecureItemDeleteId;
@@ -18683,6 +18684,9 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
           'files': files,
           'sections': sections,
           'actions': actions,
+          if (decoded['provider_approval'] is Map)
+            'provider_approval':
+                (decoded['provider_approval'] as Map).cast<String, dynamic>(),
           if (decoded['has_content_matches'] is bool)
             'has_content_matches': decoded['has_content_matches'],
           if (decoded['count'] is int) 'count': decoded['count'],
@@ -18782,6 +18786,9 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
         final payload = <String, dynamic>{
           'evidence': evidence,
           'coverage': coverage,
+          if (decoded['provider_approval'] is Map)
+            'provider_approval':
+                (decoded['provider_approval'] as Map).cast<String, dynamic>(),
           if (decoded['intent'] is String) 'intent': decoded['intent'],
           if (decoded['no_evidence'] is bool)
             'no_evidence': decoded['no_evidence'],
@@ -20854,6 +20861,41 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
       await _sendQuickPrompt(kind == 'pdf'
           ? 'Approve OpenAI PDF pages $code/$pages: $question$searchSuffix'
           : 'Approve OpenAI image $code: $question$searchSuffix');
+      return;
+    }
+    if (action == 'approve_provider_evidence') {
+      final code = data?['code'];
+      final packet = data?['packet'];
+      final shownApproval = msg.payload?['provider_approval'];
+      if (code is! String || packet is! Map<String, dynamic> ||
+          shownApproval is! Map || shownApproval['code'] != code ||
+          _providerEvidenceApprovalsInFlight.contains(code)) {
+        throw StateError('Invalid evidence approval');
+      }
+      final app = context.read<AppState>();
+      final token = app.sessionToken;
+      final vaultId = app.vaultId;
+      if (token == null || vaultId == null || !app.unlocked) {
+        throw StateError('Unlock the vault before approving');
+      }
+      _providerEvidenceApprovalsInFlight.add(code);
+      try {
+        final answer = await VaultAIClient(baseUrl: backendBaseUrl)
+            .approveProviderSearchEvidence(
+          authToken: token,
+          code: code,
+          packet: packet,
+        );
+        if (!mounted || app.sessionToken != token || app.vaultId != vaultId ||
+            !app.unlocked) return;
+        setState(() {
+          msgs.add(_Msg('user', 'Approved the reviewed data for OpenAI.'));
+          msgs.add(_Msg('assistant', answer));
+        });
+        _scrollToBottom();
+      } finally {
+        _providerEvidenceApprovalsInFlight.remove(code);
+      }
       return;
     }
     if (action == 'select_login_by_id') {

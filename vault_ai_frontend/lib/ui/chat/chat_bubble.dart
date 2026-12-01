@@ -498,6 +498,13 @@ class _CardBubble extends StatelessWidget {
           onScanRemaining:
               onScanRemaining == null ? null : () => onScanRemaining!(msg),
           isDeepScanActive: isDeepScanActive,
+          onApproveEvidence: onCardAction == null
+              ? null
+              : (approval) async {
+                  await onCardAction!(
+                    msg, 'approve_provider_evidence', approval,
+                  );
+                },
         );
         break;
       case ChatMessage.kCredentialExtractionReview:
@@ -575,6 +582,13 @@ class _CardBubble extends StatelessWidget {
           msg: msg,
           onOpen: (fileMsg) => onOpenVaultFile?.call(fileMsg),
           onSearchDeeper: onBrainSearchDeeper,
+          onApproveEvidence: onCardAction == null
+              ? null
+              : (approval) async {
+                  await onCardAction!(
+                    msg, 'approve_provider_evidence', approval,
+                  );
+                },
         );
         break;
       default:

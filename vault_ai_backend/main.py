@@ -5088,6 +5088,7 @@ def _build_credential_files_envelope(
     is_partial: bool = False,
     sections: Optional[dict] = None,                                     
     has_content_matches: Optional[bool] = None,                            
+    provider_approval: Optional[dict] = None,
 ) -> str:
 
 
@@ -5108,6 +5109,8 @@ def _build_credential_files_envelope(
         "is_partial":         bool(is_partial),
         "actions":            actions,
     }
+    if provider_approval:
+        payload["provider_approval"] = provider_approval
     return json.dumps(payload)
 
 
@@ -6190,6 +6193,7 @@ def _build_vault_brain_answer_envelope(
     breadth: str = "",
     brain_coverage: Optional[dict] = None,
     continuation_available: bool = False,
+    provider_approval: Optional[dict] = None,
 ) -> str:
 
 
@@ -6254,6 +6258,8 @@ def _build_vault_brain_answer_envelope(
         "count":                  len(safe_rows),
         "evidence":               safe_rows,
     }
+    if provider_approval:
+        payload["provider_approval"] = provider_approval
     return json.dumps(payload)
 
 
@@ -12038,6 +12044,60 @@ async def session_vault_stats_endpoint(
     # Aggregate counts are scoped by the trusted session; a PIN adds no
     # content protection here and must never cross the transport boundary.
     return _collect_vault_stats(principal["vault_id"])
+
+
+class ProviderEvidenceApprovalRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    code: str = Field(..., min_length=32, max_length=32)
+    packet: dict
+
+
+@app.post("/ai/evidence/approve")
+@limiter.limit("5/minute")
+async def approve_provider_evidence_endpoint(
+    request: Request,
+    payload: ProviderEvidenceApprovalRequest,
+    principal=Depends(verify_trusted_device),
+):
+    # The preview came from a prior authenticated search result. This action
+    # is authenticated separately and carries no raw PIN or vault name.
+    from vault_provider_search_approval import (
+        consume_approval, enabled, packet_json,
+    )
+    if not enabled():
+        raise HTTPException(status_code=404, detail="evidence_approval_unavailable")
+    session_id = str(principal.get("token_id") or "")
+    if not session_id:
+        raise HTTPException(status_code=401, detail="session_required")
+    kind = await asyncio.to_thread(
+        consume_approval,
+        vault_id=str(principal["vault_id"]), session_id=session_id,
+        code=payload.code, packet=payload.packet,
+    )
+    if kind is None:
+        raise HTTPException(status_code=409, detail="evidence_approval_invalid")
+    if kind == "memory_search":
+        from vault_memory_answer_composer import SYSTEM_PROMPT as prompt
+    elif kind == "credential_search":
+        from vault_credential_files_composer import SYSTEM_PROMPT as prompt
+    else:
+        raise HTTPException(status_code=409, detail="evidence_approval_invalid")
+    from vault_ai_provider import chat_complete_with_fallback
+    from vault_config import ai as ai_config
+    result = await chat_complete_with_fallback(
+        messages=[
+            {"role": "system", "content": prompt},
+            {"role": "user", "content": packet_json(payload.packet)},
+        ],
+        model=ai_config().chat_model,
+        model_kind="chat",
+        temperature=0.3,
+        max_tokens=900,
+    )
+    answer = str(result.content or "").strip()
+    if not answer:
+        raise HTTPException(status_code=503, detail="provider_answer_unavailable")
+    return JSONResponse({"answer": answer}, headers={"Cache-Control": "no-store"})
 
 
 @app.post("/vault-name-available")
@@ -18016,6 +18076,7 @@ async def chat_endpoint(
                         ),
                         has_uploaded_files_in_turn=bool(req.uploaded_file_ids),
                         grounded_answer_client=client,
+                        session_id=str(_chat_session_id or ""),
                     )
                 if _p2_brain_decision is not None and _p2_brain_decision.handled:
                     envelope = _build_vault_brain_answer_envelope(
@@ -18032,6 +18093,7 @@ async def chat_endpoint(
                         continuation_available=(
                             _p2_brain_decision.continuation_available
                         ),
+                        provider_approval=_p2_brain_decision.provider_approval,
                     )
                     return encrypted_reply(envelope)
             except Exception:
@@ -18171,6 +18233,7 @@ async def chat_endpoint(
                     ),
                     has_uploaded_files_in_turn=bool(req.uploaded_file_ids),
                     grounded_answer_client=client,
+                    session_id=str(_chat_session_id or ""),
                 )
         except Exception:
             logger.exception(
@@ -18206,6 +18269,7 @@ async def chat_endpoint(
                 breadth=_brain_decision.breadth,
                 brain_coverage=_brain_decision.brain_coverage_dict,
                 continuation_available=_brain_decision.continuation_available,
+                provider_approval=_brain_decision.provider_approval,
             )
             return encrypted_reply(envelope)
 
@@ -19407,6 +19471,7 @@ async def chat_endpoint(
                             ),
                             has_uploaded_files_in_turn=bool(req.uploaded_file_ids),
                             grounded_answer_client=client,
+                            session_id=str(_chat_session_id or ""),
                         )
                     if _cred_brain_decision is not None and _cred_brain_decision.handled:
                         envelope = _build_vault_brain_answer_envelope(
@@ -19426,6 +19491,7 @@ async def chat_endpoint(
                             continuation_available=(
                                 _cred_brain_decision.continuation_available
                             ),
+                            provider_approval=_cred_brain_decision.provider_approval,
                         )
                         return encrypted_reply(envelope)
                 except Exception:
@@ -19531,12 +19597,36 @@ async def chat_endpoint(
                     len(reply_message or ""),
                     len(matches or []),
                 )
+                provider_approval = None
+                if _chat_session_id:
+                    try:
+                        from vault_credential_files_composer import (
+                            build_credential_files_facts,
+                            prepare_credential_files_approval,
+                        )
+                        review_facts = build_credential_files_facts(
+                            user_question=decrypted_message or "",
+                            vault_id=vault_id,
+                            verified_matches=matches,
+                            scanned_count=scanned,
+                            not_scanned_count=not_scanned,
+                            is_partial=is_partial,
+                            coverage_extra=coverage,
+                            authorized_unlocked=True,
+                        )
+                        provider_approval = prepare_credential_files_approval(
+                            facts=review_facts, vault_id=vault_id,
+                            session_id=str(_chat_session_id),
+                        )
+                    except Exception:
+                        provider_approval = None
                 reply = _build_credential_files_envelope(
                     matches=matches,
                     message=reply_message,
                     scanned_count=scanned,
                     not_scanned_count=not_scanned,
                     is_partial=is_partial,
+                    provider_approval=provider_approval,
                 )
                                                                       
                                                                       

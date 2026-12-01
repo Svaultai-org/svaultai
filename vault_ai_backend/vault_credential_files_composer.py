@@ -197,6 +197,8 @@ def build_credential_files_facts(
         key: {"label": label, "files": []}
         for key, label in _CATEGORY_LABELS.items()
     }
+
+
     for sf in safe_files:
         cat = _classify_file(sf)
         categories[cat]["files"].append({
@@ -286,6 +288,86 @@ def build_credential_files_facts(
     }
 
 
+def provider_credential_packet(facts: dict) -> dict:
+    """Keep IDs and folder paths out of the proposed provider packet."""
+    coverage = facts.get("coverage") or {}
+    categories = {}
+    for category, value in (facts.get("categories") or {}).items():
+        if not isinstance(value, dict):
+            continue
+        categories[str(category)[:50]] = {
+            "label": str(value.get("label") or "")[:100],
+            "files": [
+                {
+                    "file_name": str(row.get("file_name") or "")[:240],
+                    "record_count": int(row.get("record_count") or 0),
+                    "safe_service_names": [
+                        str(name)[:160]
+                        for name in (row.get("safe_service_names") or [])[:5]
+                    ],
+                }
+                for row in (value.get("files") or [])[:20]
+                if isinstance(row, dict)
+            ],
+        }
+    return {
+        "intent": "search_files_for_credentials",
+        "user_question": str(facts.get("user_question") or "")[:500],
+        "verified_file_count": int(facts.get("verified_file_count") or 0),
+        "total_records_across_files": int(
+            facts.get("total_records_across_files") or 0,
+        ),
+        "verified_credential_files": [
+            {
+                "file_name": str(row.get("file_name") or "")[:240],
+                "saved_name": str(row.get("saved_name") or "")[:240],
+                "record_count": int(row.get("record_count") or 0),
+                "safe_service_names": [
+                    str(name)[:160]
+                    for name in (row.get("safe_service_names") or [])[:5]
+                ],
+                "password_present": bool(row.get("password_present")),
+            }
+            for row in (facts.get("verified_credential_files") or [])[:20]
+            if isinstance(row, dict)
+        ],
+        "categories": categories,
+        "services_seen": [
+            str(name)[:160] for name in (facts.get("services_seen") or [])[:12]
+        ],
+        "coverage": {
+            key: coverage.get(key) for key in (
+                "total_files", "analyzed_files", "pending_files",
+                "unsupported_files", "failed_files", "is_complete",
+                "is_partial",
+            )
+        },
+        "negative_claim_allowed": bool(facts.get("negative_claim_allowed")),
+    }
+
+
+def prepare_credential_files_approval(*, facts: dict, vault_id: str,
+                                      session_id: str) -> dict | None:
+    from vault_provider_search_approval import issue_approval, packet_json
+
+    file_ids = [
+        str(row.get("file_id"))
+        for row in facts.get("verified_credential_files") or []
+        if isinstance(row, dict) and row.get("file_id")
+    ]
+    if not file_ids:
+        return None
+    packet = provider_credential_packet(facts)
+    code = issue_approval(
+        vault_id=vault_id, session_id=session_id,
+        kind="credential_search", packet=packet,
+        source_file_ids=file_ids,
+    )
+    return {
+        "code": code, "preview_json": packet_json(packet),
+    } if code else None
+
+
 async def compose_credential_files_answer(
     *,
     user_question: str,
@@ -337,5 +419,7 @@ async def compose_credential_files_answer(
 __all__ = [
     "SYSTEM_PROMPT",
     "build_credential_files_facts",
+    "provider_credential_packet",
+    "prepare_credential_files_approval",
     "compose_credential_files_answer",
 ]

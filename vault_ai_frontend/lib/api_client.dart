@@ -6110,6 +6110,37 @@ class VaultAIClient {
     return decoded;
   }
 
+  Future<String> approveProviderSearchEvidence({
+    required String authToken,
+    required String code,
+    required Map<String, dynamic> packet,
+  }) async {
+    if (!RegExp(r'^[a-f0-9]{32}$').hasMatch(code)) {
+      throw StateError('Invalid evidence approval');
+    }
+    final response = await _sessionHttp.post(
+      Uri.parse('$baseUrl/ai/evidence/approve'),
+      headers: _defaultHeaders(authToken: authToken, json: true),
+      body: jsonEncode({'code': code, 'packet': packet}),
+    );
+    if (response.statusCode != 200) {
+      _throwIfAuthExpired(response.statusCode, response.body);
+      _throwIfDeviceNotTrusted(response.statusCode, response.body);
+      _throwIfLockOrFrozen(response.statusCode, response.body);
+      throw Exception(_formatBackendError(
+        prefix: 'AI summary approval failed',
+        statusCode: response.statusCode,
+        responseBody: response.body,
+      ));
+    }
+    final decoded = jsonDecode(response.body);
+    if (decoded is! Map || decoded['answer'] is! String ||
+        (decoded['answer'] as String).trim().isEmpty) {
+      throw StateError('Invalid AI summary response');
+    }
+    return (decoded['answer'] as String).trim();
+  }
+
   Future<Map<String, dynamic>> downloadVaultFile({
     required String vaultName,
     required String fileId,
