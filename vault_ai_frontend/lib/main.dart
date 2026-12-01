@@ -21472,8 +21472,8 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
       return true;
     }
     if (!accessIsCurrent()) throw StateError('Vault session changed');
-    final inventory = await client.listZkFileMetadata(
-      authToken: token, requireLegacyComplete: true,
+    final inventory = await client.listVaultFiles(
+      vaultName: '', pin: '', authToken: token,
     );
     if (!accessIsCurrent()) throw StateError('Vault session changed');
     final raw = inventory['files'];
