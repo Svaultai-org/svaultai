@@ -976,6 +976,8 @@ def _signed_file_create_negotiation(request: Request, *, signed_reads: bool) -> 
         raise HTTPException(status_code=409, detail="signed_read_offers_required")
     if os.getenv("VAULTAI_SIGNED_FILE_CREATE_ENABLED", "false").strip().lower() != "true":
         raise HTTPException(status_code=409, detail="signed_file_create_unavailable")
+    if not pin_free_v2_file_upload_server_enabled():
+        raise HTTPException(status_code=409, detail="file_v2_upload_unavailable")
     return True
 
 
@@ -1299,7 +1301,10 @@ def _pin_free_ready_v2_files_consistent(conn, vault_id: str) -> bool:
                          ('legacy_migration_retired', 'client_v2_ready'))
                  OR (r.migrating_legacy IS NOT TRUE
                      AND r.lifecycle_state NOT IN
-                         ('legacy_migration_retired', 'client_v2_ready'))
+                         ('legacy_migration_retired', 'client_v2_ready')
+                     AND NOT (r.lifecycle_state = 'file_v2_written'
+                              AND r.verification_state = 'not_verified'
+                              AND u.id IS NULL))
                  OR (r.saved_name_override_ciphertext IS NOT NULL
                      AND (r.verification_state <> 'client_verified'
                           OR r.lifecycle_state NOT IN

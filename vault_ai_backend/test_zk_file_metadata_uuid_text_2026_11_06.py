@@ -314,6 +314,37 @@ def test_signed_mixed_v2_file_offer_requires_consistent_ready_marker(monkeypatch
         )
         conn.rollback()
 
+        # An unpublished V2 upload with no legacy-visible marker must not
+        # hide the owner's other files. Its staged bytes remain untouched.
+        with conn.cursor() as cur:
+            cur.execute("""
+                INSERT INTO file_v2_records
+                    (file_id, vault_id, crypto_version, total_bytes,
+                     chunk_size, chunk_count, lifecycle_state,
+                     verification_state, migrating_legacy, name_version)
+                VALUES ('unpublished-stage', %s, 'client_mvk_v2', 14, 14, 1,
+                        'file_v2_written', 'not_verified', false, 0)
+            """, (vault_id,))
+        assert auth_zk_routes._pin_free_ready_v2_files_consistent(conn, vault_id)
+        assert auth_zk_routes._pin_free_legacy_file_list_ready(
+            conn, vault_id, allow_ready_v2=True,
+        )
+        assert auth_zk_routes._pin_free_legacy_file_download_ready(
+            conn, vault_id, allow_ready_v2=True,
+        )
+        with conn.cursor() as cur:
+            cur.execute("SELECT COUNT(*) FROM file_v2_records")
+            assert cur.fetchone()[0] == 2
+            cur.execute("""
+                INSERT INTO uploaded_files (id, vault_id, upload_status,
+                                            storage_mode, file_size)
+                VALUES ('unpublished-stage', %s::uuid, 'complete', 'inline', 14)
+            """, (vault_id,))
+        assert not auth_zk_routes._pin_free_ready_v2_files_consistent(
+            conn, vault_id,
+        )
+        conn.rollback()
+
         monkeypatch.setenv("VAULTAI_ZK_METADATA_INVENTORY_ENABLED", "true")
         monkeypatch.setattr(auth_zk_routes, "pin_free_v2_file_reader_enabled",
                             lambda: True)

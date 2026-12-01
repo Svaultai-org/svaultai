@@ -154,9 +154,23 @@ def test_negotiation_is_explicit_default_off_and_old_clients_unchanged(
             request(create=True, reader=True), signed_reads=True,
         )
     monkeypatch.setenv("VAULTAI_SIGNED_FILE_CREATE_ENABLED", "true")
+    with pytest.raises(HTTPException) as exc:
+        routes._signed_file_create_negotiation(
+            request(create=True, reader=True), signed_reads=True,
+        )
+    assert exc.value.detail == "file_v2_upload_unavailable"
+    for key in ("FILE_V2_READ_ENABLED", "FILE_V2_WRITE_ENABLED",
+                "VAULTAI_ZK_NEW_FILE_V2_ENABLED"):
+        monkeypatch.setenv(key, "true")
     assert routes._signed_file_create_negotiation(
         request(create=True, reader=True), signed_reads=True,
     ) is True
+    monkeypatch.setenv("FILE_V2_WRITE_ENABLED", "false")
+    with pytest.raises(HTTPException) as exc:
+        routes._signed_file_create_negotiation(
+            request(create=True, reader=True), signed_reads=True,
+        )
+    assert exc.value.detail == "file_v2_upload_unavailable"
 
 
 def test_live_v2_write_offer_requires_both_file_flags_and_new_route(monkeypatch):
