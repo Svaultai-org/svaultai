@@ -132,9 +132,12 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
 
 
 
+# The public Nginx hop is not loopback inside Docker. Keep its forwarded
+# headers out of Uvicorn's ASGI client rewrite; rate_limit_auth validates
+# Nginx's overwritten X-Real-IP under nginx_single_hop instead.
 CMD ["uvicorn", "main:app", \
      "--host", "0.0.0.0", \
      "--port", "8000", \
      "--proxy-headers", \
-     "--forwarded-allow-ips", "*", \
+     "--forwarded-allow-ips", "127.0.0.1", \
      "--workers", "2"]
