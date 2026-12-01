@@ -469,6 +469,7 @@ String _safeVlogValue(String tag, String key, Object? value) {
   if (lowerKey.contains('vault_name') ||
       lowerKey.contains('vaultname') ||
       lowerKey.contains('username') ||
+      lowerKey == 'identifier_len' ||
       lowerKey.contains('display_name') ||
       lowerKey.contains('token') ||
       lowerKey.contains('authorization') ||
@@ -488,8 +489,6 @@ String _safeVlogValue(String tag, String key, Object? value) {
     return '<redacted>';
   }
   if (lowerKey.contains('pin') &&
-      lowerKey != 'pin_len' &&
-      lowerKey != 'pinlen' &&
       lowerKey != 'pin_present') {
     return '<redacted>';
   }
@@ -1311,9 +1310,6 @@ class VaultAIClient {
     _vlog('auth.login.preflight', {
       'baseUrl': baseUrl,
       'url': uri.toString(),
-      'body_len': body.length,
-      'vault_name_len': vaultName.length,
-      'pin_len': pin.length,
       'x_device_id_present': headers.containsKey('X-Device-Id'),
     });
     _vlogRequest('auth.login', uri, headers);

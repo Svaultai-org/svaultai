@@ -825,6 +825,7 @@ String _safeVlogValue(String tag, String key, Object? value) {
   if (lowerKey.contains('vaultname') ||
       lowerKey.contains('vault_name') ||
       lowerKey.contains('username') ||
+      lowerKey == 'identifier_len' ||
       lowerKey.contains('display_name') ||
       lowerKey.contains('token') ||
       lowerKey.contains('password') ||
@@ -841,7 +842,6 @@ String _safeVlogValue(String tag, String key, Object? value) {
     return '<redacted>';
   }
   if (lowerKey.contains('pin') &&
-      lowerKey != 'pin_len' &&
       lowerKey != 'pinattempts') {
     return '<redacted>';
   }
@@ -7825,23 +7825,21 @@ class _LoginPageState extends State<LoginPage> with RouteAware {
       }
       vlog('login.preflight.ok', {
         'entry_type': entryIsHandle ? 'handle' : 'username',
-        'identifier_len': vaultName.length,
-        'pin_len': pin.length,
         'auth_path': 'zk_first_then_legacy_fallback',
       });
-    } on vh.InvalidUsername catch (e) {
+    } on vh.InvalidUsername {
       releaseWebDiagnosticPrint('[zk-login-diag] '
-          'last_step=preflight type=InvalidUsername reason=${e.message}');
-      vlog('login.preflight.invalid_username', {'reason': e.message});
+          'last_step=preflight type=InvalidUsername');
+      vlog('login.preflight.invalid_username', {'type': 'InvalidUsername'});
       setState(() {
         err = 'Please enter your username.';
         loading = false;
       });
       return;
-    } on vh.InvalidVaultHandle catch (e) {
+    } on vh.InvalidVaultHandle {
       releaseWebDiagnosticPrint('[zk-login-diag] '
-          'last_step=preflight type=InvalidVaultHandle reason=${e.message}');
-      vlog('login.preflight.invalid_handle', {'reason': e.message});
+          'last_step=preflight type=InvalidVaultHandle');
+      vlog('login.preflight.invalid_handle', {'type': 'InvalidVaultHandle'});
       setState(() {
         err = 'Please enter your username.';
         loading = false;
@@ -7882,8 +7880,7 @@ class _LoginPageState extends State<LoginPage> with RouteAware {
     {
       try {
         releaseWebDiagnosticPrint('[zk-login-step] page/submit_entry '
-            'entry_type=${entryIsHandle ? "handle" : "username"} '
-            'identifier_len=${vaultName.length} pin_len=${pin.length}');
+            'entry_type=${entryIsHandle ? "handle" : "username"}');
         vlog('login.zk.attempt', {
           'entry_type': entryIsHandle ? 'handle' : 'username',
         });
