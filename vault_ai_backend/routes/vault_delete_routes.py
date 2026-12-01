@@ -423,7 +423,7 @@ def _verify_pin(vault_id: str, pin: Optional[str]) -> bool:
 
 def _zk_delete_proof_enabled() -> bool:
     return os.getenv(
-        "VAULTAI_ZK_DELETE_PROOF_ENABLED", "false",
+        "VAULTAI_ZK_DELETE_PROOF_ENABLED", "true",
     ).strip().lower() == "true"
 
 

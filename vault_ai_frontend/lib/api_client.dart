@@ -1564,23 +1564,13 @@ class VaultAIClient {
     String? zkProofToken,
     required String confirmationPhrase,
   }) async {
-    if ((pin == null) == (zkProofToken == null)) {
-      throw ArgumentError(
-          'Exactly one delete verification method is required.');
-    }
-    final proofOnly = kEnableZkPrivateOnlyUnlock ||
-        signedAuthDeviceOfferedForToken(authToken);
-    if (proofOnly &&
-        (pin != null || zkProofToken == null || zkProofToken.isEmpty)) {
+    if (pin != null || zkProofToken == null || zkProofToken.isEmpty) {
       throw StateError('Private vault deletion requires an OPAQUE proof.');
     }
-    final uri = Uri.parse(proofOnly
-        ? '$baseUrl/vault/delete/confirm-proof'
-        : '$baseUrl/vault/delete/confirm');
+    final uri = Uri.parse('$baseUrl/vault/delete/confirm-proof');
     final body = jsonEncode({
       'request_token': requestToken,
-      if (pin != null) 'pin': pin,
-      if (zkProofToken != null) 'zk_proof_token': zkProofToken,
+      'zk_proof_token': zkProofToken,
       'confirmation_phrase': confirmationPhrase,
     });
     final response = await _runWithNetLog(
