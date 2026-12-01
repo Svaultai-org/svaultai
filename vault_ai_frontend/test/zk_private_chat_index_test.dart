@@ -278,6 +278,17 @@ void main() {
       expect(result.selection?.id, id, reason: prompt);
       expect(result.maySendToGeneralAi, isFalse);
     }
+    final savedRecording = index.files.singleWhere((file) => file.id == 'audio-1');
+    final transcript = ZkLocalChatRouter.resolve(
+      prompt: 'what did I say in the recording?',
+      savedItems: index.savedItems,
+      files: index.files,
+      previousSelection: savedRecording,
+    );
+    expect(transcript.action, ZkLocalChatAction.readText);
+    expect(localFileTextExcerpt(transcript.selection!),
+        'launch complete at noon');
+    expect(transcript.mayOfferProviderEvidence, isFalse);
   });
 
   test('user-written private file description is searchable on device',

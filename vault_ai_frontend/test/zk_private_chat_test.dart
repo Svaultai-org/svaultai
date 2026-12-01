@@ -141,6 +141,93 @@ void main() {
         isNull);
   });
 
+  test('selected recording uses only saved local text for spoken follow-ups',
+      () {
+    const audio = ZkLocalChatRecord(
+      kind: ZkLocalChatKind.file,
+      id: 'synthetic-audio',
+      title: 'voice.m4a',
+      mediaKind: ZkLocalMediaKind.audio,
+      readableText: 'The launch is complete at noon.',
+    );
+    for (final prompt in [
+      'read the transcript',
+      'show me the saved transcript',
+      'what did I say in it?',
+      'what did I say in the recording?',
+    ]) {
+      final result = ZkLocalChatRouter.resolve(
+        prompt: prompt,
+        savedItems: const [],
+        files: const [audio],
+        previousSelection: audio,
+      );
+      expect(result.action, ZkLocalChatAction.readText, reason: prompt);
+      expect(localFileTextExcerpt(result.selection!),
+          'The launch is complete at noon.');
+      expect(result.maySendToGeneralAi, isFalse);
+      expect(result.mayOfferProviderEvidence, isFalse);
+    }
+    final found = ZkLocalChatRouter.resolve(
+      prompt: 'find launch is complete in the recording',
+      savedItems: const [],
+      files: const [audio],
+      previousSelection: audio,
+    );
+    expect(found.action, ZkLocalChatAction.findText);
+    expect(found.textQuery, 'launch is complete');
+    expect(localFileTextMatchExcerpt(found.selection!, found.textQuery!),
+        contains('launch is complete'));
+    expect(found.mayOfferProviderEvidence, isFalse);
+    expect(
+      ZkLocalChatRouter.resolve(
+        prompt: 'read the transcript',
+        savedItems: const [],
+        files: const [audio],
+      ).disposition,
+      ZkLocalChatDisposition.notFound,
+    );
+  });
+
+  test('recording wording cannot read a video or missing saved text', () {
+    const video = ZkLocalChatRecord(
+      kind: ZkLocalChatKind.file,
+      id: 'synthetic-video',
+      title: 'clip.mp4',
+      mediaKind: ZkLocalMediaKind.video,
+      readableText: 'OCR from a sign',
+    );
+    const audioWithoutText = ZkLocalChatRecord(
+      kind: ZkLocalChatKind.file,
+      id: 'synthetic-empty-audio',
+      title: 'other.m4a',
+      mediaKind: ZkLocalMediaKind.audio,
+      searchText: 'Saved filename and notes',
+    );
+    for (final prompt in [
+      'what did I say in the recording?',
+      'find OCR in the recording',
+    ]) {
+      final result = ZkLocalChatRouter.resolve(
+        prompt: prompt,
+        savedItems: const [],
+        files: const [video],
+        previousSelection: video,
+      );
+      expect(result.disposition, ZkLocalChatDisposition.notFound);
+      expect(result.maySendToGeneralAi, isFalse);
+    }
+    final missing = ZkLocalChatRouter.resolve(
+      prompt: 'read the transcript',
+      savedItems: const [],
+      files: const [audioWithoutText],
+      previousSelection: audioWithoutText,
+    );
+    expect(missing.action, ZkLocalChatAction.readText);
+    expect(localFileTextExcerpt(missing.selection!), isNull);
+    expect(missing.mayOfferProviderEvidence, isFalse);
+  });
+
   test('private miss does not fall through to general AI', () {
     final result = ZkLocalChatRouter.resolve(
       prompt: 'Where is my passport?',

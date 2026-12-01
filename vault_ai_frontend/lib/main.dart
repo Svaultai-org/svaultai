@@ -23337,9 +23337,13 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
               local.action == zk_private_chat.ZkLocalChatAction.readText) {
             final excerpt = zk_private_chat.localFileTextExcerpt(selected);
             final reply = excerpt == null
-                ? 'I can open “${selected.title}”, but its text is not '
-                    'available in private chat yet.'
-                : '“${selected.title}”:\n$excerpt';
+                ? selected.mediaKind == zk_private_chat.ZkLocalMediaKind.audio
+                    ? 'I can open “${selected.title}”, but no saved text for this recording is available in private chat yet.'
+                    : 'I can open “${selected.title}”, but its text is not '
+                        'available in private chat yet.'
+                : selected.mediaKind == zk_private_chat.ZkLocalMediaKind.audio
+                    ? 'Saved text for “${selected.title}”:\n$excerpt'
+                    : '“${selected.title}”:\n$excerpt';
             answer = kZkChatFileCardsEnabled
                 ? _Msg(
                     'assistant', reply,
@@ -23358,10 +23362,14 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
               selected, local.textQuery ?? '',
             );
             final reply = selected.readableText?.trim().isNotEmpty != true
-                ? 'Text from “${selected.title}” is not available in private chat yet.'
+                ? selected.mediaKind == zk_private_chat.ZkLocalMediaKind.audio
+                    ? 'No saved text for “${selected.title}” is available in private chat yet.'
+                    : 'Text from “${selected.title}” is not available in private chat yet.'
                 : passage == null
                     ? 'I could not find “${local.textQuery}” in the text I could read from “${selected.title}”.'
-                    : 'From “${selected.title}”:\n$passage';
+                    : selected.mediaKind == zk_private_chat.ZkLocalMediaKind.audio
+                        ? 'From the saved text for “${selected.title}”:\n$passage'
+                        : 'From “${selected.title}”:\n$passage';
             answer = kZkChatFileCardsEnabled
                 ? _Msg(
                     'assistant', reply,

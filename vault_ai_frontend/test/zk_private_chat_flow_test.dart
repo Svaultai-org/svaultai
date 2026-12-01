@@ -319,6 +319,48 @@ void main() {
     expect(generalCalls, 0);
   });
 
+  test('selected recording follow-up refreshes saved text without AI',
+      () async {
+    const stale = ZkLocalChatRecord(
+      kind: ZkLocalChatKind.file,
+      id: 'voice',
+      title: 'old-voice.m4a',
+      mediaKind: ZkLocalMediaKind.audio,
+      readableText: 'STALE words',
+    );
+    const current = ZkLocalChatRecord(
+      kind: ZkLocalChatKind.file,
+      id: 'voice',
+      title: 'voice.m4a',
+      mediaKind: ZkLocalMediaKind.audio,
+      readableText: 'CURRENT words about launch',
+    );
+    var generalCalls = 0;
+    final flow = ZkPrivateChatFlow(
+      accessIsCurrent: () => true,
+      loadIndex: () async => const ZkPrivateChatIndex(
+        savedItems: [], files: [current], incomplete: false,
+      ),
+      sendGeneral: (_, __) async {
+        generalCalls++;
+        return 'unexpected network reply';
+      },
+    );
+    flow.rememberLocalSelection(stale);
+    expect(flow.shouldUsePreviousPrivateResult('read the transcript'), isTrue);
+    final read = await flow.run('read the transcript');
+    expect(read.local.action, ZkLocalChatAction.readText);
+    expect(localFileTextExcerpt(read.local.selection!),
+        'CURRENT words about launch');
+    final found = await flow.run('find launch in the recording');
+    expect(found.local.action, ZkLocalChatAction.findText);
+    expect(localFileTextMatchExcerpt(
+        found.local.selection!, found.local.textQuery!),
+        contains('CURRENT'));
+    expect(found.local.mayOfferProviderEvidence, isFalse);
+    expect(generalCalls, 0);
+  });
+
   test('ordinal follow-up refreshes proof mode for each listed choice',
       () async {
     var generalCalls = 0;

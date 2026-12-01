@@ -169,9 +169,20 @@ class ZkLocalChatRouter {
     r'what\s+is\s+written\s+in\s+(?:it|that|this))[?.!]*$',
     caseSensitive: false,
   );
+  static final RegExp _readSavedRecordingTextFollowUp = RegExp(
+    r'^(?:please\s+)?(?:(?:read|show)\s+(?:me\s+)?(?:the\s+)?'
+    r'(?:saved\s+)?transcript|what\s+did\s+i\s+say\s+in\s+'
+    r'(?:it|that|this|the\s+recording))[?.!]*$',
+    caseSensitive: false,
+  );
   static final RegExp _findTextInSelection = RegExp(
     r'^(?:find|search\s+for)\s+(.{1,120}?)\s+in\s+'
     r'(?:it|that|this|the\s+file)[?.!]*$',
+    caseSensitive: false,
+  );
+  static final RegExp _findTextInSelectedAudio = RegExp(
+    r'^(?:find|search\s+for)\s+(.{1,120}?)\s+in\s+'
+    r'(?:the\s+)?(?:recording|audio|voice\s+memo)[?.!]*$',
     caseSensitive: false,
   );
   static final RegExp _askAboutSelectedText = RegExp(
@@ -197,7 +208,9 @@ class ZkLocalChatRouter {
   static bool referencesPreviousPrivateResult(String prompt) =>
       _contextReference.hasMatch(prompt) ||
       _readTextFollowUp.hasMatch(prompt.trim()) ||
+      _readSavedRecordingTextFollowUp.hasMatch(prompt.trim()) ||
       _findTextInSelection.hasMatch(prompt.trim()) ||
+      _findTextInSelectedAudio.hasMatch(prompt.trim()) ||
       _askAboutSelectedText.hasMatch(prompt.trim()) ||
       _relatedCue.hasMatch(prompt) ||
       _ordinalFollowUp.hasMatch(prompt);
@@ -319,12 +332,18 @@ class ZkLocalChatRouter {
         selection: previous,
       );
     }
-    if (_readTextFollowUp.hasMatch(query)) {
+    final readSavedRecordingText =
+        _readSavedRecordingTextFollowUp.hasMatch(query);
+    if (_readTextFollowUp.hasMatch(query) || readSavedRecordingText) {
       final previous = previousSelection;
       final current = previous == null || previous.kind != ZkLocalChatKind.file
           ? <ZkLocalChatRecord>[]
           : files.where((file) => file.id == previous.id).toList();
       if (current.length != 1) {
+        return const ZkLocalChatResult(ZkLocalChatDisposition.notFound);
+      }
+      if (readSavedRecordingText &&
+          current.single.mediaKind != ZkLocalMediaKind.audio) {
         return const ZkLocalChatResult(ZkLocalChatDisposition.notFound);
       }
       return ZkLocalChatResult(
@@ -334,7 +353,9 @@ class ZkLocalChatRouter {
         action: ZkLocalChatAction.readText,
       );
     }
+    final audioSearch = _findTextInSelectedAudio.firstMatch(query);
     final textSearch = _findTextInSelection.firstMatch(query) ??
+        audioSearch ??
         _askAboutSelectedText.firstMatch(query);
     if (textSearch != null) {
       final previous = previousSelection;
@@ -342,6 +363,10 @@ class ZkLocalChatRouter {
           ? <ZkLocalChatRecord>[]
           : files.where((file) => file.id == previous.id).toList();
       if (current.length != 1) {
+        return const ZkLocalChatResult(ZkLocalChatDisposition.notFound);
+      }
+      if (audioSearch != null &&
+          current.single.mediaKind != ZkLocalMediaKind.audio) {
         return const ZkLocalChatResult(ZkLocalChatDisposition.notFound);
       }
       return ZkLocalChatResult(
