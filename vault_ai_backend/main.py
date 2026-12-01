@@ -1464,7 +1464,34 @@ def password_strength_warning(password: Optional[str]) -> Optional[str]:
 
     return None
 
+def _intent_memory_flags(memory: dict) -> dict:
+    """Give the intent model context shape, never saved private values."""
+    if not isinstance(memory, dict):
+        return {}
+    flags = {}
+    for name in (
+        "pending_login_draft", "last_generated_login", "pending_edit",
+        "pending_delete_login", "pending_action", "pending_field",
+    ):
+        if memory.get(name):
+            flags[name] = True
+    pending_file = memory.get("pending_named_file")
+    if pending_file:
+        kind = (
+            str(pending_file.get("asset_kind") or "").strip().lower()
+            if isinstance(pending_file, dict) else ""
+        )
+        flags["pending_named_file"] = {
+            "asset_kind": kind if kind in {
+                "audio recording", "video", "image", "file",
+            } else "file",
+        }
+    return flags
+
+
 async def detect_vault_intent(message: str, memory: dict, vault_name: str) -> dict:
+    del vault_name  # The user-chosen name is not needed for routing.
+    safe_memory = _intent_memory_flags(memory)
     prompt = f"""
 You are the intent detection brain for VaultAI.
 
@@ -1788,7 +1815,7 @@ For generate_login, also set "parts_wanted":
   - "full"              — user asked to generate the whole login, or said
                           "create credentials" without specifying parts
 
-User vault name: {vault_name}
+User vault name: VaultAI
 
 PENDING-NAMING CONTEXT:
 If conversation memory contains a "pending_named_file" entry, the user
@@ -1825,8 +1852,8 @@ file. A backend guard also enforces this, but the LLM must make the
 right call first so the user gets the correct response on the first
 hop.
 
-Conversation memory:
-{json.dumps(memory)}
+Conversation state flags (private values omitted):
+{json.dumps(safe_memory)}
 
 User message:
 {message}

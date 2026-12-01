@@ -1,6 +1,8 @@
 """Private vault evidence is provider-local only after an explicit turn."""
 
 import asyncio
+import json
+from types import SimpleNamespace
 from unittest import mock
 
 import pytest
@@ -252,3 +254,48 @@ def test_service_metadata_provider_sinks_wait_for_consent():
         "private service", client,
     )) is None
     client.chat.completions.create.assert_not_awaited()
+
+
+def test_legacy_intent_prompt_omits_saved_chat_memory_values():
+    import main
+
+    memory = {
+        "pending_login_draft": {
+            "service": "private bank",
+            "username": "private-user@example.test",
+            "password": "synthetic-secret-9213",
+        },
+        "last_generated_login": {"password": "synthetic-secret-6192"},
+        "pending_named_file": {
+            "file_name": "private-therapy-recording.wav",
+            "asset_kind": "audio recording",
+        },
+    }
+    assert main._intent_memory_flags(memory) == {
+        "pending_login_draft": True,
+        "last_generated_login": True,
+        "pending_named_file": {"asset_kind": "audio recording"},
+    }
+    captured = {}
+
+    async def fake_complete(**kwargs):
+        captured.update(kwargs)
+        return SimpleNamespace(content=json.dumps({"intent": "general_chat"}))
+
+    with mock.patch(
+        "vault_ai_provider.chat_complete_with_fallback",
+        side_effect=fake_complete,
+    ):
+        result = asyncio.run(main.detect_vault_intent(
+            "What can you do?", memory, "private-vault-name",
+        ))
+    assert result["intent"] == "general_chat"
+    prompt = captured["messages"][1]["content"]
+    assert "pending_login_draft" in prompt
+    assert "audio recording" in prompt
+    for secret in (
+        "private bank", "private-user@example.test", "synthetic-secret-9213",
+        "synthetic-secret-6192", "private-therapy-recording.wav",
+        "private-vault-name",
+    ):
+        assert secret not in prompt
