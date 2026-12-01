@@ -28,6 +28,7 @@ class LegacyMemoryV2Preparation {
   final bool Function() accessIsCurrent;
   final void Function(int verified)? onProgress;
   final bool confirmAfterReadback;
+  final bool deferUnreadableSource;
 
   const LegacyMemoryV2Preparation({
     required this.export,
@@ -39,6 +40,7 @@ class LegacyMemoryV2Preparation {
     required this.accessIsCurrent,
     this.onProgress,
     this.confirmAfterReadback = false,
+    this.deferUnreadableSource = false,
   });
 
   void _requireAccess() {
@@ -83,13 +85,26 @@ class LegacyMemoryV2Preparation {
       if (existingVerifiedSnapshots[id] == source.sourceSnapshot) {
         continue;
       }
-      final plaintext = await codec.decodeLegacyString(source.ciphertext);
-      _requireAccess();
-      final decoded = jsonDecode(plaintext);
-      if (decoded is! Map<String, dynamic> ||
-          decoded.isEmpty ||
-          (decoded['memory_type'] != null && decoded['memory_type'] != type)) {
-        throw const FormatException('Invalid older Memory payload');
+      late final String plaintext;
+      try {
+        plaintext = await codec.decodeLegacyString(source.ciphertext);
+        _requireAccess();
+        final decoded = jsonDecode(plaintext);
+        if (decoded is! Map<String, dynamic> ||
+            decoded.isEmpty ||
+            (decoded['memory_type'] != null && decoded['memory_type'] != type)) {
+          throw const FormatException('Invalid older Memory payload');
+        }
+      } on FormatException {
+        _requireAccess();
+        if (!deferUnreadableSource) rethrow;
+        // Only a local pre-write decode failure can be deferred. The active
+        // reader continues to report this row unavailable.
+        continue;
+      } on SecretBoxAuthenticationError {
+        _requireAccess();
+        if (!deferUnreadableSource) rethrow;
+        continue;
       }
       final ciphertext = b64urlEncode(
         await aesGcmWrap(memoryKey, utf8.encode(plaintext)),

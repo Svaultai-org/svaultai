@@ -6288,6 +6288,7 @@ Future<void> _prepareOlderMemoriesOnDemand({
         proofProvider: source.proof,
         accessIsCurrent: source.stillCurrent,
         confirmAfterReadback: true,
+        deferUnreadableSource: true,
         post: (path, body) async {
           if (!RegExp(
                   r'^/vault/memory/legacy-copy/[1-9][0-9]*/(stage|confirm)$')

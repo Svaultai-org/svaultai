@@ -18,6 +18,8 @@ void main() {
       {bool corruptReadback = false,
       bool invalidateAfterStage = false,
       bool confirmAfterReadback = false,
+      bool unreadableEarlierRecord = false,
+      bool deferUnreadableSource = false,
       bool reuseProtectedCopy = false,
       void Function(int)? onProgress}) async {
     final legacyJson = jsonEncode(<String, dynamic>{
@@ -29,6 +31,7 @@ void main() {
     });
     final legacyCiphertext = await codec
         .encodeLegacyItem(jsonDecode(legacyJson) as Map<String, dynamic>);
+    final unreadableCiphertext = base64.encode(List<int>.filled(28, 0));
     final existingCopy = b64urlEncode(await aesGcmWrap(
       await VaultKeyHierarchy(mvk).memoryKey(),
       utf8.encode(legacyJson),
@@ -64,6 +67,12 @@ void main() {
           return <String, dynamic>{
             ...common,
             'records': <Map<String, dynamic>>[
+              if (unreadableEarlierRecord)
+                <String, dynamic>{
+                  'memory_id': 41,
+                  'memory_type': 'note',
+                  'ciphertext_chars': unreadableCiphertext.length,
+                },
               <String, dynamic>{
                 'memory_id': 42,
                 'memory_type': 'note',
@@ -74,14 +83,17 @@ void main() {
           };
         }
         expect(mode, 'read_memory');
-        expect(body['memory_id'], 42);
+        final memoryId = body['memory_id'];
+        expect(memoryId, unreadableEarlierRecord ? anyOf(41, 42) : 42);
+        final sourceCiphertext = memoryId == 41
+            ? unreadableCiphertext : legacyCiphertext;
         return <String, dynamic>{
           ...common,
-          'memory_id': 42,
+          'memory_id': memoryId,
           'offset': 0,
-          'ciphertext_chunk': legacyCiphertext,
-          'total_chars': legacyCiphertext.length,
-          'next_offset': legacyCiphertext.length,
+          'ciphertext_chunk': sourceCiphertext,
+          'total_chars': sourceCiphertext.length,
+          'next_offset': sourceCiphertext.length,
           'done': true,
           'source_snapshot': snapshot,
           'source_metadata': <String, dynamic>{'memory_type': 'note'},
@@ -96,6 +108,7 @@ void main() {
       accessIsCurrent: () => current,
       onProgress: onProgress,
       confirmAfterReadback: confirmAfterReadback,
+      deferUnreadableSource: deferUnreadableSource,
       post: (path, body) async {
         calls.add(path);
         final wire = jsonEncode(body);
@@ -207,10 +220,32 @@ void main() {
     expect(changed.calls, contains('/vault/memory/legacy-copy/42/stage'));
   });
 
+  test('on-demand opening defers an unreadable source and prepares later rows',
+      () async {
+    final strict = await setup(unreadableEarlierRecord: true);
+    await expectLater(
+      strict.preparation.prepare(),
+      throwsA(isA<SecretBoxAuthenticationError>()),
+    );
+    expect(strict.calls, isNot(contains('/vault/memory/legacy-copy/42/stage')));
+
+    final verified = <int>[];
+    final onDemand = await setup(
+      unreadableEarlierRecord: true,
+      deferUnreadableSource: true,
+      onProgress: verified.add,
+    );
+    expect(await onDemand.preparation.prepare(), 1);
+    expect(verified, <int>[1]);
+    expect(onDemand.calls, isNot(contains('/vault/memory/legacy-copy/41/stage')));
+    expect(onDemand.calls, contains('/vault/memory/legacy-copy/42/stage'));
+  });
+
   test('confirmation never follows a changed readback', () async {
     final action = await setup(
       confirmAfterReadback: true,
       corruptReadback: true,
+      deferUnreadableSource: true,
     );
     await expectLater(action.preparation.prepare(), throwsFormatException);
     expect(action.calls.where((path) => path.endsWith('/confirm')), isEmpty);
