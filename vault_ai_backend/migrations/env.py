@@ -164,6 +164,13 @@ def run_migrations_online() -> None:
 
         with context.begin_transaction():
             _log("tx.open", in_transaction=connection.in_transaction())
+            # Multiple Uvicorn workers (or overlapping containers) can start
+            # against the same pre-upgrade database. Serialize the entire
+            # version-table check and migration run in PostgreSQL itself.
+            # A transaction-scoped advisory lock works through the Supabase
+            # pooler and is released automatically on success or failure.
+            connection.execute(text("SELECT pg_advisory_xact_lock(1398161737, 1296643922)"))
+            _log("schema_lock.acquired")
             _ensure_wide_version_table(connection)
             _log("wide_version_table.ready")
             context.run_migrations()
