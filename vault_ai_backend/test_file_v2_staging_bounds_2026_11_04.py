@@ -23,7 +23,14 @@ class _ChunkCursor:
 
     def execute(self, sql, params):
         compact = " ".join(sql.lower().split())
-        if compact.startswith("select verification_state, lifecycle_state"):
+        if compact.startswith("select total_bytes, account_id from vaults"):
+            self.result = (0, None)
+        elif "as staged_bytes" in compact:
+            self.result = (self.state.get("staged_bytes", 3),
+                           self.state.get("staged_files", 1))
+        elif compact.startswith("select file_size, length(encrypted_file_data)"):
+            self.result = self.state.get("legacy_source", (3, 20))
+        elif compact.startswith("select verification_state, lifecycle_state"):
             self.result = self.state["record"]
         elif compact.startswith("insert into file_v2_chunks"):
             file_id, index, ciphertext = params
@@ -65,7 +72,7 @@ class _ChunkConnection:
 
 @pytest.fixture
 def staged(monkeypatch):
-    conn = _ChunkConnection(("not_verified", "file_v2_written", 1024, 1, 3))
+    conn = _ChunkConnection(("not_verified", "file_v2_written", 1024, 1, 3, False))
     monkeypatch.setattr(route, "get_db", lambda: conn)
     monkeypatch.setattr(route, "_enabled", lambda *_: None)
     monkeypatch.setattr(route, "require_content_write", lambda *_: None)
@@ -140,6 +147,33 @@ def test_v3_manifest_stage_preserves_large_extra_source(monkeypatch):
     assert inserts[0].args[1][-1] == 3
     assert source["extracted_text"] == "x" * (201 * 1024)
     conn.commit.assert_called_once()
+
+
+def test_tiny_legacy_source_cannot_claim_a_64mb_sidecar(monkeypatch):
+    monkeypatch.setenv("VAULTAI_ZK_LEGACY_FILE_EXTRA_STAGE_ENABLED", "true")
+    monkeypatch.setenv("VAULTAI_ZK_LEGACY_FILE_EXTRA_V3_ENABLED", "true")
+    monkeypatch.setattr(route, "_enabled", lambda *_: None)
+    monkeypatch.setattr(route, "require_content_write", lambda *_: None)
+    payload, source = _v3_manifest("x" * (201 * 1024))
+    payload = payload.model_copy(update={
+        "total_bytes": route.MAX_FILE_BYTES,
+        "chunk_size": route.MAX_CHUNK_BYTES,
+        "chunk_count": route.MAX_FILE_BYTES // route.MAX_CHUNK_BYTES,
+    })
+    conn = MagicMock()
+    conn.cursor.return_value.fetchone.side_effect = [
+        (len(source["encrypted_file_data"]),
+         len(source["extracted_text"].encode()),
+         len(source["relative_path"].encode())),
+        tuple(source[field] for field in route.FILE_SOURCE_FIELDS),
+    ]
+    monkeypatch.setattr(route, "get_db", lambda: conn)
+    with pytest.raises(HTTPException) as rejected:
+        route.create_manifest(payload, {"vault_id": "synthetic-vault"})
+    assert rejected.value.status_code == 413
+    assert rejected.value.detail == "file_v2_migration_size_exceeded"
+    assert not any("INSERT INTO file_v2_records" in call.args[0]
+                   for call in conn.cursor.return_value.execute.call_args_list)
 
 
 def test_v3_manifest_rejects_oversized_text_and_ciphertext_before_insert(
@@ -221,6 +255,35 @@ def test_chunk_retry_with_different_bytes_is_rejected(staged):
     assert staged.rollbacks == 1
 
 
+def test_old_over_quota_manifest_cannot_accept_more_chunks(staged):
+    staged.state["staged_bytes"] = route.MAX_VAULT_BYTES + 1
+    payload = route.Chunk(
+        file_id="synthetic", chunk_index=0,
+        ciphertext=_encoded(b"a" * (3 + route.GCM_FRAMING_BYTES)),
+    )
+    with pytest.raises(HTTPException) as rejected:
+        route.put_chunk(payload, {"vault_id": "synthetic-vault"})
+    assert rejected.value.status_code == 413
+    assert staged.state["chunks"] == {}
+    assert staged.commits == 0
+
+
+def test_old_oversized_migration_manifest_cannot_accept_chunks(staged):
+    staged.state["record"] = (
+        "not_verified", "file_v2_written", route.MAX_CHUNK_BYTES,
+        64, route.MAX_FILE_BYTES, True,
+    )
+    payload = route.Chunk(
+        file_id="synthetic", chunk_index=0,
+        ciphertext=_encoded(b"a" * (3 + route.GCM_FRAMING_BYTES)),
+    )
+    with pytest.raises(HTTPException) as rejected:
+        route.put_chunk(payload, {"vault_id": "synthetic-vault"})
+    assert rejected.value.status_code == 413
+    assert rejected.value.detail == "file_v2_migration_size_exceeded"
+    assert staged.state["chunks"] == {}
+
+
 @pytest.mark.parametrize("index,length,detail", [
     (1, 31, "file_v2_chunk_index_out_of_range"),
     (0, 30, "file_v2_chunk_length_mismatch"),
@@ -237,7 +300,7 @@ def test_chunk_framing_is_checked_before_write(staged, index, length, detail):
 
 
 def test_published_new_file_cannot_be_changed_or_deleted(staged):
-    staged.state["record"] = ("not_verified", "client_v2_ready", 1024, 1, 3)
+    staged.state["record"] = ("not_verified", "client_v2_ready", 1024, 1, 3, False)
     payload = route.Chunk(
         file_id="synthetic", chunk_index=0,
         ciphertext=_encoded(b"x" * (3 + route.GCM_FRAMING_BYTES)),

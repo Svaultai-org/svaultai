@@ -349,3 +349,29 @@ def test_account_quota_uses_higher_of_counter_and_vault_sum(monkeypatch):
     monkeypatch.setattr(billing, "get_entitlement", lambda _:
                         SimpleNamespace(used_bytes=90, effective_limit_bytes=200))
     assert route._account_quota(Cursor(), "account-a", 70) == (200, 90)
+
+
+def test_publish_reserves_capacity_for_other_staged_files(monkeypatch):
+    class Cursor:
+        def __init__(self):
+            self.result = None
+            self.excluded = None
+
+        def execute(self, sql, params):
+            if "FROM accounts" in sql:
+                self.result = {"account_id": "account-a"}
+            elif "AS staged_bytes" in sql:
+                self.result = {"staged_bytes": 20, "staged_files": 1}
+                self.excluded = params[-1]
+            else:
+                self.result = {"used": 80}
+
+        def fetchone(self):
+            return self.result
+
+    import billing
+    monkeypatch.setattr(billing, "get_entitlement", lambda _:
+                        SimpleNamespace(used_bytes=90, effective_limit_bytes=200))
+    cursor = Cursor()
+    assert route._account_quota(cursor, "account-a", 70, "current-file") == (200, 110)
+    assert cursor.excluded == "current-file"

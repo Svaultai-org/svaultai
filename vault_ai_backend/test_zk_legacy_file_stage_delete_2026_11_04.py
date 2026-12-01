@@ -268,7 +268,7 @@ def test_manifest_persists_stage_marker_and_retry_cannot_change_it(monkeypatch):
                 )
             elif query.startswith("insert into file_v2_records"):
                 assert "migrating_legacy" in query
-                marker = params[-1]
+                marker = params[-2]
                 if self.recorded_marker is None:
                     self.recorded_marker = marker
                     self.result = (FILE_ID,)
@@ -276,7 +276,7 @@ def test_manifest_persists_stage_marker_and_retry_cannot_change_it(monkeypatch):
                     self.result = None
             elif query.startswith("select 1 from file_v2_records"):
                 assert "migrating_legacy=%s" in query
-                self.result = (1,) if params[-2] == self.recorded_marker else None
+                self.result = (1,) if params[-3] == self.recorded_marker else None
             else:
                 raise AssertionError(f"Unexpected SQL: {query[:100]}")
 

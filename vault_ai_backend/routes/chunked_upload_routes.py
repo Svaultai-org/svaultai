@@ -16,6 +16,10 @@ from auth_local import verify_session_token
 from device_gate import verify_trusted_device
 from chunked_aead import CHUNK_NONCE_BYTES, CHUNK_TAG_BYTES
 from chunked_tokens import issue_chunk_token, load_ttl_seconds, verify_chunk_token
+from storage_quota import (
+    account_usage_for_update, pending_v2_staging,
+    sync_account_storage_total,
+)
 from vault_core import MAX_VAULT_BYTES, get_db, verify_vault_pin
 from zk_migration_flags import ZkMigrationFlags
 
@@ -137,19 +141,32 @@ def sweep_all_stale_uploads() -> dict:
         )
         groups = cur.fetchall() or []
 
+        account_ids = set()
         total_files = 0
         total_bytes = 0
-        for g in groups:
+        for g in sorted(groups, key=lambda group: str(group["vault_id"])):
             cur.execute(
                 """
                 UPDATE vaults
                 SET total_bytes = GREATEST(total_bytes - %s, 0)
                 WHERE vault_id = %s
+                RETURNING account_id
                 """,
                 (int(g["bytes_freed"] or 0), g["vault_id"]),
             )
+            updated = cur.fetchone()
+            if updated and updated.get("account_id"):
+                account_ids.add(str(updated["account_id"]))
             total_files += int(g["files_swept"] or 0)
             total_bytes += int(g["bytes_freed"] or 0)
+
+        for account_id in sorted(account_ids):
+            cur.execute(
+                "SELECT account_id FROM accounts WHERE account_id = %s FOR UPDATE",
+                (account_id,),
+            )
+            if cur.fetchone() is not None:
+                sync_account_storage_total(cur, account_id)
 
         conn.commit()
         return {
@@ -225,7 +242,7 @@ async def upload_file_init(
                                                                     
         cur.execute(
             """
-            SELECT total_bytes
+            SELECT total_bytes, account_id
             FROM vaults
             WHERE vault_id = %s
             FOR UPDATE
@@ -238,19 +255,23 @@ async def upload_file_init(
             raise HTTPException(status_code=404, detail="Vault not found")
 
                                                                      
-        from billing import get_account_id_for_vault, get_entitlement
-        _billing_account_id = get_account_id_for_vault(vault_id)
+        _billing_account_id = (
+            str(vn["account_id"]) if vn.get("account_id") else None
+        )
         if _billing_account_id is None:
             _billing_limit = int(MAX_VAULT_BYTES)
             _billing_used = int(vn["total_bytes"] or 0)
+            _staged, _ = pending_v2_staging(cur, vault_id=vault_id)
         else:
-            _ent = get_entitlement(_billing_account_id)
-            _billing_limit = _ent.effective_limit_bytes
-            _billing_used = _ent.used_bytes
+            _billing_limit, _billing_used = account_usage_for_update(
+                cur, _billing_account_id,
+            )
+            _staged, _ = pending_v2_staging(
+                cur, account_id=_billing_account_id,
+            )
 
-        projected = _billing_used + payload.total_bytes
+        projected = _billing_used + _staged + payload.total_bytes
         if projected > _billing_limit:
-            conn.rollback()
             used_mb = _billing_used / (1024 * 1024)
             limit_mb = _billing_limit / (1024 * 1024)
             raise HTTPException(
@@ -416,8 +437,13 @@ async def upload_file_init(
             """,
             (payload.total_bytes, vault_id),
         )
+        if _billing_account_id is not None:
+            sync_account_storage_total(cur, _billing_account_id)
 
         conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
     finally:
         conn.close()
 
@@ -735,10 +761,23 @@ async def _abort_pending_chunk_upload(*, vault_id: str, file_id: str):
             UPDATE vaults
             SET total_bytes = GREATEST(total_bytes - %s, 0)
             WHERE vault_id = %s
+            RETURNING account_id
             """,
             (int(deleted["file_size"] or 0), vault_id),
         )
+        updated = cur.fetchone()
+        if updated and updated.get("account_id"):
+            account_id = str(updated["account_id"])
+            cur.execute(
+                "SELECT account_id FROM accounts WHERE account_id = %s FOR UPDATE",
+                (account_id,),
+            )
+            if cur.fetchone() is not None:
+                sync_account_storage_total(cur, account_id)
         conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
     finally:
         conn.close()
 

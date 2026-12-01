@@ -31,6 +31,7 @@ from routes.file_v2_routes import (
 from subscription_entitlement import require_content_write
 from vault_core import MAX_VAULT_BYTES, get_db, is_vault_zk_adopted
 from routes.auth_zk_routes import consume_recent_zk_proof
+from storage_quota import account_usage_for_update, pending_v2_staging
 
 
 router = APIRouter()
@@ -98,25 +99,25 @@ def _validate_framing(record: dict, chunks: list) -> None:
             raise HTTPException(409, detail="file_v2_invalid_chunk_size")
 
 
-def _account_quota(cur, account_id: str | None, vault_used: int) -> tuple[int, int]:
-    if account_id is None:
-        return int(MAX_VAULT_BYTES), vault_used
-    from billing import get_entitlement
+def _account_quota(
+    cur, account_id: str | None, vault_used: int,
+    file_id: str | None = None, vault_id: str | None = None,
+) -> tuple[int, int]:
+    """Count committed bytes plus other unfinished V2 uploads.
 
-    # Serialize this new-file route per account, then check both the billing
-    # counter and the authoritative vault rows. Existing upload paths may have
-    # different lock orders; this cannot replace their own quota gates.
-    cur.execute("SELECT account_id FROM accounts WHERE account_id=%s FOR UPDATE",
-                (account_id,))
-    if cur.fetchone() is None:
-        raise HTTPException(503, detail="account_quota_unavailable")
-    entitlement = get_entitlement(account_id)
-    cur.execute("SELECT COALESCE(SUM(total_bytes), 0) AS used "
-                "FROM vaults WHERE account_id=%s", (account_id,))
-    aggregate = cur.fetchone()
-    aggregate_used = int(aggregate["used"] if aggregate else 0)
-    used = max(int(entitlement.used_bytes), aggregate_used, vault_used)
-    return int(entitlement.effective_limit_bytes), used
+    The current file moves from staging to committed in this transaction, so
+    its staged bytes are excluded and the caller adds its total once.
+    """
+    if account_id is None:
+        staged, _ = pending_v2_staging(
+            cur, vault_id=vault_id, exclude_file_id=file_id,
+        )
+        return int(MAX_VAULT_BYTES), vault_used + staged
+    limit, used = account_usage_for_update(cur, account_id)
+    staged, _ = pending_v2_staging(
+        cur, account_id=account_id, exclude_file_id=file_id,
+    )
+    return limit, max(used, vault_used) + staged
 
 
 @router.post("/vault/file-v2/{file_id}/publish-new")
@@ -204,7 +205,9 @@ def publish_new_file(
         _validate_framing(record, cur.fetchall() or [])
         total = int(record["total_bytes"])
         account_id = str(vault["account_id"]) if vault["account_id"] else None
-        limit, used = _account_quota(cur, account_id, int(vault["total_bytes"]))
+        limit, used = _account_quota(
+            cur, account_id, int(vault["total_bytes"]), file_id, vault_id,
+        )
         if used + total > limit:
             raise HTTPException(413, detail={
                 "code": "vault_storage_limit_exceeded",

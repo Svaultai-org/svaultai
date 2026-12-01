@@ -25,6 +25,15 @@ class _Cursor:
         if normalized.startswith("select pg_advisory_xact_lock("):
             self.result = None
             return
+        if normalized.startswith("select total_bytes, account_id from vaults"):
+            self.result = (0, None)
+            return
+        if "as staged_bytes" in normalized:
+            vault_id = params[0]
+            pending = [row for row in self.store.values()
+                       if row[0] == vault_id and not row[5]]
+            self.result = (sum(int(row[2]) for row in pending), len(pending))
+            return
         if normalized.startswith("insert into file_v2_records"):
             (file_id, vault_id, crypto, ciphertext, total, chunk, count,
              migrating, metadata_version) = params
@@ -57,15 +66,22 @@ class _Connection:
         self.store = {}
         self.commits = 0
         self.rollbacks = 0
+        self._before = None
 
     def cursor(self):
+        self._before = self.store.copy()
         return _Cursor(self.store)
 
     def commit(self):
         self.commits += 1
+        self._before = None
 
     def rollback(self):
         self.rollbacks += 1
+        if self._before is not None:
+            self.store.clear()
+            self.store.update(self._before)
+        self._before = None
 
     def close(self):
         pass
@@ -124,6 +140,40 @@ def test_same_logical_manifest_with_different_ciphertext_is_conflict(monkeypatch
     with pytest.raises(HTTPException) as raised:
         routes.create_manifest(changed, {"vault_id": "vault-a"})
     assert raised.value.status_code == 409
+
+
+def test_new_manifest_cannot_exceed_pending_byte_quota(monkeypatch):
+    connection = _Connection()
+    monkeypatch.setattr(routes, "get_db", lambda: connection)
+    monkeypatch.setattr(routes, "_enabled", lambda write=False: None)
+    monkeypatch.setattr(routes, "require_content_write", lambda _: None)
+    monkeypatch.setattr(routes, "MAX_VAULT_BYTES", 2)
+    with pytest.raises(HTTPException) as rejected:
+        routes.create_manifest(_manifest(total=3), {"vault_id": "vault-a"})
+    assert rejected.value.status_code == 413
+    assert connection.store == {}
+    assert connection.commits == 0 and connection.rollbacks == 1
+
+
+def test_empty_manifests_cannot_bypass_pending_object_cap(monkeypatch):
+    connection = _Connection()
+    connection.store.update({
+        f"pending-{i}": ("vault-a", "client_mvk_v2", 0, 1024, 0,
+                         False, 1, b"encrypted")
+        for i in range(routes.MAX_PENDING_V2_FILES)
+    })
+    monkeypatch.setattr(routes, "get_db", lambda: connection)
+    monkeypatch.setattr(routes, "_enabled", lambda write=False: None)
+    monkeypatch.setattr(routes, "require_content_write", lambda _: None)
+    empty = routes.Manifest(
+        file_id="one-more", crypto_version="client_mvk_v2",
+        manifest_ciphertext="AQID", total_bytes=0, chunk_size=1024,
+        chunk_count=0,
+    )
+    with pytest.raises(HTTPException) as rejected:
+        routes.create_manifest(empty, {"vault_id": "vault-a"})
+    assert rejected.value.status_code == 413
+    assert "one-more" not in connection.store
 
 
 def test_extra_manifest_write_is_default_off_before_database(monkeypatch):

@@ -13,6 +13,10 @@ from legacy_source_snapshot import (
 )
 from zk_migration_flags import ZkMigrationFlags
 from subscription_entitlement import require_content_write, require_file_read
+from storage_quota import (
+    MAX_PENDING_V2_FILES, account_usage_for_update, pending_v2_staging,
+)
+from vault_core import MAX_VAULT_BYTES
 
 router = APIRouter()
 MAX_FILE_BYTES = 64 * 1024 * 1024
@@ -182,6 +186,12 @@ def _reject(data: dict):
     leaked = [k for k in FORBIDDEN if k in data]
     if leaked: raise HTTPException(400, detail='file_v2_plaintext_field_rejected')
 
+
+def _migration_size_allowed(total_bytes: int, file_size, ciphertext_chars) -> bool:
+    """A legacy sidecar may only stage bytes proportional to its source."""
+    source_bytes = max(int(file_size or 0), int(ciphertext_chars or 0))
+    return int(total_bytes) <= source_bytes * 2 + 1024
+
 @router.post('/vault/file-v2/manifest')
 def create_manifest(payload: Manifest, principal: SessionPrincipal = Depends(verify_trusted_device)):
     if payload.migration_metadata_version in (2, 3) and not _extra_file_stage_enabled():
@@ -263,11 +273,40 @@ def create_manifest(payload: Manifest, principal: SessionPrincipal = Depends(ver
             ) != payload.source_snapshot:
                 conn.rollback()
                 raise HTTPException(409, detail='legacy_source_changed')
+            if not _migration_size_allowed(
+                payload.total_bytes, source_values.get('file_size'),
+                len(source_values.get('encrypted_file_data') or ''),
+            ):
+                raise HTTPException(413, detail='file_v2_migration_size_exceeded')
         cur.execute('''INSERT INTO file_v2_records(file_id,vault_id,crypto_version,manifest_ciphertext,total_bytes,chunk_size,chunk_count,migrating_legacy,migration_metadata_version)
                        VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s)
                        ON CONFLICT (file_id) DO NOTHING
                        RETURNING file_id''', (payload.file_id, principal['vault_id'], payload.crypto_version, ct, payload.total_bytes, payload.chunk_size, payload.chunk_count, payload.migrating_legacy, payload.migration_metadata_version))
         inserted = cur.fetchone()
+        if inserted is not None and not payload.migrating_legacy:
+            # A staged new file has no uploaded_files quota marker yet. Count
+            # every unfinished manifest before accepting its chunk bytes.
+            cur.execute(
+                'SELECT total_bytes, account_id FROM vaults '
+                'WHERE vault_id=%s FOR UPDATE',
+                (principal['vault_id'],),
+            )
+            vault = cur.fetchone()
+            if vault is None:
+                raise HTTPException(404, detail='vault_not_found')
+            account_id = str(vault[1]) if vault[1] else None
+            if account_id is None:
+                limit, used = int(MAX_VAULT_BYTES), int(vault[0] or 0)
+                staged, count = pending_v2_staging(
+                    cur, vault_id=principal['vault_id'],
+                )
+            else:
+                limit, used = account_usage_for_update(cur, account_id)
+                staged, count = pending_v2_staging(
+                    cur, account_id=account_id,
+                )
+            if count > MAX_PENDING_V2_FILES or used + staged > limit:
+                raise HTTPException(413, detail='file_v2_staging_quota_exceeded')
         if inserted is None:
             # Idempotent retry is allowed only for the exact same logical
             # manifest owned by the same vault. Never let a caller claim or
@@ -288,6 +327,9 @@ def create_manifest(payload: Manifest, principal: SessionPrincipal = Depends(ver
                 conn.rollback()
                 raise HTTPException(409, detail='file_v2_manifest_conflict')
         conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
     finally: conn.close()
     return {'file_id': payload.file_id, 'crypto_version': payload.crypto_version}
 
@@ -299,18 +341,50 @@ def put_chunk(payload: Chunk, principal: SessionPrincipal = Depends(verify_trust
         raise HTTPException(413, detail='file_v2_chunk_too_large')
     conn = get_db(); cur = conn.cursor()
     try:
-        cur.execute('SELECT verification_state, lifecycle_state, chunk_size, chunk_count, total_bytes FROM file_v2_records WHERE file_id=%s AND vault_id=%s FOR UPDATE', (payload.file_id, principal['vault_id']))
+        cur.execute(
+            'SELECT total_bytes, account_id FROM vaults '
+            'WHERE vault_id=%s FOR UPDATE', (principal['vault_id'],),
+        )
+        vault = cur.fetchone()
+        if vault is None:
+            raise HTTPException(404, detail='vault_not_found')
+        cur.execute('SELECT verification_state, lifecycle_state, chunk_size, chunk_count, total_bytes, migrating_legacy FROM file_v2_records WHERE file_id=%s AND vault_id=%s FOR UPDATE', (payload.file_id, principal['vault_id']))
         record = cur.fetchone()
-        if not record: conn.rollback(); raise HTTPException(404, detail='file_v2_not_found')
+        if not record: raise HTTPException(404, detail='file_v2_not_found')
         if record[0] == 'client_verified' or record[1] in ('legacy_migration_retired', 'client_v2_ready'):
-            conn.rollback()
             raise HTTPException(409, detail='file_v2_verified_immutable')
+        if record[5]:
+            cur.execute(
+                'SELECT file_size, LENGTH(encrypted_file_data) '
+                'FROM uploaded_files WHERE id=%s AND vault_id=%s '
+                'AND encrypted_file_data IS NOT NULL',
+                (payload.file_id, principal['vault_id']),
+            )
+            source_size = cur.fetchone()
+            if source_size is None:
+                raise HTTPException(409, detail='legacy_file_source_missing')
+            if not _migration_size_allowed(record[4], *source_size):
+                raise HTTPException(413, detail='file_v2_migration_size_exceeded')
+        else:
+            account_id = str(vault[1]) if vault[1] else None
+            if account_id is None:
+                limit, used = int(MAX_VAULT_BYTES), int(vault[0] or 0)
+                staged, count = pending_v2_staging(
+                    cur, vault_id=principal['vault_id'],
+                )
+            else:
+                limit, used = account_usage_for_update(cur, account_id)
+                staged, count = pending_v2_staging(
+                    cur, account_id=account_id,
+                )
+            if count > MAX_PENDING_V2_FILES or used + staged > limit:
+                raise HTTPException(413, detail='file_v2_staging_quota_exceeded')
         chunk_size, chunk_count, total_bytes = map(int, record[2:5])
         if payload.chunk_index >= chunk_count:
-            conn.rollback(); raise HTTPException(400, detail='file_v2_chunk_index_out_of_range')
+            raise HTTPException(400, detail='file_v2_chunk_index_out_of_range')
         plain_bytes = min(chunk_size, total_bytes - payload.chunk_index * chunk_size)
         if len(ct) != plain_bytes + GCM_FRAMING_BYTES:
-            conn.rollback(); raise HTTPException(400, detail='file_v2_chunk_length_mismatch')
+            raise HTTPException(400, detail='file_v2_chunk_length_mismatch')
         cur.execute('''INSERT INTO file_v2_chunks(file_id,chunk_index,ciphertext) VALUES(%s,%s,%s)
                        ON CONFLICT(file_id,chunk_index) DO NOTHING
                        RETURNING chunk_index''', (payload.file_id, payload.chunk_index, ct))
@@ -318,8 +392,11 @@ def put_chunk(payload: Chunk, principal: SessionPrincipal = Depends(verify_trust
             cur.execute('SELECT 1 FROM file_v2_chunks WHERE file_id=%s AND chunk_index=%s AND ciphertext=%s',
                         (payload.file_id, payload.chunk_index, ct))
             if cur.fetchone() is None:
-                conn.rollback(); raise HTTPException(409, detail='file_v2_chunk_conflict')
+                raise HTTPException(409, detail='file_v2_chunk_conflict')
         conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
     finally: conn.close()
     return {'file_id': payload.file_id, 'chunk_index': payload.chunk_index}
 
