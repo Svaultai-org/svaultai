@@ -185,6 +185,92 @@ void main() {
     expect(generalCalls, 0);
   });
 
+  test('follow-up opens the current file transport after owner migration',
+      () async {
+    var generalCalls = 0;
+    const previous = ZkLocalChatRecord(
+      kind: ZkLocalChatKind.file,
+      id: 'file-1',
+      title: 'old passport.jpg',
+      requiresLegacyProof: true,
+    );
+    const current = ZkLocalChatRecord(
+      kind: ZkLocalChatKind.file,
+      id: 'file-1',
+      title: 'passport front.jpg',
+      requiresLegacyProof: false,
+    );
+    var files = <ZkLocalChatRecord>[current];
+    final flow = ZkPrivateChatFlow(
+      accessIsCurrent: () => true,
+      loadIndex: () async => ZkPrivateChatIndex(
+        savedItems: const [],
+        files: files,
+        incomplete: false,
+      ),
+      sendGeneral: (_, __) async {
+        generalCalls++;
+        return 'unexpected general reply';
+      },
+    );
+    flow.rememberLocalSelection(previous);
+    final shown = await flow.run('show it');
+    expect(shown.local.selection?.title, 'passport front.jpg');
+    expect(shown.local.selection?.requiresLegacyProof, isFalse);
+    files = [];
+    final removed = await flow.run('show it');
+    expect(removed.local.disposition, ZkLocalChatDisposition.notFound);
+    expect(removed.local.selection, isNull);
+    expect(generalCalls, 0);
+  });
+
+  test('ordinal follow-up refreshes proof mode for each listed choice',
+      () async {
+    var generalCalls = 0;
+    final flow = ZkPrivateChatFlow(
+      accessIsCurrent: () => true,
+      loadIndex: () async => const ZkPrivateChatIndex(
+        savedItems: [],
+        files: [
+          ZkLocalChatRecord(
+            kind: ZkLocalChatKind.file,
+            id: 'first',
+            title: 'first current.jpg',
+          ),
+          ZkLocalChatRecord(
+            kind: ZkLocalChatKind.file,
+            id: 'second',
+            title: 'second current.jpg',
+          ),
+        ],
+        incomplete: false,
+      ),
+      sendGeneral: (_, __) async {
+        generalCalls++;
+        return 'unexpected general reply';
+      },
+    );
+    flow.rememberLocalMatches(const [
+      ZkLocalChatRecord(
+        kind: ZkLocalChatKind.file,
+        id: 'first',
+        title: 'first old.jpg',
+        requiresLegacyProof: true,
+      ),
+      ZkLocalChatRecord(
+        kind: ZkLocalChatKind.file,
+        id: 'second',
+        title: 'second old.jpg',
+        requiresLegacyProof: true,
+      ),
+    ]);
+    final shown = await flow.run('show the second one');
+    expect(shown.local.selection?.id, 'second');
+    expect(shown.local.selection?.title, 'second current.jpg');
+    expect(shown.local.selection?.requiresLegacyProof, isFalse);
+    expect(generalCalls, 0);
+  });
+
   test('offered filename lookup stays local after a name miss', () async {
     var generalCalls = 0;
     final flow = ZkPrivateChatFlow(

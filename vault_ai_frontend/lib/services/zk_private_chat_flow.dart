@@ -138,12 +138,29 @@ class ZkPrivateChatFlow {
 
     final index = await loadIndex();
     _checkAccess();
+    // A file can be renamed or move from proof-readable legacy storage to
+    // V2 between turns. Resolve references against this lookup's decrypted
+    // records, so a follow-up cannot reuse an old title or viewer transport.
+    final currentRecords = [...index.savedItems, ...index.files];
+    ZkLocalChatRecord? currentVersion(ZkLocalChatRecord? previous) {
+      if (previous == null) return null;
+      for (final record in currentRecords) {
+        if (record.kind == previous.kind && record.id == previous.id) {
+          return record;
+        }
+      }
+      return null;
+    }
+
     final result = ZkLocalChatRouter.resolve(
       prompt: prompt,
       savedItems: index.savedItems,
       files: index.files,
-      previousSelection: _selection,
-      previousMatches: _previousMatches,
+      previousSelection: currentVersion(_selection),
+      previousMatches: _previousMatches
+          .map(currentVersion)
+          .whereType<ZkLocalChatRecord>()
+          .toList(growable: false),
       forcePrivate: effectiveForcePrivate,
     );
     _lastTurnWasPrivate = true;
