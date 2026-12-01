@@ -1,0 +1,85 @@
+import asyncio
+import importlib
+from types import SimpleNamespace
+
+
+class FakeCompletions:
+    def __init__(self, tool_name):
+        self.tool_name = tool_name
+        self.calls = []
+
+    async def create(self, **kwargs):
+        self.calls.append(kwargs)
+        tool_call = SimpleNamespace(
+            id="call_test",
+            function=SimpleNamespace(name=self.tool_name, arguments="{}"),
+        )
+        delta = SimpleNamespace(tool_calls=[tool_call], content=None)
+
+        async def chunks():
+            yield SimpleNamespace(choices=[SimpleNamespace(delta=delta)])
+
+        return chunks()
+
+
+def _prepare(monkeypatch, tool_name, allowed):
+    monkeypatch.setenv("DATABASE_URL", "postgresql://invalid:invalid@127.0.0.1:1/invalid")
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    monkeypatch.setenv("CORS_ALLOWED_ORIGIN_REGEX", "^https://app[.]svaultai[.]com$")
+    main = importlib.import_module("main")
+    provider = importlib.import_module("vault_ai_provider")
+    planner = importlib.import_module("vault_planner")
+    completions = FakeCompletions(tool_name)
+    client = SimpleNamespace(chat=SimpleNamespace(completions=completions))
+    monkeypatch.setattr(provider, "get_chat_client", lambda: client)
+    monkeypatch.setattr(provider, "active_provider_name", lambda: "test")
+
+    async def no_plan(**kwargs):
+        return None
+
+    monkeypatch.setattr(planner, "plan_user_message", no_plan)
+    monkeypatch.setattr(main, "_vault_functions_for_message", lambda _: allowed)
+    monkeypatch.setattr(main, "_qa_count_provider_request", lambda: None)
+    return main, completions
+
+
+def test_unoffered_provider_tool_is_never_dispatched(monkeypatch):
+    main, completions = _prepare(monkeypatch, "delete_file", [])
+
+    async def forbidden(*args, **kwargs):
+        raise AssertionError("unoffered tool was dispatched")
+
+    monkeypatch.setattr(main, "handle_tool_call", forbidden)
+
+    async def run():
+        return b"".join([
+            chunk async for chunk in main.ai_stream(
+                [{"role": "user", "content": "hello"}], "test-vault",
+                b"x" * 32, force_no_tools=True,
+            )
+        ]).decode()
+
+    assert "couldn't complete" in asyncio.run(run()).lower()
+    assert len(completions.calls) == 1
+
+
+def test_retrieved_secret_is_returned_locally_without_followup(monkeypatch):
+    schema = [{"type": "function", "function": {"name": "retrieve_secret"}}]
+    main, completions = _prepare(monkeypatch, "retrieve_secret", schema)
+
+    async def local_result(*args, **kwargs):
+        return "Password: local-only-canary"
+
+    monkeypatch.setattr(main, "handle_tool_call", local_result)
+
+    async def run():
+        return b"".join([
+            chunk async for chunk in main.ai_stream(
+                [{"role": "user", "content": "find login"}], "test-vault",
+                b"x" * 32, last_user_message="find login",
+            )
+        ]).decode()
+
+    assert "local-only-canary" in asyncio.run(run())
+    assert len(completions.calls) == 1
+    assert "local-only-canary" not in str(completions.calls)

@@ -9614,6 +9614,23 @@ async def ai_stream(
                 )
 
                                                                     
+        from vault_provider_tool_boundary import (
+            offered_tool_names, tool_result_stays_local,
+        )
+        if tool_name and tool_args_buffer and (
+            _skip_tools or tool_name not in offered_tool_names(allowed_tools)
+        ):
+            # A model response is untrusted even when the request supplied a
+            # constrained tool schema. Never dispatch an unoffered operation.
+            logger.warning("[CHAT-TRACE] rejected_unoffered_tool")
+            tool_name = None
+            tool_args_buffer = ""
+            _reply_buf.clear()
+            _reply_buf.append(
+                "I couldn't complete that action. Please try again."
+            )
+            any_content_streamed = True
+
         if tool_name and tool_args_buffer:
             try:
                 args = json.loads(tool_args_buffer)
@@ -9685,6 +9702,15 @@ async def ai_stream(
 
                                                                         
             _envelope_shipped = False
+            if tool_result_stays_local(tool_name):
+                # The reply is encrypted by the SSE wrapper for the unlocked
+                # client. Do not put decrypted credentials into an AI followup.
+                _reply_buf.clear()
+                _reply_buf.append(
+                    result if isinstance(result, str) else json.dumps(result)
+                )
+                any_content_streamed = True
+                _envelope_shipped = True
             if tool_name == "find_in_vault":
                                                                     
                  
