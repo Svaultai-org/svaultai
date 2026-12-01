@@ -19,11 +19,14 @@ void main() {
       fileId: id,
       fileName: 'private-note.txt',
       contentType: 'text/plain',
+      userDescription: 'My garden notes from Sunday',
       bytes: bytes,
       chunkSize: 7,
     );
     expect(prepared.toManifestBody()['migrating_legacy'], false);
     expect(prepared.toManifestBody().toString(), isNot(contains('private-note')));
+    expect(prepared.toManifestBody().toString(),
+        isNot(contains('My garden notes from Sunday')));
     expect(prepared.toManifestBody().toString(), isNot(contains('synthetic private bytes')));
     expect(prepared.chunkCiphertexts.join(''), isNot(contains('synthetic private bytes')));
 
@@ -49,12 +52,25 @@ void main() {
     final opened = await FileV2Reader(mvk: mvk, get: get).download(id);
     expect(opened.manifest.displayName, 'private-note.txt');
     expect(opened.manifest.contentType, 'text/plain');
+    expect(opened.manifest.userDescription, 'My garden notes from Sunday');
     expect(opened.bytes, bytes);
     expect(await writer.verifyReadback(
       prepared: prepared,
       originalBytes: Uint8List.fromList(utf8.encode('different')),
       get: get,
     ), isFalse);
+  });
+
+  test('oversized private description is rejected before upload', () async {
+    await expectLater(
+      writer.prepare(
+        fileId: FileV2Writer.newFileId(),
+        fileName: 'notes.txt',
+        userDescription: 'x' * 8193,
+        bytes: Uint8List(0),
+      ),
+      throwsFormatException,
+    );
   });
 
   test('corrupt server readback blocks publish',

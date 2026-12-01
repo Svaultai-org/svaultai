@@ -34,6 +34,7 @@ class FileV2Manifest {
   final String? detectedService;
   final String? relativePath;
   final String? extractedText;
+  final String? userDescription;
   final bool retired;
   final bool readyForUse;
   final int nameVersion;
@@ -51,6 +52,7 @@ class FileV2Manifest {
     required this.detectedService,
     this.relativePath,
     this.extractedText,
+    this.userDescription,
     required this.retired,
     required this.readyForUse,
     this.nameVersion = 0,
@@ -243,6 +245,12 @@ class FileV2Reader {
     if (contentType != null && contentType is! String) {
       throw const FormatException('Invalid file content type');
     }
+    final userDescription =
+        await unwrapMetadata('user_description_ciphertext');
+    if (userDescription != null &&
+        utf8.encode(userDescription).length > 8192) {
+      throw const FormatException('Private file description is too large');
+    }
     return FileV2Manifest(
       fileId: fileId,
       totalBytes: total,
@@ -257,6 +265,7 @@ class FileV2Reader {
       detectedService: await unwrapMetadata('detected_service_ciphertext'),
       relativePath: relativePath,
       extractedText: extractedText,
+      userDescription: userDescription,
       retired: retired,
       readyForUse: ready,
       nameVersion: nameVersion,

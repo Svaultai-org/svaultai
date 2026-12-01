@@ -241,13 +241,15 @@ class ZkPrivateChatIndexLoader {
             incomplete = true;
           }
         }
-        if (fullTextRead) contentIndexedFiles++;
+        final description = manifest.userDescription ?? '';
+        if (fullTextRead || description.isNotEmpty) contentIndexedFiles++;
         files.add(
           ZkLocalChatRecord(
             kind: ZkLocalChatKind.file,
             id: manifest.fileId,
             title: manifest.displayName,
-            searchText: content,
+            searchText: description.isEmpty
+                ? content : '$description $content',
             mimeType: manifest.contentType,
             mediaKind: mediaKindFor(manifest.contentType, manifest.displayName),
           ),

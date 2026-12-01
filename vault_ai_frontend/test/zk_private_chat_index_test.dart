@@ -17,11 +17,14 @@ Future<Map<String, dynamic>> _fileManifest({
   required String mime,
   required int size,
   String? extractedText,
+  String? userDescription,
 }) async {
   final key = await VaultKeyHierarchy(_mvk).metadataKey();
   final metadata = <String, String>{
     'file_name_ciphertext': await _wrap(key, name),
     'content_type_ciphertext': await _wrap(key, mime),
+    if (userDescription != null)
+      'user_description_ciphertext': await _wrap(key, userDescription),
   };
   final body = <String, dynamic>{
     'schema': extractedText == null
@@ -270,6 +273,48 @@ void main() {
       expect(result.selection?.id, id, reason: prompt);
       expect(result.maySendToGeneralAi, isFalse);
     }
+  });
+
+  test('user-written private file description is searchable on device',
+      () async {
+    final file = await _fileManifest(
+      id: 'new-photo',
+      name: 'image.jpg',
+      mime: 'image/jpeg',
+      size: 0,
+      userDescription: 'red cloth and black shoes at the beach',
+    );
+    final requests = <String>[];
+    final index = await ZkPrivateChatIndexLoader(
+      mvk: _mvk,
+      includeSavedItems: false,
+      accessIsCurrent: () => true,
+      get: (path) async {
+        requests.add(path);
+        if (path == '/vault/file-v2') {
+          return {
+            'files': [
+              {
+                'file_id': 'new-photo',
+                'verification_state': 'client_verified',
+                'lifecycle_state': 'client_v2_ready',
+              },
+            ],
+          };
+        }
+        if (path == '/vault/file-v2/new-photo/manifest') return file;
+        fail('Unexpected private GET: $path');
+      },
+    ).load();
+    final found = ZkLocalChatRouter.resolve(
+      prompt: 'Find my photo with red cloth and black shoes',
+      savedItems: index.savedItems,
+      files: index.files,
+    );
+    expect(found.selection?.id, 'new-photo');
+    expect(found.maySendToGeneralAi, isFalse);
+    expect(index.contentIndexedFiles, 1);
+    expect(requests.join(' '), isNot(contains('red cloth')));
   });
 
   test('private search stops if the vault locks during a fetch', () async {

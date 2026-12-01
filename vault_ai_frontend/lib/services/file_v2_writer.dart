@@ -113,6 +113,7 @@ class FileV2Writer {
     String? savedName,
     String? contentType,
     String? relativePath,
+    String? userDescription,
     int? chunkSize,
     int lazyThresholdBytes = lazyCiphertextThresholdBytes,
   }) async {
@@ -128,7 +129,9 @@ class FileV2Writer {
         selectedChunkSize > largeChunkSize ||
         (bytes.length + selectedChunkSize - 1) ~/ selectedChunkSize > 4096 ||
         lazyThresholdBytes < 0 ||
-        (contentType?.length ?? 0) > 255) {
+        (contentType?.length ?? 0) > 255 ||
+        (userDescription != null &&
+            utf8.encode(userDescription).length > 8192)) {
       throw const FormatException('Invalid private file upload');
     }
     final hierarchy = VaultKeyHierarchy(mvk);
@@ -145,6 +148,8 @@ class FileV2Writer {
         'content_type_ciphertext': await wrapMetadata(contentType),
       if (privatePath != null)
         'relative_path_ciphertext': await wrapMetadata(privatePath),
+      if (userDescription != null && userDescription.trim().isNotEmpty)
+        'user_description_ciphertext': await wrapMetadata(userDescription),
     };
     final chunks = <String>[];
     final nonces = <Uint8List>[];

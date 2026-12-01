@@ -16599,6 +16599,7 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
         savedName: job.displayName,
         contentType: job.mimeType,
         relativePath: job.relativePath,
+        userDescription: ctx.accompanyingText,
         bytes: bytes,
       );
       if (!accessIsCurrent()) {
