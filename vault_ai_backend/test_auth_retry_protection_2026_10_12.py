@@ -132,7 +132,8 @@ def test_new_buckets_fail_closed_when_redis_is_unavailable(monkeypatch):
     monkeypatch.setattr(limits, "get_rate_limit_backend", lambda: offline)
     with pytest.raises(HTTPException) as caught:
         check(request())
-    assert caught.value.status_code == 429
+    assert caught.value.status_code == 503
+    assert caught.value.detail["code"] == "auth_temporarily_unavailable"
     with pytest.raises(HTTPException):
         limits.enforce_login_finalize_rate_limit(request())
 

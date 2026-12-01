@@ -30,6 +30,7 @@ from rate_limit_backend import (
     RateLimitDecision,
     get_rate_limit_backend,
 )
+from rate_limit_auth import _client_ip as trusted_client_ip
 
 
 logger = logging.getLogger(__name__)
@@ -116,18 +117,9 @@ _GENERIC_429_MESSAGE = "Too many requests. Please wait and try again."
 
 
 def client_ip(request: Request) -> str:
-
-    xff = request.headers.get("x-forwarded-for")
-    if xff:
-        first = xff.split(",")[0].strip()
-        if first:
-            return first
-    real = request.headers.get("x-real-ip")
-    if real:
-        real = real.strip()
-        if real:
-            return real
-    return (request.client.host if request.client else "unknown") or "unknown"
+    # Share the authentication proxy boundary. Trusting the leftmost XFF
+    # value here let callers rotate their own sensitive-route rate budget.
+    return trusted_client_ip(request)
 
 
 def _hashed_id(raw: str) -> str:
