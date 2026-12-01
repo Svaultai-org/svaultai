@@ -114,6 +114,37 @@ void main() {
     skip: !kRequirePinFreeZkFiles,
   );
 
+  test('retired upload and download PIN routes never send without an offer',
+      () async {
+    final requests = <http.Request>[];
+    final client = VaultAIClient(
+      baseUrl: 'https://synthetic.example',
+      httpClient: MockClient((request) async {
+        requests.add(request);
+        return http.Response('{}', 200);
+      }),
+    );
+    await expectLater(client.uploadVaultFile(
+      vaultName: 'synthetic', pin: '123456',
+      authToken: 'synthetic-session', filename: 'synthetic.bin',
+      fileBytes: Uint8List.fromList([1]),
+    ), throwsStateError);
+    await expectLater(client.initChunkedUpload(
+      vaultName: 'synthetic', pin: '123456',
+      authToken: 'synthetic-session', filename: 'synthetic.bin',
+      contentType: 'application/octet-stream', totalBytes: 1, chunkSize: 1,
+    ), throwsStateError);
+    await expectLater(client.downloadVaultFile(
+      vaultName: 'synthetic', pin: '123456',
+      authToken: 'synthetic-session', fileId: 'synthetic-file',
+    ), throwsStateError);
+    await expectLater(client.getDownloadManifest(
+      vaultName: 'synthetic', pin: '123456',
+      authToken: 'synthetic-session', fileId: 'synthetic-file',
+    ), throwsStateError);
+    expect(requests, isEmpty);
+  });
+
   test('legacy-only vault keeps its current file request shape', () async {
     final requests = <http.Request>[];
     final client = VaultAIClient(

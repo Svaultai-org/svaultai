@@ -351,7 +351,7 @@ void main() {
   });
 
   test(
-    'old download remains available without an authenticated offer',
+    'download without an authenticated offer fails without exposing a PIN',
     () async {
       ZkPinFreeFileSession.instance.bind(
         sessionToken: token,
@@ -369,15 +369,16 @@ void main() {
           );
         }),
       );
-      final result = await client.downloadVaultFile(
-        vaultName: 'synthetic-vault',
-        fileId: 'synthetic-file',
-        pin: pinMarker,
-        authToken: token,
+      await expectLater(
+        client.downloadVaultFile(
+          vaultName: 'synthetic-vault',
+          fileId: 'synthetic-file',
+          pin: pinMarker,
+          authToken: token,
+        ),
+        throwsStateError,
       );
-      expect(result['file_name'], 'synthetic');
-      expect(sent, hasLength(1));
-      expect(sent.single.url.path, '/download-file');
+      expect(sent, isEmpty);
     },
   );
 }

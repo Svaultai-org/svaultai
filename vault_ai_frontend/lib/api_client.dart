@@ -4882,124 +4882,7 @@ class VaultAIClient {
     String? contentSha256,
     String? duplicateAction,
   }) async {
-    _rejectLegacyFilePinForActiveZk();
-    final uri = Uri.parse('$baseUrl/upload-file');
-
-    final requestScope =
-        st.SessionTermination.instance.captureRequest(authToken);
-    final request = http.MultipartRequest('POST', uri);
-    request.headers.addAll(
-      _defaultHeaders(authToken: authToken),
-    );
-
-    request.fields['vault_name'] = '';
-    request.fields['pin'] = pin;
-
-    if (contentType != null && contentType.isNotEmpty) {
-      request.fields['content_type'] = contentType;
-    }
-    if (isBatchUpload) {
-      request.fields['is_batch_upload'] = 'true';
-    }
-    if (relativePath != null && relativePath.isNotEmpty) {
-      request.fields['relative_path'] = relativePath;
-    }
-    if (importId != null && importId.isNotEmpty) {
-      request.fields['import_id'] = importId;
-    }
-    if (contentSha256 != null && contentSha256.isNotEmpty) {
-      request.fields['content_sha256'] = contentSha256;
-    }
-    if (duplicateAction != null && duplicateAction.isNotEmpty) {
-      request.fields['duplicate_action'] = duplicateAction;
-    }
-
-    // ZK ciphertext-first mode. Encrypt filename + content_type
-    // BEFORE the multipart POST and add them as form fields. The
-    // server INSERTs the row with legacy readable columns NULL
-    // from the initial write — no cleanup dependency.
-    final inlineMvk = zk_mvk_store.ZkActiveMvk.current();
-    if (inlineMvk != null) {
-      final hierarchy = vault_key_hierarchy.VaultKeyHierarchy(inlineMvk);
-      final metaKey = await hierarchy.metadataKey();
-      final fnCt = await vault_key_hierarchy.aesGcmWrap(
-        metaKey,
-        utf8.encode(filename),
-      );
-      request.fields['filename_ciphertext'] =
-          vault_key_hierarchy.b64urlEncode(fnCt);
-      if (contentType != null && contentType.isNotEmpty) {
-        final ctCt = await vault_key_hierarchy.aesGcmWrap(
-          metaKey,
-          utf8.encode(contentType),
-        );
-        request.fields['content_type_ciphertext'] =
-            vault_key_hierarchy.b64urlEncode(ctCt);
-      }
-    }
-
-    if (accompanyingText != null && accompanyingText.isNotEmpty) {
-      request.fields['accompanying_text'] = accompanyingText;
-    }
-
-    request.files.add(
-      http.MultipartFile.fromBytes(
-        'file',
-        fileBytes,
-        filename: filename,
-      ),
-    );
-
-    _assertCurrentRequest(requestScope);
-    final response = await _sendCheckedBaseRequest(request, _httpClient);
-    _assertCurrentRequest(requestScope);
-    final responseBody = await response.stream.bytesToString();
-    _checkSessionResponse(response.statusCode, responseBody, requestScope);
-
-    if (response.statusCode == 413) {
-      throw _parseStorageLimitException(responseBody);
-    }
-
-    if (response.statusCode == 409) {
-      Map<String, dynamic>? body;
-      try {
-        final decoded = jsonDecode(responseBody);
-        if (decoded is Map<String, dynamic>) body = decoded;
-      } catch (_) {}
-      final detail = body?['detail'];
-      if (detail is Map<String, dynamic>) {
-        final code = detail['code'] as String?;
-        if (code == 'duplicate_found') {
-          throw DuplicateFoundUploadException(detail);
-        }
-        if (code == 'name_conflict') {
-          throw NameConflictUploadException(detail);
-        }
-      }
-
-      throw Exception(_formatBackendError(
-        prefix: 'File upload failed',
-        statusCode: response.statusCode,
-        responseBody: responseBody,
-      ));
-    }
-
-    if (response.statusCode != 200) {
-      _throwIfAuthExpired(response.statusCode, responseBody);
-      _throwIfDeviceNotTrusted(response.statusCode, responseBody);
-      _throwIfLockOrFrozen(response.statusCode, responseBody);
-      throw Exception(_formatBackendError(
-        prefix: 'File upload failed',
-        statusCode: response.statusCode,
-        responseBody: responseBody,
-      ));
-    }
-
-    final decoded = jsonDecode(responseBody);
-    if (decoded is! Map<String, dynamic>) {
-      throw Exception('Invalid upload response format from backend');
-    }
-    return decoded;
+    throw StateError('Use the encrypted V2 file upload route.');
   }
 
   Future<Map<String, dynamic>> listFolder({
@@ -6211,36 +6094,7 @@ class VaultAIClient {
     required String pin,
     required String authToken,
   }) async {
-    _rejectLegacyFilePinForActiveZk();
-    final uri = Uri.parse('$baseUrl/download-file');
-
-    final response = await _sessionHttp.post(
-      uri,
-      headers: _defaultHeaders(authToken: authToken, json: true),
-      body: jsonEncode({
-        'vault_name': '',
-        'file_id': fileId,
-        'pin': pin,
-      }),
-    );
-
-    if (response.statusCode != 200) {
-      _throwIfAuthExpired(response.statusCode, response.body);
-      _throwIfDeviceNotTrusted(response.statusCode, response.body);
-      _throwIfLockOrFrozen(response.statusCode, response.body);
-      throw Exception(_formatBackendError(
-        prefix: 'Download file failed',
-        statusCode: response.statusCode,
-        responseBody: response.body,
-      ));
-    }
-
-    final decoded = jsonDecode(response.body);
-    if (decoded is! Map<String, dynamic>) {
-      throw Exception('Invalid download file response format');
-    }
-
-    return decoded;
+    throw StateError('Use the private file download route.');
   }
 
   Future<Map<String, dynamic>> initChunkedUpload({
@@ -6256,71 +6110,7 @@ class VaultAIClient {
     String? relativePath,
     String? importId,
   }) async {
-    _rejectLegacyFilePinForActiveZk();
-    final uri = Uri.parse('$baseUrl/upload-file/init');
-    final body = <String, dynamic>{
-      'vault_name': '',
-      'pin': pin,
-      'filename': filename,
-      'content_type': contentType,
-      'total_bytes': totalBytes,
-      'chunk_size': chunkSize,
-      if (contentSha256 != null) 'content_sha256': contentSha256,
-      if (isBatchUpload) 'is_batch_upload': true,
-      if (relativePath != null && relativePath.isNotEmpty)
-        'relative_path': relativePath,
-      if (importId != null && importId.isNotEmpty) 'import_id': importId,
-    };
-
-    // ZK ciphertext-first mode: encrypt filename + content_type
-    // BEFORE the initial request. The backend INSERTs the row with
-    // the *_ciphertext columns populated and the legacy plaintext
-    // columns as NULL from the start. No transient plaintext
-    // persistence, no post-write cleanup needed.
-    final mvk = zk_mvk_store.ZkActiveMvk.current();
-    if (mvk != null) {
-      final hierarchy = vault_key_hierarchy.VaultKeyHierarchy(mvk);
-      final metaKey = await hierarchy.metadataKey();
-      final fnCt = await vault_key_hierarchy.aesGcmWrap(
-        metaKey,
-        utf8.encode(filename),
-      );
-      body['filename_ciphertext'] = vault_key_hierarchy.b64urlEncode(fnCt);
-      if (contentType != null && contentType.isNotEmpty) {
-        final ctCt = await vault_key_hierarchy.aesGcmWrap(
-          metaKey,
-          utf8.encode(contentType),
-        );
-        body['content_type_ciphertext'] =
-            vault_key_hierarchy.b64urlEncode(ctCt);
-      }
-    }
-
-    final response = await _sessionHttp.post(
-      uri,
-      headers: _defaultHeaders(authToken: authToken, json: true),
-      body: jsonEncode(body),
-    );
-
-    if (response.statusCode == 404) {
-      throw const ChunkedUploadNotAvailableException();
-    }
-    if (response.statusCode != 200) {
-      _throwIfAuthExpired(response.statusCode, response.body);
-      _throwIfDeviceNotTrusted(response.statusCode, response.body);
-      _throwIfLockOrFrozen(response.statusCode, response.body);
-      throw Exception(_formatBackendError(
-        prefix: 'Init chunked upload failed',
-        statusCode: response.statusCode,
-        responseBody: response.body,
-      ));
-    }
-
-    final decoded = jsonDecode(response.body);
-    if (decoded is! Map<String, dynamic>) {
-      throw Exception('Invalid init response format');
-    }
-    return decoded;
+    throw StateError('Use the encrypted V2 file upload route.');
   }
 
   Future<Map<String, dynamic>> uploadChunk({
@@ -6491,35 +6281,7 @@ class VaultAIClient {
     required String pin,
     required String fileId,
   }) async {
-    _rejectLegacyFilePinForActiveZk();
-    final uri = Uri.parse('$baseUrl/download-file/manifest');
-
-    final response = await _sessionHttp.post(
-      uri,
-      headers: _defaultHeaders(authToken: authToken, json: true),
-      body: jsonEncode({
-        'vault_name': '',
-        'pin': pin,
-        'file_id': fileId,
-      }),
-    );
-
-    if (response.statusCode != 200) {
-      _throwIfAuthExpired(response.statusCode, response.body);
-      _throwIfDeviceNotTrusted(response.statusCode, response.body);
-      _throwIfLockOrFrozen(response.statusCode, response.body);
-      throw Exception(_formatBackendError(
-        prefix: 'Get download manifest failed',
-        statusCode: response.statusCode,
-        responseBody: response.body,
-      ));
-    }
-
-    final decoded = jsonDecode(response.body);
-    if (decoded is! Map<String, dynamic>) {
-      throw Exception('Invalid manifest response format');
-    }
-    return decoded;
+    throw StateError('Use the proof-bound private file download route.');
   }
 
   Future<Uint8List> downloadChunk({
