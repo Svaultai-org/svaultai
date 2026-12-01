@@ -1,10 +1,14 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:provider/provider.dart';
+import 'package:http/http.dart' as http;
 import 'package:vault_ai_frontend/api_client.dart';
 import 'package:vault_ai_frontend/delete_vault_flow.dart';
 import 'package:vault_ai_frontend/main.dart' as app;
+import 'package:vault_ai_frontend/services/zk_auth_service.dart';
 
 Future<void> _waitFor(
   WidgetTester tester,
@@ -32,10 +36,34 @@ Future<void> _deleteTestVault(
   final request = await client.requestDeleteVault(authToken: token);
   final requestToken = request['request_token']?.toString() ?? '';
   expect(requestToken, isNotEmpty);
+  final handle = appState.vaultHandle;
+  expect(handle, isNotNull);
+  expect(handle, isNotEmpty);
+  final proof = await ZkAuthService((path, body, {bearerToken}) async {
+    final headers = <String, String>{'Content-Type': 'application/json'};
+    if (bearerToken != null && bearerToken.isNotEmpty) {
+      headers['Authorization'] = 'Bearer $bearerToken';
+    }
+    final deviceId = apiClientDeviceId();
+    if (deviceId != null && deviceId.isNotEmpty) {
+      headers['X-Device-Id'] = deviceId;
+    }
+    final response = await http.post(
+      Uri.parse(app.backendBaseUrl).resolve(path),
+      headers: headers,
+      body: jsonEncode(body),
+    );
+    expect(response.statusCode, inInclusiveRange(200, 299));
+    return jsonDecode(response.body) as Map<String, dynamic>;
+  }).verifyPinProof(
+    vaultHandle: handle!,
+    pin: pin,
+    sessionToken: token,
+  );
   await client.confirmDeleteVault(
     authToken: token,
     requestToken: requestToken,
-    pin: pin,
+    zkProofToken: proof.token,
     confirmationPhrase: kDeleteVaultConfirmationPhrase,
   );
   await appState.handleVaultDeleted();
