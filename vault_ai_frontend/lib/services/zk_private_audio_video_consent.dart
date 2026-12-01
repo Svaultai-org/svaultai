@@ -12,6 +12,26 @@ const int maxPrivateAudioVideoBytes = 24000000;
 const int maxPrivateAudioVideoQuestionBytes = 4096;
 const int maxPrivateAudioVideoTranscriptBytes = 256 * 1024;
 
+String? privateAudioVideoCanonicalMime(String? raw) {
+  final mime = raw?.split(';').first.trim().toLowerCase() ?? '';
+  return switch (mime) {
+    'audio/mp3' => 'audio/mpeg',
+    'audio/x-m4a' || 'audio/m4a' => 'audio/mp4',
+    'audio/x-wav' || 'audio/wave' => 'audio/wav',
+    'audio/x-flac' => 'audio/flac',
+    'application/ogg' => 'audio/ogg',
+    'audio/mpeg' ||
+    'audio/mp4' ||
+    'audio/wav' ||
+    'audio/ogg' ||
+    'audio/flac' ||
+    'audio/webm' ||
+    'video/mp4' =>
+      mime,
+    _ => null,
+  };
+}
+
 typedef PrivateAVConfirm = Future<bool> Function(
   PrivateAudioVideoConsentPacket packet,
 );
@@ -108,7 +128,7 @@ PrivateAudioVideoConsentPacket inspectPrivateAudioVideoDownload({
     throw const FormatException('Private media is unavailable');
   }
 
-  final mime = manifest.contentType?.toLowerCase().trim() ?? '';
+  final mime = privateAudioVideoCanonicalMime(manifest.contentType) ?? '';
   final kind = switch (mime) {
     'audio/mpeg' ||
     'audio/mp4' ||
@@ -143,22 +163,28 @@ Future<PrivateAudioVideoTranscript?> transcribeAndClearPrivateAudioVideo({
   required PrivateAVConfirm confirm,
   required PrivateAVTransport authorize,
   required PrivateAVTransport transcribe,
+  required void Function() accessGuard,
 }) async {
   final source = download.bytes;
   try {
+    accessGuard();
     final packet = inspectPrivateAudioVideoDownload(
       download: download,
       question: question,
     );
-    if (!await confirm(packet)) return null;
+    final approved = await confirm(packet);
+    accessGuard();
+    if (!approved) return null;
 
     // The authorize call contains only opaque IDs and a digest, never media.
     final authorization = await authorize(packet.authorizeBody);
+    accessGuard();
     final code = authorization['code'];
     if (code is! String || !RegExp(r'^[a-f0-9]{32}$').hasMatch(code)) {
       throw const FormatException('Private media approval unavailable');
     }
     final result = await transcribe(packet.uploadBody(source, code));
+    accessGuard();
     final text = result['transcript'];
     final truncated = result['truncated'];
     if (result['mode'] != 'private_audio_video' ||

@@ -53,6 +53,7 @@ import 'services/legacy_private_migration_transport.dart' as private_stage;
 import 'services/legacy_stage_pin_lease.dart';
 import 'services/zk_pin_gate_migration_handoff.dart';
 import 'services/file_v2_writer.dart';
+import 'services/file_v2_reader.dart';
 import 'services/wallet_v2_active_client.dart';
 import 'services/wallet_v2_migration.dart';
 import 'services/wallet_v2_owner_upgrade.dart';
@@ -71,6 +72,7 @@ import 'services/zk_private_chat.dart' as zk_private_chat;
 import 'services/zk_general_chat_bridge.dart' as zk_general_bridge;
 import 'services/zk_general_chat_consent.dart' as zk_general_consent;
 import 'services/zk_private_media_consent.dart' as zk_media_consent;
+import 'services/zk_private_audio_video_consent.dart' as zk_av_consent;
 import 'services/zk_private_chat_flow.dart' as zk_chat_flow;
 import 'services/zk_private_chat_index.dart' as zk_chat_index;
 import 'services/zk_private_provider_evidence.dart' as zk_provider_evidence;
@@ -1039,6 +1041,12 @@ const bool kEnableZkGeneralOnlyChatBridge = bool.fromEnvironment(
 // separately enabled server route. No media is sent before local approval.
 const bool kEnableZkPrivateMedia = bool.fromEnvironment(
   'VAULTAI_ENABLE_ZK_PRIVATE_MEDIA',
+  defaultValue: false,
+);
+// Exact one-file transcription of a locally decrypted, ready V2 recording.
+// The backend also requires a separately enabled route and one-use approval.
+const bool kEnableZkPrivateAudioVideo = bool.fromEnvironment(
+  'VAULTAI_ENABLE_ZK_PRIVATE_AUDIO_VIDEO',
   defaultValue: false,
 );
 const bool kZkChatFileCardsEnabled = bool.fromEnvironment(
@@ -20328,6 +20336,24 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
           mediaKind != null && bytes.isNotEmpty &&
           bytes.length <= 6 * 1024 * 1024 &&
           ZkPinFreeFileSession.instance.downloadOfferedForToken(token);
+      final avMime = zk_av_consent.privateAudioVideoCanonicalMime(mime);
+      var canTranscribe = kEnableZkPrivateAudioVideo &&
+          kEnableFileV2UiRead && avMime != null &&
+          bytes.length >= 16 &&
+          bytes.length <= zk_av_consent.maxPrivateAudioVideoBytes &&
+          ZkPinFreeFileSession.instance.downloadOfferedForToken(token);
+      if (canTranscribe) {
+        try {
+          canTranscribe = await client.isAvailableV2File(
+            authToken: token, fileId: msg.fileId!,
+          );
+        } catch (_) {
+          canTranscribe = false;
+        }
+      }
+      if (!mounted || app.sessionToken != token || !app.authed ||
+          !app.unlocked || !app._sessionForeground ||
+          app.sessionVerificationBlocked) return;
 
       if (_isImageMime(mime)) {
         if (!mounted) return;
@@ -20390,25 +20416,42 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
         return;
       }
 
-      if (_isVideoMime(mime)) {
+      if (_isVideoMime(mime) || (canTranscribe && avMime == 'video/mp4')) {
         if (!mounted) return;
-        await _openMediaDialog(
+        final ask = await _openMediaDialog(
           fileName: msg.fileName!,
           bytes: bytes,
-          mimeType: mime,
+          mimeType: canTranscribe ? avMime : mime,
           isVideo: true,
+          allowTranscription: canTranscribe,
         );
+        if (ask && mounted && canTranscribe) {
+          await _transcribePrivateAudioVideoFile(
+            app: app, token: token, client: client,
+            fileId: msg.fileId!, fileName: fetched.fileName,
+            viewedSha256: sha256.convert(bytes).toString(),
+          );
+        }
         return;
       }
 
-      if (_isAudioMime(mime)) {
+      if (_isAudioMime(mime) ||
+          (canTranscribe && avMime?.startsWith('audio/') == true)) {
         if (!mounted) return;
-        await _openMediaDialog(
+        final ask = await _openMediaDialog(
           fileName: msg.fileName!,
           bytes: bytes,
-          mimeType: mime,
+          mimeType: canTranscribe ? avMime : mime,
           isVideo: false,
+          allowTranscription: canTranscribe,
         );
+        if (ask && mounted && canTranscribe) {
+          await _transcribePrivateAudioVideoFile(
+            app: app, token: token, client: client,
+            fileId: msg.fileId!, fileName: fetched.fileName,
+            viewedSha256: sha256.convert(bytes).toString(),
+          );
+        }
         return;
       }
 
@@ -20633,6 +20676,222 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
     } catch (error) {
       if (app.handleApiException(error)) return;
       if (mounted) _showSnack('Could not analyze this file. Please try again.');
+    }
+  }
+
+  Future<void> _transcribePrivateAudioVideoFile({
+    required AppState app,
+    required String token,
+    required VaultAIClient client,
+    required String fileId,
+    required String fileName,
+    required String viewedSha256,
+  }) async {
+    final vaultId = app.vaultId;
+    final vaultName = app.vaultName;
+    final mvk = zk_mvk_store.ZkActiveMvk.current();
+    final sessionEpoch = app._sessionEpoch;
+    final foregroundEpoch = app._sessionProbeEpoch;
+    final terminationGeneration = st.SessionTermination.instance.generation;
+    bool currentAccess() =>
+        mounted &&
+        app.authed &&
+        app.unlocked &&
+        app._sessionForeground &&
+        !app.sessionVerificationBlocked &&
+        app.sessionToken == token &&
+        app.vaultId == vaultId &&
+        app.vaultName == vaultName &&
+        app._sessionEpoch == sessionEpoch &&
+        app._sessionProbeEpoch == foregroundEpoch &&
+        st.SessionTermination.instance.generation == terminationGeneration &&
+        !st.SessionTermination.instance.isTerminated &&
+        mvk != null &&
+        identical(zk_mvk_store.ZkActiveMvk.current(), mvk) &&
+        ZkPinFreeFileSession.instance.downloadOfferedForToken(token);
+    void guard() {
+      if (!currentAccess()) throw StateError('Vault access changed');
+    }
+
+    if (!currentAccess()) return;
+
+    final searchController = TextEditingController();
+    String? searchWords;
+    try {
+      searchWords = await showDialog<String>(
+        context: context,
+        useRootNavigator: false,
+        builder: (dCtx) => AlertDialog(
+          title: const Text('Find words in this recording'),
+          content: TextField(
+            key: const Key('private_av_search_words'),
+            controller: searchController,
+            autofocus: true,
+            maxLength: 500,
+            maxLines: 2,
+            decoration: const InputDecoration(
+              hintText: 'Optional words or phrase to find',
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dCtx),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () =>
+                  Navigator.pop(dCtx, searchController.text.trim()),
+              child: const Text('Review request'),
+            ),
+          ],
+        ),
+      );
+    } finally {
+      searchController.dispose();
+    }
+    final phrase = searchWords;
+    if (phrase == null || !currentAccess()) return;
+    final query = phrase.isEmpty ? 'Transcribe speech in this file' : phrase;
+
+    FileV2Download? downloaded;
+    try {
+      guard();
+      downloaded = await client.downloadBoundedAvailableV2File(
+        authToken: token,
+        fileId: fileId,
+        maxBytes: zk_av_consent.maxPrivateAudioVideoBytes,
+        accessGuard: guard,
+      );
+      guard();
+      if (sha256.convert(downloaded.bytes).toString() != viewedSha256) {
+        throw const FormatException('Recording changed since preview');
+      }
+      final result = await zk_av_consent.transcribeAndClearPrivateAudioVideo(
+        download: downloaded,
+        question: query,
+        accessGuard: guard,
+        confirm: (packet) async {
+          guard();
+          final approved = await showDialog<bool>(
+            context: context,
+            useRootNavigator: false,
+            builder: (dCtx) => AlertDialog(
+              title: const Text('Send this recording to OpenAI?'),
+              content: SizedBox(
+                width: 560,
+                child: SingleChildScrollView(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text('File: $fileName'),
+                      Text('Size: ${_formatBytes(packet.sizeBytes)}'),
+                      Text('Request: $query'),
+                      const SizedBox(height: 12),
+                      const Text(
+                        'Only this file will be sent once for speech '
+                        'transcription. For a video, this finds spoken '
+                        'content and does not describe scenes.',
+                      ),
+                      const SizedBox(height: 12),
+                      const Text('Selected file SHA-256:'),
+                      SelectableText(packet.byteSha256),
+                    ],
+                  ),
+                ),
+              ),
+              actions: [
+                TextButton(
+                  key: const Key('private_av_keep_local'),
+                  onPressed: () => Navigator.pop(dCtx, false),
+                  child: const Text('Keep on this device'),
+                ),
+                FilledButton(
+                  key: const Key('private_av_send_once'),
+                  onPressed: () => Navigator.pop(dCtx, true),
+                  child: const Text('Send to OpenAI'),
+                ),
+              ],
+            ),
+          );
+          return approved == true;
+        },
+        authorize: (body) async {
+          guard();
+          final proof = await resolveZkActionProof(
+            promptForPrivateSession: true,
+            promptPin: () => _promptForActionPin(
+              context,
+              'Verify recording upload',
+            ),
+            cachedPin: _VaultCrypto.currentPinOrThrow,
+            verifyPin: (pin) {
+              guard();
+              return _zkActionProof(app, token, pin);
+            },
+          );
+          if (proof == null) throw const _ZkActionPromptCancelled();
+          guard();
+          return client.authorizeZkPrivateAudioVideo(
+            authToken: token,
+            body: body,
+            zkProofToken: proof,
+            accessGuard: guard,
+          );
+        },
+        transcribe: (body) => client.transcribeZkPrivateAudioVideo(
+          authToken: token,
+          body: body,
+          accessGuard: guard,
+        ),
+      );
+      if (result == null || !currentAccess()) return;
+      final containsWords = phrase.isNotEmpty &&
+          result.text.toLowerCase().contains(phrase.toLowerCase());
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        useRootNavigator: false,
+        builder: (dCtx) => AlertDialog(
+          title: Text('Speech transcript · $fileName'),
+          content: SizedBox(
+            width: 600,
+            height: 400,
+            child: SingleChildScrollView(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (phrase.isNotEmpty)
+                    Text(containsWords
+                        ? 'The transcript contains that phrase.'
+                        : 'That exact phrase was not found in the transcript.'),
+                  if (result.truncated)
+                    const Text('This transcript was shortened for display.'),
+                  const SizedBox(height: 12),
+                  SelectableText(
+                    result.text,
+                    key: const Key('private_av_transcript'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dCtx),
+              child: const Text('Close'),
+            ),
+          ],
+        ),
+      );
+    } on _ZkActionPromptCancelled {
+      // No approval or media upload was sent.
+    } catch (error) {
+      if (app.handleApiException(error)) return;
+      if (mounted)
+        _showSnack('Could not transcribe this recording. Try again.');
+    } finally {
+      downloaded?.bytes.fillRange(0, downloaded.bytes.length, 0);
     }
   }
 
@@ -20902,11 +21161,12 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
     );
   }
 
-  Future<void> _openMediaDialog({
+  Future<bool> _openMediaDialog({
     required String fileName,
     required Uint8List bytes,
     required String? mimeType,
     required bool isVideo,
+    bool allowTranscription = false,
   }) async {
     if (!kIsWeb) {
       if (isVideo) {
@@ -20916,7 +21176,10 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
             fileName: fileName,
             bytes: bytes,
           );
-          if (opened) return;
+          if (opened) {
+            return allowTranscription &&
+                await _askTranscribeAfterMediaView(fileName);
+          }
         } catch (_) {
           // Fall through to the safe metadata view for unsupported codecs.
         }
@@ -20930,7 +21193,8 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
             ? 'This video format could not be played on this device.'
             : 'In-app audio playback is not available on this device.',
       );
-      return;
+      return allowTranscription &&
+          await _askTranscribeAfterMediaView(fileName);
     }
 
     if (!MediaPlayer.canPlay(mimeType: mimeType, isVideo: isVideo)) {
@@ -20942,7 +21206,8 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
         reason:
             'This browser does not report playback support for ${mimeType ?? 'this format'}.',
       );
-      return;
+      return allowTranscription &&
+          await _askTranscribeAfterMediaView(fileName);
     }
 
     final player = MediaPlayer();
@@ -20963,12 +21228,13 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
         isVideo: isVideo,
         reason: 'Could not prepare in-app playback for this file.',
       );
-      return;
+      return allowTranscription &&
+          await _askTranscribeAfterMediaView(fileName);
     }
 
     try {
-      if (!mounted) return;
-      await showDialog(
+      if (!mounted) return false;
+      final ask = await showDialog<bool>(
         context: context,
         useRootNavigator: false,
         builder: (dCtx) {
@@ -21027,6 +21293,12 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
               ),
             ),
             actions: [
+              if (allowTranscription)
+                FilledButton(
+                  key: const Key('media_transcribe_speech'),
+                  onPressed: () => Navigator.pop(dCtx, true),
+                  child: const Text('Transcribe speech'),
+                ),
               TextButton(
                 key: const Key('media_video_dialog_close'),
                 // Close pops THIS dialog only. Using dCtx (the dialog's
@@ -21045,6 +21317,7 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
           );
         },
       );
+      return ask == true;
     } finally {
       // Defer the blob-URL revocation to the frame AFTER the dialog is
       // dismissed and the HtmlElementView has been removed from the
@@ -21061,6 +21334,34 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
         });
       });
     }
+  }
+
+  Future<bool> _askTranscribeAfterMediaView(String fileName) async {
+    if (!mounted) return false;
+    return await showDialog<bool>(
+          context: context,
+          useRootNavigator: false,
+          builder: (dCtx) => AlertDialog(
+            title: const Text('Transcribe speech?'),
+            content: Text(
+              'SVaultAI can transcribe speech in $fileName. '
+              'You will review the exact file and approve before it is sent '
+              'to OpenAI. Video scene descriptions are not included.',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dCtx, false),
+                child: const Text('Close'),
+              ),
+              FilledButton(
+                key: const Key('media_transcribe_speech'),
+                onPressed: () => Navigator.pop(dCtx, true),
+                child: const Text('Continue'),
+              ),
+            ],
+          ),
+        ) ==
+        true;
   }
 
   Future<void> _openMediaMetadataDialog({

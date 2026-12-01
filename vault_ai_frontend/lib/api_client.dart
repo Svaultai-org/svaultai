@@ -2232,6 +2232,85 @@ class VaultAIClient {
     return (decoded['answer'] as String).trim();
   }
 
+  Future<Map<String, dynamic>> authorizeZkPrivateAudioVideo({
+    required String authToken,
+    required Map<String, Object> body,
+    required String zkProofToken,
+    required void Function() accessGuard,
+  }) async {
+    accessGuard();
+    rejectPinShapedZkProof(zkProofToken);
+    if (body.length != 3 ||
+        !body.keys.every(const <String>{
+          'file_id',
+          'media_kind',
+          'packet_sha256',
+        }.contains)) {
+      throw const FormatException('Invalid private recording approval');
+    }
+    final response = await _sessionHttpWithGuard(accessGuard).post(
+      Uri.parse('$baseUrl/chat/zk/audio-video/authorize'),
+      headers: _defaultHeaders(authToken: authToken, json: true),
+      body: jsonEncode({...body, 'zk_proof_token': zkProofToken}),
+    );
+    accessGuard();
+    if (response.statusCode != 200) {
+      _throwIfAuthExpired(response.statusCode, response.body);
+      _throwIfDeviceNotTrusted(response.statusCode, response.body);
+      throw Exception(_formatBackendError(
+        prefix: 'Private recording approval failed',
+        statusCode: response.statusCode,
+        responseBody: response.body,
+      ));
+    }
+    final decoded = jsonDecode(response.body);
+    if (decoded is! Map<String, dynamic>) {
+      throw const FormatException('Invalid private recording approval');
+    }
+    return decoded;
+  }
+
+  Future<Map<String, dynamic>> transcribeZkPrivateAudioVideo({
+    required String authToken,
+    required Map<String, Object> body,
+    required void Function() accessGuard,
+  }) async {
+    accessGuard();
+    if (body.length != 8 ||
+        !body.keys.every(const <String>{
+          'file_id',
+          'media_kind',
+          'mime_type',
+          'question',
+          'byte_sha256',
+          'size_bytes',
+          'media_base64',
+          'approval_code',
+        }.contains)) {
+      throw const FormatException('Invalid private recording packet');
+    }
+    final response = await _sessionHttpWithGuard(accessGuard).post(
+      Uri.parse('$baseUrl/chat/zk/audio-video'),
+      headers: _defaultHeaders(authToken: authToken, json: true),
+      body: jsonEncode(body),
+    );
+    accessGuard();
+    if (response.statusCode != 200) {
+      _throwIfAuthExpired(response.statusCode, response.body);
+      _throwIfDeviceNotTrusted(response.statusCode, response.body);
+      throw Exception(_formatBackendError(
+        prefix: 'Private recording transcription failed',
+        statusCode: response.statusCode,
+        responseBody: response.body,
+      ));
+    }
+    final decoded = jsonDecode(response.body);
+    if (decoded is! Map<String, dynamic>) {
+      throw const FormatException('Invalid private recording transcript');
+    }
+    return decoded;
+  }
+
   /// Read only the ciphertext endpoints needed by the ephemeral private
   /// search index. No PIN, MVK, private query text, or decrypted content is
   /// included in these requests.
@@ -5628,6 +5707,52 @@ class VaultAIClient {
         fileId,
         requireReady: true,
       );
+
+  /// Read the verified manifest first so private media analysis never
+  /// allocates or decrypts a file above the provider's exact upload cap.
+  Future<FileV2Download> downloadBoundedAvailableV2File({
+    required String authToken,
+    required String fileId,
+    required int maxBytes,
+    required void Function() accessGuard,
+  }) async {
+    if (maxBytes < 1 || maxBytes > FileV2Reader.maxDownloadBytes) {
+      throw ArgumentError('Invalid private file size limit');
+    }
+    final reader = _fileV2Reader(authToken: authToken);
+    accessGuard();
+    final manifest = await reader.readManifest(fileId, requireReady: true);
+    accessGuard();
+    if (manifest.totalBytes < 16 || manifest.totalBytes > maxBytes) {
+      throw const FormatException('Private recording exceeds safe limit');
+    }
+    final out = Uint8List(manifest.totalBytes);
+    var offset = 0;
+    try {
+      for (var i = 0; i < manifest.chunkCount; i++) {
+        accessGuard();
+        final plain = await reader.readChunk(manifest, i);
+        try {
+          accessGuard();
+          if (offset + plain.length > out.length) {
+            throw const FormatException('Private file framing changed');
+          }
+          out.setRange(offset, offset + plain.length, plain);
+          offset += plain.length;
+        } finally {
+          plain.fillRange(0, plain.length, 0);
+        }
+      }
+      accessGuard();
+      if (offset != out.length) {
+        throw const FormatException('Private file length changed');
+      }
+      return FileV2Download(manifest: manifest, bytes: out);
+    } catch (_) {
+      out.fillRange(0, out.length, 0);
+      rethrow;
+    }
+  }
 
   Future<FileV2Manifest> renameAvailableV2File({
     required String authToken,

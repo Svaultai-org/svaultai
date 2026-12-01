@@ -26,6 +26,14 @@ FileV2Download syntheticDownload(Uint8List bytes,
 }
 
 void main() {
+  test('common recording MIME aliases canonicalize before approval', () {
+    expect(privateAudioVideoCanonicalMime('audio/x-m4a; codecs=mp4a.40.2'),
+        'audio/mp4');
+    expect(privateAudioVideoCanonicalMime('audio/mp3'), 'audio/mpeg');
+    expect(privateAudioVideoCanonicalMime('application/ogg'), 'audio/ogg');
+    expect(privateAudioVideoCanonicalMime('video/quicktime'), isNull);
+  });
+
   test('audio packet matches server canonical digest and contains no name', () {
     final bytes =
         Uint8List.fromList(<int>[0x49, 0x44, 0x33, ...List<int>.filled(20, 0)]);
@@ -36,7 +44,8 @@ void main() {
     expect(packet.approvalSha256,
         '8851cc84c59ca9b76e3c5e6834bb34724d65b551c31fb6e461444e0d8077ab4a');
     final unicodePacket = inspectPrivateAudioVideoDownload(
-      download: syntheticDownload(bytes), question: 'Find café 🎵',
+      download: syntheticDownload(bytes),
+      question: 'Find café 🎵',
     );
     expect(unicodePacket.approvalSha256,
         '0624c6f144bc595a1ebda926c434096efe84ca24c28d787358fa1c0ebc924d00');
@@ -80,6 +89,7 @@ void main() {
       download: syntheticDownload(bytes),
       question: 'What is said?',
       confirm: (_) async => false,
+      accessGuard: () {},
       authorize: (_) async {
         networkCalls++;
         return <String, dynamic>{};
@@ -107,6 +117,7 @@ void main() {
       download: syntheticDownload(bytes),
       question: 'What is said?',
       confirm: (_) async => true,
+      accessGuard: () {},
       authorize: (body) async {
         expect(body.keys, isNot(contains('media_base64')));
         authorized = true;
@@ -127,6 +138,37 @@ void main() {
       },
     );
     expect(result!.text, 'synthetic spoken words');
+    expect(bytes.every((byte) => byte == 0), isTrue);
+  });
+
+  test('session change after consent prevents authorization', () async {
+    final bytes =
+        Uint8List.fromList(<int>[0x49, 0x44, 0x33, ...List<int>.filled(20, 0)]);
+    var current = true;
+    var sent = 0;
+    await expectLater(
+      transcribeAndClearPrivateAudioVideo(
+        download: syntheticDownload(bytes),
+        question: 'What is said?',
+        confirm: (_) async {
+          current = false;
+          return true;
+        },
+        accessGuard: () {
+          if (!current) throw StateError('session changed');
+        },
+        authorize: (_) async {
+          sent++;
+          return <String, dynamic>{'code': 'a' * 32};
+        },
+        transcribe: (_) async {
+          sent++;
+          return <String, dynamic>{};
+        },
+      ),
+      throwsStateError,
+    );
+    expect(sent, 0);
     expect(bytes.every((byte) => byte == 0), isTrue);
   });
 }
