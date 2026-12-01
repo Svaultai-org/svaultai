@@ -30,18 +30,30 @@ from __future__ import annotations
 import base64
 import binascii
 import logging
+import os
 from typing import Any, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, Field
 from psycopg2.extras import RealDictCursor
 
 from auth_local import (
     SessionPrincipal,
+    PIN_FREE_ITEM_READ_OFFER,
+    PIN_FREE_FILE_LIST_OFFER,
+    PIN_FREE_FILE_DOWNLOAD_OFFER,
+    PIN_FREE_PRIVATE_CHAT_OFFER,
+    upgrade_opaque_read_offer_token,
 )
+from file_v2_client_capability import request_has_file_v2_reader
 from device_gate import verify_trusted_device
 from routes.auth_zk_routes import (
+    _pin_free_legacy_file_download_ready,
+    _pin_free_legacy_file_list_ready,
+    _signed_private_chat_negotiation,
+    _signed_read_offer_negotiation,
     consume_recent_zk_proof_on_cursor,
+    pin_free_v2_file_reader_enabled,
     require_recent_zk_proof_on_cursor,
 )
 from vault_core import get_db
@@ -355,6 +367,94 @@ def file_repair_apply(
     finally:
         conn.close()
     return ApplyBatchResponse(applied=applied, skipped=skipped)
+
+
+class FileOfferRefreshRequest(BaseModel):
+    zk_proof_token: str = Field(min_length=1, max_length=256)
+
+
+@router.post("/vault/metadata-migration/files/refresh-offers")
+def refresh_file_offers_after_repair(
+    payload: FileOfferRefreshRequest,
+    request: Request,
+    response: Response,
+    principal: SessionPrincipal = Depends(verify_trusted_device),
+) -> dict[str, Any]:
+    """Reissue this session's signed file offers after owner-side repair.
+
+    The token ID and database session remain unchanged. Only the exact
+    authenticated bearer receives the upgraded token, after a fresh OPAQUE
+    action proof and the same complete-inventory checks used at login.
+    """
+    auth_parts = request.headers.get("authorization", "").split(" ", 1)
+    if len(auth_parts) != 2 or auth_parts[0].lower() != "bearer" or not auth_parts[1]:
+        raise HTTPException(status_code=401, detail="invalid_session")
+    bearer = auth_parts[1]
+    current_bits = principal.get("pin_free_read_offers", 0)
+    if not (current_bits & PIN_FREE_ITEM_READ_OFFER):
+        raise HTTPException(status_code=409,
+                            detail="signed_item_read_offer_required")
+    if not _signed_read_offer_negotiation(request):
+        raise HTTPException(status_code=409,
+                            detail="signed_read_offers_required")
+    private_chat_requested = _signed_private_chat_negotiation(
+        request, signed_reads=True,
+    )
+    ready_v2_reader = (
+        principal.get("file_v2_reader_capable") is True
+        and request_has_file_v2_reader(request)
+        and pin_free_v2_file_reader_enabled()
+    )
+    conn = get_db()
+    try:
+        cur = conn.cursor()
+        require_recent_zk_proof_on_cursor(
+            payload.zk_proof_token, principal, cur,
+        )
+        file_list_ready = _pin_free_legacy_file_list_ready(
+            conn, principal["vault_id"], allow_ready_v2=ready_v2_reader,
+        )
+        file_download_ready = file_list_ready and \
+            _pin_free_legacy_file_download_ready(
+                conn, principal["vault_id"],
+                chunked_route_enabled=(
+                    os.getenv("VAULTAI_ZK_LEGACY_CHUNK_MANIFEST_ENABLED", "false")
+                    .strip().lower() == "true"
+                    and bool(os.getenv("VAULTAI_UPLOAD_TOKEN_SECRET"))
+                ),
+                allow_ready_v2=ready_v2_reader,
+            )
+        if not file_download_ready:
+            raise HTTPException(status_code=409,
+                                detail="file_offer_refresh_not_ready")
+        new_bits = (current_bits | PIN_FREE_FILE_LIST_OFFER |
+                    PIN_FREE_FILE_DOWNLOAD_OFFER |
+                    (PIN_FREE_PRIVATE_CHAT_OFFER if private_chat_requested
+                     else 0))
+        try:
+            renewed = upgrade_opaque_read_offer_token(bearer, new_bits)
+        except ValueError as exc:
+            raise HTTPException(status_code=409,
+                                detail="signed_read_offers_required") from exc
+        consume_recent_zk_proof_on_cursor(
+            payload.zk_proof_token, principal, cur,
+        )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+    response.headers["Cache-Control"] = "no-store"
+    return {
+        "session_token": renewed,
+        "pin_free_read_offers_signed": True,
+        "pin_free_legacy_item_read": True,
+        "pin_free_legacy_file_list": True,
+        "pin_free_legacy_file_download": True,
+        "pin_free_private_chat_signed": private_chat_requested or
+            bool(current_bits & PIN_FREE_PRIVATE_CHAT_OFFER),
+    }
 
 
 @router.get("/vault/metadata-migration/memory-capabilities")

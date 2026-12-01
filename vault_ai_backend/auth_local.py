@@ -253,6 +253,27 @@ def sign_opaque_read_offer_token(token: str, offer_bits: int) -> str:
     return _b64url_encode(payload + sig)
 
 
+def upgrade_opaque_read_offer_token(token: str, offer_bits: int) -> str:
+    """Add verified offers to the same live OPAQUE session after repair.
+
+    An unsigned bearer cannot be upgraded here. The caller must first verify
+    the session, trusted device, fresh OPAQUE proof, and per-vault readiness.
+    This function only checks the signed token family and monotonic bits.
+    """
+    claims = _parse_token_claims(token)
+    if claims is None:
+        raise ValueError("signed OPAQUE bearer required")
+    raw = _b64url_decode(token)
+    if len(raw) not in (
+        2 + _TOKEN_ID_BYTES + _HMAC_BYTES,
+        3 + _TOKEN_ID_BYTES + _HMAC_BYTES,
+    ) or not (claims[1] & PIN_FREE_ITEM_READ_OFFER):
+        raise ValueError("signed OPAQUE read offer required")
+    if type(offer_bits) is not int or (offer_bits & claims[1]) != claims[1]:
+        raise ValueError("offer refresh must retain existing grants")
+    return sign_opaque_read_offer_token(_format_token(claims[0]), offer_bits)
+
+
 # ============================================================
 # Client-label normalizer (Step B.1)
 #

@@ -411,6 +411,7 @@ Future<MigrationRunResult> runMetadataMigrationBestEffort({
   required HttpJsonPost post,
   required HttpJsonGet get,
   required Future<String> Function() proofProvider,
+  Future<void> Function(MigrationRunResult repair)? afterFileRepair,
 }) async {
   try {
     final client = MetadataMigrationClient(
@@ -422,8 +423,12 @@ Future<MigrationRunResult> runMetadataMigrationBestEffort({
     );
     // Keep the older table migration available even if this newer repair
     // endpoint is absent during a rolling server/client deployment.
-    await client.repairFileLabelsOnce();
-    return await client.runOnce();
+    final repair = await client.repairFileLabelsOnce();
+    final result = await client.runOnce();
+    if (repair.completed && repair.rowsApplied > 0 && afterFileRepair != null) {
+      await afterFileRepair(repair);
+    }
+    return result;
   } catch (err) {
     return MigrationRunResult(
       batchesApplied: 0,

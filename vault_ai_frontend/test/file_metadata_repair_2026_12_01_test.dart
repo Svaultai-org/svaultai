@@ -102,4 +102,53 @@ void main() {
     expect(result.error, isNotNull);
     expect(applyCalled, isFalse);
   });
+
+  test('offer refresh callback runs after repair and old-session batch work',
+      () async {
+    final events = <String>[];
+    var repairNextCalls = 0;
+    final result = await runMetadataMigrationBestEffort(
+      mvk: SecretKey(Uint8List(32)),
+      sessionToken: 'synthetic-session',
+      proofProvider: () async => 'fresh-proof',
+      post: (path, body, {bearerToken}) async {
+        expect(bearerToken, 'synthetic-session');
+        if (path.endsWith('repair-next')) {
+          events.add('repair-next');
+          if (repairNextCalls++ == 0) {
+            return {
+              'rows': [{
+                'row_id': 'synthetic-file', 'row_version': '42',
+                'plaintext': {'file_name': 'Synthetic label'},
+                'existing_ciphertext': {},
+              }],
+            };
+          }
+          return {'rows': []};
+        }
+        if (path.endsWith('repair-apply')) {
+          events.add('repair-apply');
+          return {'applied': 1, 'skipped': 0};
+        }
+        expect(path, '/vault/metadata-migration/next-batch');
+        events.add('migration-next');
+        return {'table': '', 'rows': []};
+      },
+      get: (path, {bearerToken}) async {
+        expect(path, '/vault/metadata-migration/status');
+        expect(bearerToken, 'synthetic-session');
+        events.add('migration-status');
+        return {'completed_at': null};
+      },
+      afterFileRepair: (repair) async {
+        expect(repair.rowsApplied, 1);
+        events.add('offer-refresh');
+      },
+    );
+    expect(result.error, isNull);
+    expect(events, [
+      'repair-next', 'repair-apply', 'repair-next',
+      'migration-next', 'migration-status', 'offer-refresh',
+    ]);
+  });
 }

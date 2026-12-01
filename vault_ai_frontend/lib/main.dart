@@ -77,6 +77,7 @@ import 'services/vault_key_hierarchy.dart' as vk_hier;
 import 'services/zk_auth_service.dart';
 import 'services/zk_pin_free_item_read_session.dart';
 import 'services/zk_pin_free_file_session.dart';
+import 'services/zk_file_offer_refresh.dart';
 import 'services/legacy_file_read_session.dart' as legacy_file_read;
 import 'services/ephemeral_legacy_file_action.dart' as ephemeral_file;
 import 'services/legacy_chunked_local_download.dart' as legacy_chunked_download;
@@ -2775,6 +2776,60 @@ class AppState extends ChangeNotifier {
     if (!_isCurrentSession(token, epoch)) return;
     _startSessionChecks();
     notifyListeners();
+  }
+
+  /// Adopt only additional offers for the current OPAQUE session. The server
+  /// re-signs the same session ID after a fresh proof and readiness checks;
+  /// rebinding locally discards responses still using the older bearer.
+  Future<bool> adoptRefreshedFileOffers({
+    required String expectedToken,
+    required SecretKey expectedMvk,
+    required Map<String, dynamic> response,
+    required bool requestPrivateChat,
+  }) async {
+    if (!_isCurrentSession(expectedToken, _sessionEpoch) ||
+        !authed || !unlocked || vaultHandle?.isNotEmpty != true ||
+        !identical(zk_mvk_store.ZkActiveMvk.current(), expectedMvk)) {
+      return false;
+    }
+    if (!validFileOfferRefresh(
+      currentToken: expectedToken,
+      response: response,
+      requestPrivateChat: requestPrivateChat,
+    )) {
+      throw const FormatException('Invalid refreshed private file offers');
+    }
+    final renewedToken = response['session_token'] as String;
+    if (renewedToken == expectedToken) return false;
+    final privateOnly = PrivateZkPinTransportSession.active;
+    _clearLegacySavedItemReadSession();
+    _clearLegacyFileReadSession();
+    final epoch = ++_sessionEpoch;
+    _sessionProbeEpoch++;
+    st.SessionTermination.instance.bindSession(renewedToken);
+    ZkPinFreeItemReadSession.instance.bind(
+      sessionToken: renewedToken, offered: true,
+    );
+    ZkPinFreeFileSession.instance.bind(
+      sessionToken: renewedToken, listOffered: true,
+      downloadOffered: true,
+    );
+    PrivateZkPinTransportSession.clear();
+    if (privateOnly) PrivateZkPinTransportSession.bind(renewedToken);
+    sessionToken = renewedToken;
+    try {
+      await _persistSessionMutation(() async {
+        if (!_isCurrentSession(renewedToken, epoch)) return;
+        await NativeSecureStore.writeString('session_token', renewedToken);
+      }, requireTokenOwnership: true, expectedToken: expectedToken);
+    } finally {
+      if (_isCurrentSession(renewedToken, epoch)) {
+        _startSessionChecks();
+        notifyListeners();
+        unawaited(validateCurrentSession());
+      }
+    }
+    return _isCurrentSession(renewedToken, epoch);
   }
 
   Future<void> clearSession({
@@ -5621,7 +5676,9 @@ Future<Map<String, dynamic>> _zkHttpPost(
   if (kEnableFileV2UiRead) {
     headers['X-SVaultAI-File-V2-Reader'] = '1';
   }
-  if (path == '/auth/zk-login-finalize' && kSignedReadOffersClientEnabled) {
+  if ((path == '/auth/zk-login-finalize' ||
+          path == '/vault/metadata-migration/files/refresh-offers') &&
+      kSignedReadOffersClientEnabled) {
     if (!kEnableFileV2UiRead) {
       throw OpaqueUnavailable('Signed offers need the V2 reader.');
     }
@@ -5642,7 +5699,9 @@ Future<Map<String, dynamic>> _zkHttpPost(
     }
     headers['X-SVaultAI-Pin-Free-File-Mutation'] = '1';
   }
-  if (path == '/auth/zk-login-finalize' && kSignedPrivateChatClientEnabled) {
+  if ((path == '/auth/zk-login-finalize' ||
+          path == '/vault/metadata-migration/files/refresh-offers') &&
+      kSignedPrivateChatClientEnabled) {
     if (!kSignedPrivateChatLocalReadersReady ||
         !kSignedReadOffersClientEnabled || !kEnableZkPrivateChat ||
         !kEnableFileV2UiRead) {
@@ -5998,6 +6057,24 @@ void _scheduleMetadataMigration({required AppState app, required String pin}) {
     post: _zkHttpPost,
     get: _zkHttpGet,
     proofProvider: () => _zkActionProof(app, token, pin),
+    afterFileRepair: (_) async {
+      if (!kSignedReadOffersClientEnabled || !kEnableFileV2UiRead ||
+          ZkPinFreeFileSession.instance.listOfferedForToken(token) ||
+          !app.unlocked || app.sessionToken != token || app.vaultId != vaultId ||
+          !identical(zk_mvk_store.ZkActiveMvk.current(), mvk)) return;
+      final proof = await _zkActionProof(app, token, pin);
+      if (!app.unlocked || app.sessionToken != token ||
+          !identical(zk_mvk_store.ZkActiveMvk.current(), mvk)) return;
+      final response = await _zkHttpPost(
+        '/vault/metadata-migration/files/refresh-offers',
+        {'zk_proof_token': proof}, bearerToken: token,
+      );
+      await app.adoptRefreshedFileOffers(
+        expectedToken: token, expectedMvk: mvk,
+        response: response,
+        requestPrivateChat: kSignedPrivateChatClientEnabled,
+      );
+    },
   ));
 }
 

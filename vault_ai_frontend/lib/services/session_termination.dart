@@ -134,11 +134,28 @@ final class SessionRequestScope {
   String toString() => 'SessionRequestScope([redacted])';
 }
 
-String _fingerprint(String token) => base64Url
-    .encode(sha256
-        .convert(utf8.encode('svaultai.session-termination.v2|$token'))
-        .bytes)
-    .replaceAll('=', '');
+String _fingerprint(String token) {
+  // A post-repair offer refresh re-signs the same session ID with stronger
+  // claims. Keep peer-tab sign-out scoped to that session across bearer
+  // variants, while request fencing still compares the exact bearer token.
+  List<int> identity = utf8.encode(token);
+  try {
+    final wire = base64Url.decode(base64Url.normalize(token));
+    if (wire.length == 48) {
+      identity = wire.sublist(0, 16);
+    } else if (wire.length == 50 && wire[0] == 3) {
+      identity = wire.sublist(2, 18);
+    } else if (wire.length == 51 && wire[0] == 4) {
+      identity = wire.sublist(3, 19);
+    }
+  } on FormatException {
+    // Non-session synthetic tokens retain their existing fingerprint shape.
+  }
+  return base64Url.encode(sha256.convert(<int>[
+    ...utf8.encode('svaultai.session-termination.v2|'),
+    ...identity,
+  ]).bytes).replaceAll('=', '');
+}
 
 enum SessionTerminationReason {
   /// A backend response carried a coded 401.
