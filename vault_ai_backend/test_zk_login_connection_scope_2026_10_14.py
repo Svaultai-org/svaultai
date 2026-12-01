@@ -102,21 +102,26 @@ class RawConnection:
             total_bytes INTEGER, created_at TEXT, vault_handle BLOB, opaque_registration_record BLOB,
             username_lookup_v1 BLOB, wrapped_mvk BLOB, wrapped_sk_vault BLOB,
             display_name_ciphertext BLOB, last_login_at TEXT, last_vault_unlock_at TEXT,
-            last_any_activity_at TEXT, failed_pin_attempts INTEGER);
+            last_any_activity_at TEXT, failed_pin_attempts INTEGER,
+            pin_verifier BLOB, pk_vault_public BLOB);
           CREATE TABLE auth_sessions (token_id TEXT PRIMARY KEY, token_id_hash BLOB, vault_id TEXT,
             device_id TEXT, client_label TEXT, client_label_source INTEGER, expires_at TEXT,
-            revoked_at TEXT, revoked_reason TEXT, issued_at TEXT DEFAULT CURRENT_TIMESTAMP);
+            revoked_at TEXT, revoked_reason TEXT, issued_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            file_v2_reader_capable INTEGER, auth_method TEXT);
           CREATE TABLE vault_security_events (vault_id TEXT, event_type TEXT, client_label TEXT);
           CREATE TABLE trusted_devices (vault_id TEXT, device_id TEXT, label TEXT,
             user_agent_brand TEXT, last_ip_prefix TEXT, status TEXT, approved_at TEXT,
             last_seen_at TEXT, revoked_at TEXT, cooldown_until TEXT, PRIMARY KEY(vault_id,device_id));
           CREATE TABLE vault_zk_login_slots (slot_id TEXT PRIMARY KEY, vault_id TEXT,
             server_state BLOB, expires_at TEXT);
+          CREATE TABLE file_v2_records (vault_id TEXT, lifecycle_state TEXT,
+            verification_state TEXT);
         """)
         now = datetime.now(timezone.utc)
-        self.db.execute("INSERT INTO vaults VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        self.db.execute("INSERT INTO vaults VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (VAULT, SALT, 600000, 1234, now.isoformat(), HANDLE, b"synthetic-record", LOOKUP,
-             b"wrapped-mvk", b"wrapped-sk", b"display-ciphertext", None, None, None, 0))
+             b"wrapped-mvk", b"wrapped-sk", b"display-ciphertext", None, None, None, 0,
+             b"legacy-verifier", b"synthetic-public-key"))
         self.db.execute("INSERT INTO auth_sessions (token_id,vault_id,device_id,client_label,expires_at,issued_at) VALUES (?,?,?,?,?,?)",
             (OLD_TOKEN, VAULT, "synthetic-prior-device", "Unknown device",
              (now + timedelta(hours=1)).isoformat(), now.isoformat()))
@@ -221,7 +226,7 @@ def test_successful_finalize_uses_one_health_check_and_retains_all_commit_bounda
     live = raw.db.execute("SELECT * FROM auth_sessions WHERE revoked_at IS NULL").fetchall()
     assert len(live) == 1 and live[0]["token_id_hash"] == auth_local._hash_token_id(token_bytes)
     assert pool.borrows == 1 and pool.returns == [False]
-    assert raw.events.count("health") == 1 and raw.events.count("commit") == 4
+    assert raw.events.count("health") == 1 and raw.events.count("commit") == 3
     assert raw.events.index("slot_consume") < raw.events.index("commit") < raw.events.index("opaque_finish")
     assert raw.events.index("session_lock") < raw.events.index("session_revoke") < raw.events.index("session_insert")
     assert raw.events.index("trust_upsert") < raw.events.index("trust_revoke") < raw.events.index("metadata")
@@ -308,13 +313,12 @@ def test_failed_session_insert_rolls_back_revocation_without_returning_new_token
     assert not raw.db.in_transaction
 
 
-def test_failed_device_transaction_keeps_issued_session_and_falls_back(runtime):
+def test_failed_device_transaction_rolls_back_session_and_trust_together(runtime):
     raw, pool = runtime
     raw.fail_query = "trust_revoke"
-    result = finalize()
-    assert result.device_trust_complete is False and result.vault_meta is None
-    assert auth_local._parse_token(result.session_token) is not None
-    assert raw.db.execute("SELECT COUNT(*) FROM auth_sessions WHERE revoked_at IS NULL").fetchone()[0] == 1
+    with pytest.raises(RuntimeError, match="synthetic query failure"):
+        finalize()
+    assert raw.db.execute("SELECT token_id FROM auth_sessions WHERE revoked_at IS NULL").fetchone()[0] == OLD_TOKEN
     assert raw.db.execute("SELECT device_id FROM trusted_devices WHERE status='trusted'").fetchone()[0] == "synthetic-prior-device"
     assert "metadata" not in raw.events and not raw.db.in_transaction
     assert pool.borrows == 1 and pool.returns == [False]
