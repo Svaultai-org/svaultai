@@ -12661,6 +12661,7 @@ async def hybrid_retrieve_files(
                            vdm.doc_type
                       FROM semantic_index si
                       JOIN uploaded_files uf ON uf.id = si.uploaded_file_id
+                                            AND uf.vault_id = si.vault_id
                       LEFT JOIN vault_document_metadata vdm
                              ON vdm.vault_id = uf.vault_id
                             AND vdm.uploaded_file_id = uf.id

@@ -1133,7 +1133,9 @@ def semantic_index_keyed_hash_upsert(
                     vault_id, source_kind, uploaded_file_id,
                     embedding, content_hash, keyed_content_hash
                 )
-                VALUES (%s, %s, %s, %s, NULL, %s)
+                SELECT %s, %s, id, %s, NULL, %s
+                  FROM uploaded_files
+                 WHERE id = %s AND vault_id = %s
                 ON CONFLICT (vault_id, source_kind, uploaded_file_id)
                     WHERE uploaded_file_id IS NOT NULL
                 DO UPDATE SET
@@ -1143,10 +1145,12 @@ def semantic_index_keyed_hash_upsert(
                 """,
                 (
                     principal["vault_id"], payload.source_kind,
-                    payload.uploaded_file_id, payload.embedding,
-                    keyed_hash,
+                    payload.embedding, keyed_hash,
+                    payload.uploaded_file_id, principal["vault_id"],
                 ),
             )
+            if cur.rowcount != 1:
+                raise HTTPException(404, detail="uploaded_file_not_found")
         else:
             cur.execute(
                 """
@@ -1154,7 +1158,9 @@ def semantic_index_keyed_hash_upsert(
                     vault_id, source_kind, vault_item_id,
                     embedding, content_hash, keyed_content_hash
                 )
-                VALUES (%s, %s, %s, %s, NULL, %s)
+                SELECT %s, %s, id, %s, NULL, %s
+                  FROM vault_items
+                 WHERE id = %s AND vault_id = %s
                 ON CONFLICT (vault_id, source_kind, vault_item_id)
                     WHERE vault_item_id IS NOT NULL
                 DO UPDATE SET
@@ -1164,11 +1170,16 @@ def semantic_index_keyed_hash_upsert(
                 """,
                 (
                     principal["vault_id"], payload.source_kind,
-                    payload.vault_item_id, payload.embedding,
-                    keyed_hash,
+                    payload.embedding, keyed_hash,
+                    payload.vault_item_id, principal["vault_id"],
                 ),
             )
+            if cur.rowcount != 1:
+                raise HTTPException(404, detail="vault_item_not_found")
         conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
     finally:
         conn.close()
 
