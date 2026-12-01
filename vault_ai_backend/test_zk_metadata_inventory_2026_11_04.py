@@ -65,6 +65,8 @@ class _Db:
              "detected_service_ciphertext": None,
              "asset_type_ciphertext": None,
              "has_inline_ciphertext": True, "created_at": CREATED,
+             "cloud_analysis_allowed": False,
+             "cloud_analysis_eligible": True,
              "lifecycle_state": None, "verification_state": None},
             {"id": "file-b", "file_size": 7, "storage_mode": "inline",
              "upload_status": "complete", "file_name_ciphertext": b"name-ct-b",
@@ -74,6 +76,8 @@ class _Db:
              "detected_service_ciphertext": None,
              "asset_type_ciphertext": None,
              "has_inline_ciphertext": False, "created_at": CREATED,
+             "cloud_analysis_allowed": False,
+             "cloud_analysis_eligible": False,
              "lifecycle_state": "legacy_migration_retired",
              "verification_state": "client_verified"},
         ]
@@ -129,6 +133,10 @@ def test_file_inventory_includes_retired_marker_without_plaintext(monkeypatch):
     assert records[1]["has_inline_ciphertext"] is False
     assert records[1]["created_at"]
     assert records[0]["file_name_ciphertext"]
+    assert records[0]["cloud_analysis_eligible"] is True
+    assert records[1]["cloud_analysis_eligible"] is False
+    assert any("r.file_id is null" in query and
+               "cloud_ai_analysis_consent_at" in query for query in db.queries)
     for forbidden in ("encrypted_file_data", "file_name\"", "content_type\""):
         assert forbidden not in response.text
 

@@ -723,6 +723,7 @@ class _VaultStoredFile {
   final bool v2Retired;
   final bool v2Ready;
   final bool cloudAnalysisAllowed;
+  final bool cloudAnalysisEligible;
 
   bool get v2Available => v2Retired || v2Ready;
 
@@ -739,6 +740,7 @@ class _VaultStoredFile {
     this.v2Retired = false,
     this.v2Ready = false,
     this.cloudAnalysisAllowed = false,
+    this.cloudAnalysisEligible = false,
     this.relativePath,
   });
 
@@ -754,6 +756,7 @@ class _VaultStoredFile {
       v2Retired: json['v2_retired'] == true,
       v2Ready: json['v2_ready'] == true,
       cloudAnalysisAllowed: json['cloud_analysis_allowed'] == true,
+      cloudAnalysisEligible: json['cloud_analysis_eligible'] == true,
       relativePath: json['relative_path']?.toString(),
     );
   }
@@ -16464,12 +16467,11 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
   }
 
   Future<void> _setSavedFileCloudAnalysisChoice(_VaultStoredFile file) async {
-    if (!mounted || file.v2Available) return;
+    if (!mounted || !file.cloudAnalysisEligible || file.v2Available) return;
     final app = context.read<AppState>();
     final token = app.sessionToken;
     final vaultId = app.vaultId;
-    if (token == null || vaultId == null ||
-        app.vaultHandle?.isNotEmpty == true) return;
+    if (token == null || vaultId == null) return;
     final allow = !file.cloudAnalysisAllowed;
     final label = file.savedName?.trim().isNotEmpty == true
         ? file.savedName!.trim() : file.fileName;
@@ -16622,6 +16624,7 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
               v2Retired: file.v2Retired,
               v2Ready: file.v2Ready,
               cloudAnalysisAllowed: file.cloudAnalysisAllowed,
+              cloudAnalysisEligible: file.cloudAnalysisEligible,
               relativePath: file.relativePath,
             )
           else file,
@@ -22511,8 +22514,7 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
     final label = file.savedName != null && file.savedName!.trim().isNotEmpty
         ? file.savedName!
         : file.fileName;
-    final cloudChoiceAvailable = !file.v2Available &&
-        context.read<AppState>().vaultHandle?.isNotEmpty != true;
+    final cloudChoiceAvailable = file.cloudAnalysisEligible && !file.v2Available;
 
     final subtitleParts = <String>[
       if (file.assetType != null && file.assetType!.isNotEmpty) file.assetType!,

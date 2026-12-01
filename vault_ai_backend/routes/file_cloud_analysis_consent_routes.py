@@ -10,7 +10,7 @@ from psycopg2.extras import RealDictCursor
 
 from auth_local import SessionPrincipal
 from device_gate import verify_trusted_device
-from vault_core import get_db, is_vault_zk_adopted
+from vault_core import get_db
 
 
 logger = logging.getLogger(__name__)
@@ -36,9 +36,6 @@ async def set_file_cloud_analysis_consent(
     if not file_id or len(file_id) > 128:
         raise HTTPException(400, detail="invalid_file_id")
     vault_id = principal["vault_id"]
-    if is_vault_zk_adopted(vault_id):
-        raise HTTPException(409, detail="cloud_analysis_unavailable_for_private_vault")
-
     conn = get_db()
     try:
         cur = conn.cursor(cursor_factory=RealDictCursor)
@@ -49,11 +46,11 @@ async def set_file_cloud_analysis_consent(
                            ELSE NULL END
                 WHERE id = %s AND vault_id = %s
                   AND upload_status = 'complete'
-                  AND file_name_ciphertext IS NULL
-                  AND EXISTS (
-                    SELECT 1 FROM vaults v
-                    WHERE v.vault_id = uploaded_files.vault_id
-                      AND v.vault_handle IS NULL
+                  AND (encrypted_file_data IS NOT NULL OR storage_mode = 'chunks')
+                  AND NOT EXISTS (
+                    SELECT 1 FROM file_v2_records v2
+                    WHERE v2.file_id = uploaded_files.id
+                      AND v2.vault_id = uploaded_files.vault_id::text
                   )
             RETURNING id, file_name, content_type, asset_type,
                       detected_service,

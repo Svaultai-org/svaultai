@@ -102,19 +102,8 @@ async def upsert_uploaded_file_inline(
 ) -> None:
     if not is_enabled() or not text or kind not in ALLOWED_FILE_KINDS:
         return
-    # ZK/adopted vault: skip the server-side plaintext SHA-256
-    # content_hash entirely. The unlocked client is expected to
-    # compute keyed_content_hash locally (HKDF-derived semantic
-    # lookup subkey the backend never sees) and POST to
-    # /vault/ciphertext/semantic-index. Silent skip is the correct
-    # tradeoff — if the client never finalizes, the row is simply
-    # not embedded, and the readable text never touches the DB.
-    try:
-        from vault_core import is_vault_zk_adopted
-        if is_vault_zk_adopted(vault_id):
-            return
-    except Exception:
-        pass
+    # Consent is bound to this exact legacy file. OPAQUE vaults may retain
+    # legacy files; the owner-bound check rejects every V2 file row.
     from vault_ai_analysis_consent import trusted_file_cloud_analysis_turn
     with trusted_file_cloud_analysis_turn(
         vault_id, file_id, "search",
@@ -187,12 +176,8 @@ async def _run_uploaded_file_embedding(
     try:
         if not is_enabled() or not text or kind not in ALLOWED_FILE_KINDS:
             return
-        try:
-            from vault_core import is_vault_zk_adopted
-            if is_vault_zk_adopted(vault_id):
-                return
-        except Exception:
-            pass
+        # The file-bound gate below permits opted-in legacy files even when
+        # their vault uses OPAQUE, while rejecting all V2 file records.
         from vault_ai_analysis_consent import trusted_file_cloud_analysis_turn
         with trusted_file_cloud_analysis_turn(
             vault_id, file_id, "search",

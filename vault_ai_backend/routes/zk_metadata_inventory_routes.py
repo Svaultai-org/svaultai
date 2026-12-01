@@ -129,6 +129,11 @@ def file_metadata_inventory(
                    u.content_type_ciphertext, u.detected_type_ciphertext,
                    u.detected_service_ciphertext, u.asset_type_ciphertext,
                    u.encrypted_file_data IS NOT NULL AS has_inline_ciphertext,
+                   (u.cloud_ai_analysis_consent_at IS NOT NULL)
+                     AS cloud_analysis_allowed,
+                   (r.file_id IS NULL AND
+                     (u.encrypted_file_data IS NOT NULL OR
+                      u.storage_mode = 'chunks')) AS cloud_analysis_eligible,
                    u.created_at, r.lifecycle_state, r.verification_state,
                    r.name_version
               FROM uploaded_files u
@@ -161,6 +166,8 @@ def file_metadata_inventory(
             "needs_naming": bool(row.get("needs_naming")),
             "autosaved_secret": bool(row.get("autosaved_secret")),
             "has_inline_ciphertext": bool(row["has_inline_ciphertext"]),
+            "cloud_analysis_allowed": bool(row.get("cloud_analysis_allowed")),
+            "cloud_analysis_eligible": bool(row.get("cloud_analysis_eligible")),
             "created_at": row["created_at"],
             "lifecycle_state": row["lifecycle_state"],
             "verification_state": row["verification_state"],

@@ -9147,7 +9147,13 @@ def list_uploaded_files(vault_id: str, *, include_ciphertext: bool = False):
             SELECT id, file_name, content_type, file_size, detected_type,
                    detected_service, autosaved_secret, saved_name, asset_type,
                    needs_naming, created_at, relative_path,
-                   (cloud_ai_analysis_consent_at IS NOT NULL) AS cloud_analysis_allowed
+                   (cloud_ai_analysis_consent_at IS NOT NULL) AS cloud_analysis_allowed,
+                   ((encrypted_file_data IS NOT NULL OR storage_mode = 'chunks')
+                     AND NOT EXISTS (
+                       SELECT 1 FROM file_v2_records v2
+                       WHERE v2.file_id = uploaded_files.id
+                         AND v2.vault_id = uploaded_files.vault_id::text
+                     )) AS cloud_analysis_eligible
                    {ciphertext_columns}
             FROM uploaded_files
             WHERE vault_id = %s

@@ -89,9 +89,7 @@ def file_cloud_analysis_allowed(vault_id: str, file_id: str) -> bool:
     if not vault_id or not file_id:
         return False
     try:
-        from vault_core import get_db, is_vault_zk_adopted
-        if is_vault_zk_adopted(vault_id):
-            return False
+        from vault_core import get_db
         conn = get_db()
         try:
             with conn.cursor() as cur:
@@ -99,12 +97,13 @@ def file_cloud_analysis_allowed(vault_id: str, file_id: str) -> bool:
                     """SELECT 1 FROM uploaded_files
                        WHERE vault_id=%s AND id=%s
                          AND upload_status='complete'
-                         AND file_name_ciphertext IS NULL
                          AND cloud_ai_analysis_consent_at IS NOT NULL
-                         AND EXISTS (
-                           SELECT 1 FROM vaults v
-                           WHERE v.vault_id = uploaded_files.vault_id
-                             AND v.vault_handle IS NULL
+                         AND (encrypted_file_data IS NOT NULL
+                              OR storage_mode = 'chunks')
+                         AND NOT EXISTS (
+                           SELECT 1 FROM file_v2_records v2
+                           WHERE v2.file_id = uploaded_files.id
+                             AND v2.vault_id = uploaded_files.vault_id::text
                          )
                        LIMIT 1""",
                     (vault_id, file_id),

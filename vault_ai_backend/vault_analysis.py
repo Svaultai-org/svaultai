@@ -630,12 +630,13 @@ def claim_next_analysis_job(
                  WHERE consented_file.id = vault_analysis_jobs.file_id
                    AND consented_file.vault_id = vault_analysis_jobs.vault_id
                    AND consented_file.upload_status = 'complete'
-                   AND consented_file.file_name_ciphertext IS NULL
                    AND consented_file.cloud_ai_analysis_consent_at IS NOT NULL
-                   AND EXISTS (
-                       SELECT 1 FROM vaults consent_vault
-                       WHERE consent_vault.vault_id = consented_file.vault_id
-                         AND consent_vault.vault_handle IS NULL
+                   AND (consented_file.encrypted_file_data IS NOT NULL
+                        OR consented_file.storage_mode = 'chunks')
+                   AND NOT EXISTS (
+                       SELECT 1 FROM file_v2_records v2
+                       WHERE v2.file_id = consented_file.id
+                         AND v2.vault_id = consented_file.vault_id::text
                    )
             )"""
         )

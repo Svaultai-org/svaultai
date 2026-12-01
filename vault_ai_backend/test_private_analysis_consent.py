@@ -261,7 +261,9 @@ def test_cloud_claim_sql_filters_stage_and_file_owner_before_lock():
     assert "stage = %s" in sql
     assert "consented_file.id = vault_analysis_jobs.file_id" in sql
     assert "consented_file.vault_id = vault_analysis_jobs.vault_id" in sql
-    assert "consent_vault.vault_handle IS NULL" in sql
+    assert "NOT EXISTS" in sql
+    assert "file_v2_records v2" in sql
+    assert "consented_file.encrypted_file_data IS NOT NULL" in sql
     assert params[0] == "owner-vault"
     assert params[2] == "audio_transcription"
 
@@ -271,21 +273,16 @@ def test_file_consent_check_binds_vault_and_file_and_fails_closed():
     cur = conn.cursor.return_value.__enter__.return_value
     cur.fetchone.return_value = (1,)
     with mock.patch(
-        "vault_core.is_vault_zk_adopted", return_value=False,
+        "vault_core.is_vault_zk_adopted",
+        side_effect=AssertionError("OPAQUE must not block a legacy file"),
     ), mock.patch("vault_core.get_db", return_value=conn):
         assert file_cloud_analysis_allowed("owner-vault", "chosen-file")
     sql, params = cur.execute.call_args.args
     assert "vault_id=%s AND id=%s" in sql
-    assert "v.vault_handle IS NULL" in sql
+    assert "file_v2_records v2" in sql
+    assert "encrypted_file_data IS NOT NULL" in sql
     assert params == ("owner-vault", "chosen-file")
-    with mock.patch(
-        "vault_core.is_vault_zk_adopted", return_value=True,
-    ), mock.patch("vault_core.get_db") as db:
-        assert not file_cloud_analysis_allowed("owner-vault", "chosen-file")
-    db.assert_not_called()
-    with mock.patch(
-        "vault_core.is_vault_zk_adopted", return_value=False,
-    ), mock.patch("vault_core.get_db", return_value=conn):
+    with mock.patch("vault_core.get_db", return_value=conn):
         cur.fetchone.return_value = None
         assert not file_cloud_analysis_allowed("owner-vault", "chosen-file")
 
@@ -306,9 +303,8 @@ def test_file_consent_route_updates_only_owner_file_and_enqueues_opted_in():
         "allowed": True,
     }
     with mock.patch(
-        "routes.file_cloud_analysis_consent_routes.is_vault_zk_adopted",
-        return_value=False,
-    ), mock.patch(
+        "vault_core.is_vault_zk_adopted", return_value=True,
+    ) as opaque, mock.patch(
         "routes.file_cloud_analysis_consent_routes.get_db", return_value=conn,
     ), mock.patch(
         "vault_analysis.default_stages_for_file",
@@ -322,12 +318,14 @@ def test_file_consent_route_updates_only_owner_file_and_enqueues_opted_in():
             "chosen-file", FileCloudAnalysisChoice(allow=True),
             {"vault_id": "owner-vault"},
         ))
+    opaque.assert_not_called()
     assert result == {
         "file_id": "chosen-file", "cloud_analysis_allowed": True,
     }
     sql, params = cur.execute.call_args.args
     assert "id = %s AND vault_id = %s" in sql
-    assert "v.vault_handle IS NULL" in sql
+    assert "file_v2_records v2" in sql
+    assert "encrypted_file_data IS NOT NULL" in sql
     assert params == (True, "chosen-file", "owner-vault")
     enqueue.assert_called_once_with(
         vault_id="owner-vault", file_id="chosen-file",
@@ -340,9 +338,6 @@ def test_file_consent_route_updates_only_owner_file_and_enqueues_opted_in():
     }
     conn.commit.reset_mock()
     with mock.patch(
-        "routes.file_cloud_analysis_consent_routes.is_vault_zk_adopted",
-        return_value=False,
-    ), mock.patch(
         "routes.file_cloud_analysis_consent_routes.get_db", return_value=conn,
     ), mock.patch(
         "vault_analysis.enqueue_analysis_job",
@@ -357,9 +352,6 @@ def test_file_consent_route_updates_only_owner_file_and_enqueues_opted_in():
 
     cur.fetchone.return_value = None
     with mock.patch(
-        "routes.file_cloud_analysis_consent_routes.is_vault_zk_adopted",
-        return_value=False,
-    ), mock.patch(
         "routes.file_cloud_analysis_consent_routes.get_db", return_value=conn,
     ):
         with pytest.raises(HTTPException) as exc:
@@ -368,19 +360,18 @@ def test_file_consent_route_updates_only_owner_file_and_enqueues_opted_in():
                 {"vault_id": "owner-vault"},
             ))
     assert exc.value.status_code == 404
+    # A V2 marker has no eligible uploaded_files row. The same owner-bound
+    # UPDATE returns no row, without writing consent or scheduling a job.
     with mock.patch(
-        "routes.file_cloud_analysis_consent_routes.is_vault_zk_adopted",
-        return_value=True,
-    ), mock.patch(
-        "routes.file_cloud_analysis_consent_routes.get_db",
-    ) as db:
+        "routes.file_cloud_analysis_consent_routes.get_db", return_value=conn,
+    ), mock.patch("vault_analysis.enqueue_analysis_job") as no_enqueue:
         with pytest.raises(HTTPException) as exc:
             asyncio.run(set_file_cloud_analysis_consent(
-                "chosen-file", FileCloudAnalysisChoice(allow=True),
+                "v2-file", FileCloudAnalysisChoice(allow=True),
                 {"vault_id": "owner-vault"},
             ))
-    assert exc.value.status_code == 409
-    db.assert_not_called()
+    assert exc.value.status_code == 404
+    no_enqueue.assert_not_called()
 
 
 def test_audio_job_can_use_cloud_only_during_its_consented_file_scope():
@@ -435,6 +426,52 @@ def test_audio_job_can_use_cloud_only_during_its_consented_file_scope():
     release.assert_called_once_with(job)
 
 
+def test_opaque_legacy_file_embedding_opt_in_and_v2_default_block():
+    import semantic_embedder
+
+    client = mock.Mock()
+    client.embeddings.create = mock.AsyncMock(return_value=SimpleNamespace(
+        data=[SimpleNamespace(embedding=[0.1, 0.2])],
+    ))
+    conn = mock.MagicMock()
+    with mock.patch.object(
+        semantic_embedder, "is_enabled", return_value=True,
+    ), mock.patch(
+        "vault_core.is_vault_zk_adopted", return_value=True,
+    ) as opaque, mock.patch(
+        "vault_ai_analysis_consent.file_cloud_analysis_allowed",
+        return_value=True,
+    ) as file_allowed, mock.patch.object(
+        semantic_embedder, "get_db", return_value=conn,
+    ):
+        asyncio.run(semantic_embedder._run_uploaded_file_embedding(
+            client, "owner-vault", "legacy-file", "file_name", "synthetic name",
+        ))
+        asyncio.run(semantic_embedder.upsert_uploaded_file_inline(
+            client, conn, "owner-vault", "legacy-file",
+            "file_name", "synthetic name",
+        ))
+    opaque.assert_not_called()
+    assert file_allowed.call_count == 2
+    assert client.embeddings.create.await_count == 2
+
+    client.embeddings.create.reset_mock()
+    with mock.patch.object(
+        semantic_embedder, "is_enabled", return_value=True,
+    ), mock.patch(
+        "vault_ai_analysis_consent.file_cloud_analysis_allowed",
+        return_value=False,
+    ):
+        asyncio.run(semantic_embedder._run_uploaded_file_embedding(
+            client, "owner-vault", "v2-file", "file_name", "private name",
+        ))
+        asyncio.run(semantic_embedder.upsert_uploaded_file_inline(
+            client, conn, "owner-vault", "v2-file",
+            "file_name", "private name",
+        ))
+    client.embeddings.create.assert_not_awaited()
+
+
 def test_service_metadata_provider_sinks_wait_for_consent():
     import service_resolver
     import username_policy
@@ -458,13 +495,15 @@ def test_durable_file_scope_is_owner_bound_and_defaults_private():
     conn = mock.MagicMock()
     cursor = conn.cursor.return_value.__enter__.return_value
     cursor.fetchone.return_value = (1,)
-    with mock.patch("vault_core.is_vault_zk_adopted", return_value=False), mock.patch(
+    with mock.patch("vault_core.is_vault_zk_adopted", return_value=True) as opaque, mock.patch(
         "vault_core.get_db", return_value=conn,
     ):
         assert file_cloud_analysis_allowed("vault-A", "file-1")
+    opaque.assert_not_called()
     query, params = cursor.execute.call_args.args
     assert "vault_id=%s AND id=%s" in query
     assert "cloud_ai_analysis_consent_at IS NOT NULL" in query
+    assert "file_v2_records v2" in query
     assert params == ("vault-A", "file-1")
     conn.close.assert_called_once()
 
