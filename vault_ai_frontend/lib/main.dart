@@ -1066,6 +1066,32 @@ const bool kEnableLinkedOldInheritanceItemImport = bool.fromEnvironment(
       defaultValue: false,
     );
 
+const bool kEnableMemoryTitleFenceActivation = bool.fromEnvironment(
+      'VAULTAI_ENABLE_MEMORY_TITLE_FENCE_ACTIVATION',
+      defaultValue: false,
+    ) &&
+    kSignedMemoryClientEnabled &&
+    kEnableLegacyMemoryV2ActiveRead;
+
+const bool kEnableLinkedOldInheritanceMemoryImport = bool.fromEnvironment(
+      'VAULTAI_ENABLE_LINKED_INHERITANCE_MEMORY_IMPORT',
+      defaultValue: false,
+    ) &&
+    kEnableLinkedOldInheritanceKeyCheck &&
+    kEnableMemoryTitleFenceActivation &&
+    bool.fromEnvironment(
+      'VAULTAI_ENABLE_LINKED_INHERITANCE_RELEASE_READBACK',
+      defaultValue: false,
+    ) &&
+    bool.fromEnvironment(
+      'VAULTAI_ENABLE_LINKED_INHERITANCE_READBACK_PROOF',
+      defaultValue: false,
+    );
+
+class _MemoryTitleActionCancelled implements Exception {
+  const _MemoryTitleActionCancelled();
+}
+
 const bool kEnableZkLegacyFileDeleteProof = bool.fromEnvironment(
   'VAULTAI_ENABLE_ZK_LEGACY_FILE_DELETE_PROOF',
   defaultValue: false,
@@ -13090,6 +13116,35 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
     }
   }
 
+  Future<void> _activatePrivateMemoryTitlesForVault({
+    required AppState app,
+    required String token,
+    required String vaultId,
+    required SecretKey mvk,
+    required bool Function() current,
+    required String proofPrompt,
+  }) async {
+    await VaultAIClient(baseUrl: backendBaseUrl)
+        .activatePrivateMemoryTitleFence(
+      authToken: token,
+      vaultId: vaultId,
+      mvk: mvk,
+      responseIsCurrent: current,
+      freshZkProof: () async {
+        if (!current()) throw StateError('Vault access changed');
+        final proof = await requestZkDeviceActionProof(
+          context,
+          app,
+          token,
+          proofPrompt,
+        );
+        if (proof == null) throw const _MemoryTitleActionCancelled();
+        if (!current()) throw StateError('Vault access changed');
+        return rejectPinShapedZkProof(proof);
+      },
+    );
+  }
+
   Future<void> _beneficiaryCopyLinkedOldItems({
     required int linkId,
     required String passerLabel,
@@ -13174,6 +13229,132 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
     } catch (e) {
       if (app.handleApiException(e)) return;
       if (mounted) _showSnack('Private saved-item copy paused. Try again later.');
+    }
+  }
+
+  Future<void> _beneficiaryCopyLinkedOldMemories({
+    required int linkId,
+    required String passerLabel,
+  }) async {
+    if (!kEnableLinkedOldInheritanceMemoryImport) return;
+    final app = context.read<AppState>();
+    final token = app.sessionToken;
+    final vaultId = app.vaultId;
+    final sk = zk_sk_store.ZkActiveSkVault.current();
+    final mvk = zk_mvk_store.ZkActiveMvk.current();
+    if (token == null ||
+        vaultId == null ||
+        sk == null ||
+        mvk == null ||
+        !_privateBeneficiarySession(app, token) ||
+        zk_sk_store.ZkActiveSkVault.currentVaultId() != vaultId ||
+        zk_mvk_store.ZkActiveMvk.currentVaultId() != vaultId) {
+      _showSnack('Unlock your private vault before copying Memory.');
+      return;
+    }
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogCtx) => AlertDialog(
+        backgroundColor: VaultColors.surfaceElevated,
+        title: Text('Copy Memory from $passerLabel?'),
+        content: const Text('This checks your Memory titles, then copies '
+            'released memories into your vault. The owner’s originals stay '
+            'saved. If your vault has older memories, copying will pause. '
+            'Older app versions may need updating before editing Memory.'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(dialogCtx, false),
+              child: const Text('Cancel')),
+          FilledButton(
+              onPressed: () => Navigator.pop(dialogCtx, true),
+              child: const Text('Copy Memory')),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    final epoch = app._sessionEpoch;
+    bool current() =>
+        mounted &&
+        app.unlocked &&
+        app._sessionForeground &&
+        !app.sessionVerificationBlocked &&
+        app._isCurrentSession(token, epoch) &&
+        app.vaultId == vaultId &&
+        identical(zk_sk_store.ZkActiveSkVault.current(), sk) &&
+        zk_sk_store.ZkActiveSkVault.currentVaultId() == vaultId &&
+        identical(zk_mvk_store.ZkActiveMvk.current(), mvk) &&
+        zk_mvk_store.ZkActiveMvk.currentVaultId() == vaultId;
+    if (!current()) return;
+    final client = VaultAIClient(baseUrl: backendBaseUrl);
+    try {
+      final readbackProof = await requestZkDeviceActionProof(
+        context,
+        app,
+        token,
+        'Verify inherited Memory access',
+      );
+      if (readbackProof == null || !current()) return;
+      final receipt = await client.proveReleasedLinkedOldInheritanceReadback(
+        authToken: token,
+        linkId: linkId,
+        beneficiaryVaultId: vaultId,
+        beneficiaryPrivateKey: sk,
+        zkProofToken: rejectPinShapedZkProof(readbackProof),
+        responseIsCurrent: current,
+      );
+      if (!current()) throw StateError('Beneficiary access changed');
+      final released = await client.readReleasedLinkedOldInheritanceV2(
+        authToken: token,
+        linkId: linkId,
+        beneficiaryVaultId: vaultId,
+        beneficiaryPrivateKey: sk,
+        responseIsCurrent: current,
+      );
+      if (!current()) throw StateError('Beneficiary access changed');
+      await _activatePrivateMemoryTitlesForVault(
+        app: app,
+        token: token,
+        vaultId: vaultId,
+        mvk: mvk,
+        current: current,
+        proofPrompt: 'Protect Memory titles before copying',
+      );
+      if (!current()) throw StateError('Beneficiary access changed');
+      final result = await client.importLinkedOldInheritanceV2Memories(
+        authToken: token,
+        beneficiaryVaultId: vaultId,
+        beneficiaryMvk: mvk,
+        released: released,
+        readbackReceipt: receipt,
+        responseIsCurrent: current,
+        freshZkProof: () async {
+          if (!current()) throw StateError('Beneficiary access changed');
+          final proof = await requestZkDeviceActionProof(
+            context,
+            app,
+            token,
+            'Verify inherited Memory copy',
+          );
+          if (proof == null) throw const _MemoryTitleActionCancelled();
+          if (!current()) throw StateError('Beneficiary access changed');
+          return rejectPinShapedZkProof(proof);
+        },
+      );
+      if (!current()) return;
+      _showSnack(result.newMemories == 0
+          ? 'Inherited memories are already in your vault.'
+          : '${result.newMemories} memor${result.newMemories == 1 ? 'y' : 'ies'} copied.');
+      setState(() => _memoryRefreshGeneration++);
+      await _loadInheritances();
+    } on _MemoryTitleActionCancelled {
+      return;
+    } on MemoryPrivateTitleFenceNotReadyException {
+      if (mounted) _showSnack('Update your older memories before copying.');
+    } on MemoryInventoryIncompleteException {
+      if (mounted) _showSnack('Memory changed. Refresh and try again.');
+    } catch (e) {
+      if (app.handleApiException(e)) return;
+      if (mounted) _showSnack('Private Memory copy paused. Try again later.');
     }
   }
 
@@ -14768,6 +14949,25 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
                                       icon: const Icon(Icons.copy_outlined,
                                           size: 18),
                                       label: const Text('Copy saved items'),
+                                    ),
+                                  if (kEnableLinkedOldInheritanceMemoryImport &&
+                                      !isZkV2 &&
+                                      credentialsSaved &&
+                                      (pairingState == 'claimable' ||
+                                          showReveal) &&
+                                      _privateBeneficiarySession(
+                                          app, app.sessionToken ?? ''))
+                                    FilledButton.icon(
+                                      key: Key('inheritance_linked_memory_$id'),
+                                      onPressed: () =>
+                                          _beneficiaryCopyLinkedOldMemories(
+                                        linkId: id,
+                                        passerLabel: label,
+                                      ),
+                                      icon: const Icon(
+                                          Icons.auto_stories_outlined,
+                                          size: 18),
+                                      label: const Text('Copy Memory'),
                                     ),
                                   if (showRequest)
                                     FilledButton.icon(
@@ -24411,6 +24611,76 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
     );
   }
 
+  Future<void> _preparePrivateMemoryTitles() async {
+    if (!kEnableMemoryTitleFenceActivation) return;
+    final app = context.read<AppState>();
+    final token = app.sessionToken;
+    final vaultId = app.vaultId;
+    final mvk = zk_mvk_store.ZkActiveMvk.current();
+    if (token == null ||
+        vaultId == null ||
+        mvk == null ||
+        app.vaultHandle?.isNotEmpty != true ||
+        zk_mvk_store.ZkActiveMvk.currentVaultId() != vaultId) {
+      _showSnack('Unlock your private vault before protecting Memory.');
+      return;
+    }
+    final accepted = await showDialog<bool>(
+      context: context,
+      builder: (dialogCtx) => AlertDialog(
+        backgroundColor: VaultColors.surfaceElevated,
+        title: const Text('Protect Memory titles?'),
+        content: const Text('SVaultAI will check every Memory record and '
+            'protect new titles in this vault. No memories are deleted. '
+            'Older app versions may need updating before they can add or '
+            'edit Memory. A vault with older Memory records cannot switch '
+            'until those records can be upgraded.'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(dialogCtx, false),
+              child: const Text('Cancel')),
+          FilledButton(
+              onPressed: () => Navigator.pop(dialogCtx, true),
+              child: const Text('Protect titles')),
+        ],
+      ),
+    );
+    if (accepted != true || !mounted) return;
+    final epoch = app._sessionEpoch;
+    bool current() =>
+        mounted &&
+        app.unlocked &&
+        app._sessionForeground &&
+        !app.sessionVerificationBlocked &&
+        app._isCurrentSession(token, epoch) &&
+        app.vaultId == vaultId &&
+        identical(zk_mvk_store.ZkActiveMvk.current(), mvk) &&
+        zk_mvk_store.ZkActiveMvk.currentVaultId() == vaultId;
+    if (!current()) return;
+    try {
+      await _activatePrivateMemoryTitlesForVault(
+        app: app,
+        token: token,
+        vaultId: vaultId,
+        mvk: mvk,
+        current: current,
+        proofPrompt: 'Verify private Memory title protection',
+      );
+      if (current()) _showSnack('Memory titles are protected.');
+    } on _MemoryTitleActionCancelled {
+      return;
+    } on MemoryPrivateTitleFenceNotReadyException {
+      if (mounted) {
+        _showSnack('Older memories must be upgraded before protecting titles.');
+      }
+    } on MemoryInventoryIncompleteException {
+      if (mounted) _showSnack('Memory changed. Refresh and try again.');
+    } catch (e) {
+      if (app.handleApiException(e)) return;
+      if (mounted) _showSnack('Memory title protection is unavailable.');
+    }
+  }
+
   Widget _buildMemorySection(bool isMobile) {
     final app = context.watch<AppState>();
     final token = app.sessionToken;
@@ -24443,6 +24713,9 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
                 app: app,
                 promptContext: context,
               )
+          : null,
+      preparePrivateTitles: kEnableMemoryTitleFenceActivation
+          ? _preparePrivateMemoryTitles
           : null,
       editPreparedLegacyMemory: kEnableLegacyMemoryV2ActiveMutation
           ? (current, updated) => _mutatePreparedLegacyMemory(

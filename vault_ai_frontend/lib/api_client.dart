@@ -58,6 +58,14 @@ const bool kEnableLegacyMemoryV2ActiveRead = bool.fromEnvironment(
   defaultValue: false,
 );
 
+class MemoryPrivateTitleFenceNotReadyException implements Exception {
+  const MemoryPrivateTitleFenceNotReadyException();
+
+  @override
+  String toString() => 'Older memories still need a private update before '
+      'this vault can use protected Memory titles.';
+}
+
 // After the coordinated ZK file cutover, legacy file endpoints must never
 // receive a PIN from an unlocked MVK vault. Legacy-only vaults still use
 // these endpoints; the V2 and ciphertext migration routes do not call them.
@@ -6840,6 +6848,115 @@ class VaultAIClient {
       throw const FormatException('Invalid Memory inventory generation');
     }
     return generation;
+  }
+
+  /// Switches this vault to the database-enforced private-title fence only
+  /// after a complete local inventory, a stable generation, and a fresh
+  /// OPAQUE proof. The request carries no PIN, title, or Memory plaintext.
+  Future<Map<String, dynamic>> activatePrivateMemoryTitleFence({
+    required String authToken,
+    required String vaultId,
+    required SecretKey mvk,
+    required Future<String> Function() freshZkProof,
+    bool Function()? responseIsCurrent,
+  }) async {
+    const enabled = bool.fromEnvironment(
+      'VAULTAI_ENABLE_MEMORY_TITLE_FENCE_ACTIVATION',
+      defaultValue: false,
+    );
+    if (!enabled || !kEnableLegacyMemoryV2ActiveRead) {
+      throw StateError('Private Memory title upgrade is unavailable');
+    }
+    final sessionGeneration = st.SessionTermination.instance.generation;
+    void checkAccess() {
+      _assertMemoryAccessCurrent(mvk, sessionGeneration);
+      if (zk_mvk_store.ZkActiveMvk.currentVaultId() != vaultId ||
+          responseIsCurrent?.call() == false) {
+        throw StateError('Vault access changed during Memory upgrade');
+      }
+    }
+
+    Map<String, dynamic> parseStatus(String raw) {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map<String, dynamic> ||
+          decoded['enabled'] is! bool ||
+          decoded['generation'] is! String ||
+          !RegExp(r'^(0|[1-9][0-9]{0,18})$')
+              .hasMatch(decoded['generation'] as String) ||
+          decoded['active_older_count'] is! int ||
+          (decoded['active_older_count'] as int) < 0 ||
+          decoded['active_private_count'] is! int ||
+          (decoded['active_private_count'] as int) < 0) {
+        throw const FormatException('Invalid private Memory title status');
+      }
+      return decoded;
+    }
+
+    Future<Map<String, dynamic>> status() async {
+      checkAccess();
+      final response = await _sessionHttpWithGuard(checkAccess)
+          .get(
+            Uri.parse('$baseUrl/vault/memory/private-title-fence/status'),
+            headers: _defaultHeaders(authToken: authToken),
+          )
+          .timeout(const Duration(seconds: 12));
+      checkAccess();
+      if (response.statusCode != 200) {
+        _throwIfAuthExpired(response.statusCode, response.body);
+        _throwIfDeviceNotTrusted(response.statusCode, response.body);
+        throw StateError('Private Memory title status is unavailable');
+      }
+      return parseStatus(response.body);
+    }
+
+    final before = await status();
+    if (before['active_older_count'] != 0) {
+      throw const MemoryPrivateTitleFenceNotReadyException();
+    }
+    if (before['enabled'] == true) return before;
+    final inventory = await listZkMemories(authToken: authToken, limit: 0);
+    checkAccess();
+    if (inventory['complete_inventory'] != true ||
+        inventory['unavailable_count'] != 0 ||
+        inventory['generation'] != before['generation'] ||
+        inventory['items'] is! List ||
+        (inventory['items'] as List).length != before['active_private_count']) {
+      throw const MemoryInventoryIncompleteException();
+    }
+    final proof = rejectPinShapedZkProof(await freshZkProof());
+    checkAccess();
+    final response = await _sessionHttpWithGuard(checkAccess)
+        .post(
+          Uri.parse('$baseUrl/vault/memory/private-title-fence/activate'),
+          headers: _defaultHeaders(authToken: authToken, json: true),
+          body: jsonEncode(<String, dynamic>{
+            'expected_memory_generation': before['generation'],
+            'client_verified_complete_inventory': true,
+            'zk_proof_token': proof,
+          }),
+        )
+        .timeout(const Duration(seconds: 12));
+    checkAccess();
+    if (response.statusCode == 409) {
+      if (response.body.contains('older_memories_need_upgrade')) {
+        throw const MemoryPrivateTitleFenceNotReadyException();
+      }
+      throw const MemoryInventoryIncompleteException();
+    }
+    if (response.statusCode != 200) {
+      _throwIfAuthExpired(response.statusCode, response.body);
+      _throwIfDeviceNotTrusted(response.statusCode, response.body);
+      throw StateError('Private Memory title upgrade failed');
+    }
+    final activated = parseStatus(response.body);
+    if (activated['enabled'] != true || activated['active_older_count'] != 0) {
+      throw const FormatException('Private Memory title upgrade did not apply');
+    }
+    final readback = await status();
+    if (readback['enabled'] != true || readback['active_older_count'] != 0) {
+      throw const MemoryInventoryIncompleteException();
+    }
+    return readback;
   }
 
   /// Fetches opaque ZK memory envelopes and decrypts them only on the client.

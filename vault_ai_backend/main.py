@@ -532,6 +532,9 @@ from routes.linked_inheritance_v2_mixed_item_routes import (
 from routes.linked_inheritance_v2_memory_import_routes import (
     router as linked_inheritance_v2_memory_import_router,
 )
+from routes.memory_private_title_fence_routes import (
+    router as memory_private_title_fence_router,
+)
 from inheritance_error_codes import install_inheritance_redaction
 install_inheritance_redaction()
 app.include_router(inheritance_credential_router)
@@ -541,6 +544,7 @@ app.include_router(linked_inheritance_v2_upgrade_router)
 app.include_router(linked_inheritance_v2_item_import_router)
 app.include_router(linked_inheritance_v2_mixed_item_router)
 app.include_router(linked_inheritance_v2_memory_import_router)
+app.include_router(memory_private_title_fence_router)
 
                                                                       
 from routes.billing_routes import router as billing_router

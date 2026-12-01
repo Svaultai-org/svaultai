@@ -480,6 +480,7 @@ class MemoryPage extends StatefulWidget {
   final void Function(Map<String, dynamic> row, String prompt)? onOpenMemory;
   final Future<String> Function()? pinProvider;
   final Future<void> Function()? prepareOlderMemories;
+  final Future<void> Function()? preparePrivateTitles;
   final Future<void> Function(
       Map<String, dynamic> current, Map<String, dynamic> updated)?
       editPreparedLegacyMemory;
@@ -496,6 +497,7 @@ class MemoryPage extends StatefulWidget {
     this.onOpenMemory,
     this.pinProvider,
     this.prepareOlderMemories,
+    this.preparePrivateTitles,
     this.editPreparedLegacyMemory,
     this.deletePreparedLegacyMemory,
   });
@@ -512,6 +514,7 @@ class _MemoryPageState extends State<MemoryPage> {
   String? _typeFilter;
   int _unavailableMemoryCount = 0;
   bool _preparingOlderMemories = false;
+  bool _preparingPrivateTitles = false;
   final TextEditingController _searchCtrl = TextEditingController();
   String _searchQuery = '';
   final Set<String> _revealedMemoryIds = <String>{};
@@ -615,6 +618,24 @@ class _MemoryPageState extends State<MemoryPage> {
       icon: Icons.auto_stories_outlined,
       iconColor: VaultColors.accentBright,
       actions: [
+        if (widget.preparePrivateTitles != null)
+          OutlinedButton.icon(
+            onPressed: _loading || _preparingPrivateTitles
+                ? null
+                : () async {
+                    setState(() => _preparingPrivateTitles = true);
+                    try {
+                      await widget.preparePrivateTitles!();
+                      if (mounted) await _load();
+                    } finally {
+                      if (mounted) {
+                        setState(() => _preparingPrivateTitles = false);
+                      }
+                    }
+                  },
+            icon: const Icon(Icons.verified_user_outlined, size: 18),
+            label: const Text('Protect Memory titles'),
+          ),
         ElevatedButton.icon(
           onPressed: _loading ? null : () => _showMemoryDialog(),
           icon: const Icon(Icons.add, size: 18),
