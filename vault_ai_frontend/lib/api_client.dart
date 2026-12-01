@@ -5061,6 +5061,11 @@ class VaultAIClient {
     required String authToken,
     String? path,
   }) async {
+    // An unlocked MVK vault has client-decrypted folder labels. The Files UI
+    // builds its tree locally; sending a selected path here would expose it.
+    if (zk_mvk_store.ZkActiveMvk.current() != null) {
+      throw StateError('Private folders use the local file index.');
+    }
     final qs = (path != null && path.isNotEmpty)
         ? '?path=${Uri.encodeQueryComponent(path)}'
         : '';

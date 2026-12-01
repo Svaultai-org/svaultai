@@ -12,6 +12,48 @@ void main() {
   setUp(ZkActiveMvk.clear);
   tearDown(ZkActiveMvk.clear);
 
+  test('private folder navigation never sends a decrypted path', () async {
+    ZkActiveMvk.set(
+      mvk: SecretKey(List<int>.filled(32, 54)),
+      vaultId: 'synthetic-zk-vault',
+      vaultHandle: 'synthetic-zk-handle',
+    );
+    final requests = <http.Request>[];
+    final client = VaultAIClient(
+      baseUrl: 'https://synthetic.example',
+      httpClient: MockClient((request) async {
+        requests.add(request);
+        return http.Response('{}', 200);
+      }),
+    );
+    await expectLater(
+      client.listFolder(
+        authToken: 'synthetic-session',
+        path: 'Private/Family',
+      ),
+      throwsStateError,
+    );
+    expect(requests, isEmpty);
+  });
+
+  test('legacy-only folder navigation retains its server route', () async {
+    final requests = <http.Request>[];
+    final client = VaultAIClient(
+      baseUrl: 'https://synthetic.example',
+      httpClient: MockClient((request) async {
+        requests.add(request);
+        return http.Response('{"folders":[],"files":[]}', 200);
+      }),
+    );
+    await client.listFolder(
+      authToken: 'synthetic-session',
+      path: 'Shared Folder',
+    );
+    expect(requests, hasLength(1));
+    expect(requests.single.url.path, '/folders');
+    expect(requests.single.url.queryParameters['path'], 'Shared Folder');
+  });
+
   test(
     'cutover rejects every legacy PIN file request before network',
     () async {

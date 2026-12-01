@@ -17032,8 +17032,7 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
     final labelMutationGeneration = _savedFileLabelMutationGeneration;
 
     try {
-      if (kEnableFileV2UiRead &&
-          zk_mvk_store.ZkActiveMvk.current() != null) {
+      if (zk_mvk_store.ZkActiveMvk.current() != null) {
         final privateFiles = <Map<String, dynamic>>[
           for (final file in vaultFiles)
             <String, dynamic>{
