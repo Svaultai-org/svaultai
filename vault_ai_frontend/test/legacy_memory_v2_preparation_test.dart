@@ -24,6 +24,7 @@ void main() {
       bool reuseProtectedCopy = false,
       bool loseFirstPromotionResponse = false,
       bool rejectPromotion = false,
+      bool oldIdClaimedPreparedId = false,
       void Function(int)? onProgress}) async {
     final legacyJson = jsonEncode(<String, dynamic>{
       'schema': 'vault_personal_memory_v1',
@@ -138,7 +139,9 @@ void main() {
           }
           return <String, dynamic>{
             'memory_id': 42, 'native_memory_id': 44,
-            'memory_record_id': 'memory-migrated-42', 'promoted': true,
+            'memory_record_id': oldIdClaimedPreparedId
+                ? 'memory-migrated-42-v2' : 'memory-migrated-42',
+            'promoted': true,
             'already_promoted': promoteAttempts > 1,
             'old_ciphertext_preserved': true,
           };
@@ -268,6 +271,20 @@ void main() {
       expectedMemoryGeneration: '23',
     ), throwsException);
     expect(action.calls.where((path) => path.endsWith('/promote')).length, 1);
+  });
+
+  test('old metadata identity collision uses deterministic native suffix',
+      () async {
+    final action = await setup(
+      confirmAfterReadback: true, oldIdClaimedPreparedId: true,
+    );
+    expect(await action.preparation.prepare(), 1);
+    expect(await action.preparation.promote(
+      current: <String, dynamic>{
+        'legacy_memory_id': 42, 'source_snapshot': snapshot,
+      },
+      expectedMemoryGeneration: '23',
+    ), 44);
   });
 
   test('on-demand preparation skips an exact active owner-edited copy',

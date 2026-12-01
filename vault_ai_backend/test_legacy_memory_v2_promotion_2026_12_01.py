@@ -13,7 +13,7 @@ import psycopg2
 import pytest
 
 from auth_local import PIN_FREE_MEMORY_OFFER
-from legacy_source_snapshot import source_snapshot
+from legacy_source_snapshot import MEMORY_SOURCE_FIELDS, source_snapshot
 from routes import legacy_memory_v2_copy_routes as route
 
 
@@ -195,7 +195,7 @@ def test_promote_preserves_source_and_retries_without_second_write(synthetic_mem
     assert memories[0]["superseded_by_id"] == memories[1]["id"]
     assert bytes(memories[1]["payload_ciphertext"]) == copy_bytes
     assert memories[1]["superseded_at"] is None
-    assert generation == before[2] + 3
+    assert generation == before[2] + 4
     retry = route.promote_confirmed_legacy_memory_copy(
         memory_id, payload, _request(), _principal(vault_id))
     assert retry["already_promoted"] and retry["native_memory_id"] == memories[1]["id"]
@@ -225,6 +225,32 @@ def test_duplicate_lookup_hash_rolls_back(synthetic_memory):
     assert _state(dsn, vault_id, memory_id) == before
 
 
+def test_late_native_identity_conflict_restores_copy_and_source(synthetic_memory):
+    dsn, vault_id, memory_id, _old_bytes, _copy_bytes, payload = synthetic_memory
+    conn = psycopg2.connect(dsn)
+    try:
+        with conn.cursor() as cur:
+            cur.execute("""
+                INSERT INTO vault_ai_memory
+                  (vault_id,memory_record_id,memory_type,payload_ciphertext,
+                   memory_lookup_hash,superseded_at)
+                VALUES (%s,%s,'note',%s,%s,NOW())
+            """, (vault_id, f"memory-migrated-{memory_id}",
+                  b"\x01" + bytes([12]) * 28, bytes([13]) * 32))
+        conn.commit()
+    finally:
+        conn.close()
+    before = _state(dsn, vault_id, memory_id)
+    payload = payload.model_copy(update={
+        "expected_memory_generation": str(before[2]),
+    })
+    with pytest.raises(HTTPException) as error:
+        route.promote_confirmed_legacy_memory_copy(
+            memory_id, payload, _request(), _principal(vault_id))
+    assert error.value.status_code == 409
+    assert _state(dsn, vault_id, memory_id) == before
+
+
 def test_changed_source_snapshot_rolls_back(synthetic_memory):
     dsn, vault_id, memory_id, _old_bytes, _copy_bytes, payload = synthetic_memory
     before = _state(dsn, vault_id, memory_id)
@@ -234,6 +260,55 @@ def test_changed_source_snapshot_rolls_back(synthetic_memory):
             memory_id, changed, _request(), _principal(vault_id))
     assert error.value.detail == "legacy_memory_changed"
     assert _state(dsn, vault_id, memory_id) == before
+
+
+@pytest.mark.parametrize("same_lookup_hash", [False, True])
+def test_rotated_old_hash_and_backfilled_id_can_promote(
+        synthetic_memory, same_lookup_hash):
+    dsn, vault_id, memory_id, old_bytes, copy_bytes, payload = synthetic_memory
+    prepared_id = f"memory-migrated-{memory_id}"
+    old_hash = (base64.urlsafe_b64decode(payload.memory_lookup_hash + "=")
+                if same_lookup_hash else bytes([11]) * 32)
+    conn = psycopg2.connect(dsn)
+    try:
+        with conn.cursor(cursor_factory=RealDictCursor) as cur:
+            cur.execute("DELETE FROM memory_v2_prepared_copies "
+                        "WHERE legacy_memory_id=%s", (memory_id,))
+            cur.execute("UPDATE vault_ai_memory SET memory_lookup_hash=%s, "
+                        "memory_record_id=%s WHERE id=%s",
+                        (old_hash, prepared_id, memory_id))
+            cur.execute("SELECT " + ",".join(MEMORY_SOURCE_FIELDS) +
+                        " FROM vault_ai_memory WHERE id=%s", (memory_id,))
+            old = cur.fetchone()
+            snapshot = source_snapshot(
+                "memory", old, vault_id=vault_id, record_id=memory_id)
+            cur.execute("""
+                INSERT INTO memory_v2_prepared_copies
+                  (legacy_memory_id,vault_id,source_snapshot,memory_record_id,
+                   memory_type,payload_ciphertext,owner_verified_stage)
+                VALUES (%s,%s,%s,%s,'note',%s,TRUE)
+            """, (memory_id, vault_id, snapshot, prepared_id, copy_bytes))
+            cur.execute("SELECT memory_inventory_generation FROM vaults "
+                        "WHERE vault_id=%s", (vault_id,))
+            generation = str(cur.fetchone()["memory_inventory_generation"])
+        conn.commit()
+    finally:
+        conn.close()
+    payload = payload.model_copy(update={
+        "source_snapshot": snapshot,
+        "expected_memory_generation": generation,
+    })
+    result = route.promote_confirmed_legacy_memory_copy(
+        memory_id, payload, _request(), _principal(vault_id))
+    assert result["memory_record_id"] == f"{prepared_id}-v2"
+    memories, prepared, new_generation = _state(dsn, vault_id, memory_id)
+    assert prepared is None and new_generation == int(generation) + 4
+    assert bytes(memories[0]["payload_ciphertext"]) == old_bytes
+    assert memories[0]["superseded_by_id"] == memories[1]["id"]
+    assert bytes(memories[1]["payload_ciphertext"]) == copy_bytes
+    assert route.promote_confirmed_legacy_memory_copy(
+        memory_id, payload, _request(), _principal(vault_id)
+    )["already_promoted"] is True
 
 
 def test_changed_readback_digest_rolls_back(synthetic_memory):

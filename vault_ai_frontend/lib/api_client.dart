@@ -2583,10 +2583,9 @@ class VaultAIClient {
     headers['Cache-Control'] = 'no-cache, no-store';
     headers['Pragma'] = 'no-cache';
 
-    final uri = Uri.parse(
-      '$baseUrl/vault-meta'
-      '?vault_name=',
-    );
+    // The authenticated session selects the vault. Even an empty
+    // `vault_name` query key is rejected by the strict privacy ingress gate.
+    final uri = Uri.parse('$baseUrl/vault-meta');
 
     final response = await _sessionHttp.get(uri, headers: headers);
 

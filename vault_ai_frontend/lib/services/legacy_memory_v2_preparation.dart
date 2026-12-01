@@ -295,8 +295,10 @@ class LegacyMemoryV2Preparation {
     }
     _requireAccess();
     final nativeId = result['native_memory_id'];
+    final preparedId = 'memory-migrated-${verified.id}';
     if (result['memory_id'] != verified.id ||
-        result['memory_record_id'] != 'memory-migrated-${verified.id}' ||
+        (result['memory_record_id'] != preparedId &&
+            result['memory_record_id'] != '$preparedId-v2') ||
         result['promoted'] != true ||
         result['old_ciphertext_preserved'] != true ||
         nativeId is! int || nativeId <= 0) {
