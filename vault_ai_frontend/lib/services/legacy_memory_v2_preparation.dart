@@ -2,10 +2,12 @@
 // The active PIN-key record stays untouched for existing clients. No raw PIN,
 // key, or plaintext memory is sent to the preparation endpoints.
 
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:crypto/crypto.dart' as crypto;
 import 'package:cryptography/cryptography.dart';
+import 'package:http/http.dart' as http;
 
 import 'legacy_ciphertext_export_client.dart';
 import 'legacy_ciphertext_migration_codec.dart';
@@ -174,7 +176,8 @@ class LegacyMemoryV2Preparation {
     return prepared;
   }
 
-  Future<({int id, String snapshot, String plaintext})> _verifyCurrent(
+  Future<({int id, String snapshot, String plaintext, String ciphertext,
+    String memoryType})> _verifyCurrent(
       Map<String, dynamic> current) async {
     _requireAccess();
     final id = current['legacy_memory_id'];
@@ -209,8 +212,10 @@ class LegacyMemoryV2Preparation {
     _requireAccess();
     final readback = await get('/vault/memory/legacy-copy/$id/readback');
     _requireAccess();
-    if (readback['source_snapshot'] != snapshot ||
+    if (readback['memory_id'] != id ||
+        readback['source_snapshot'] != snapshot ||
         readback['memory_record_id'] != 'memory-migrated-$id' ||
+        readback['memory_type'] != entry['memory_type'] ||
         readback['payload_ciphertext'] is! String) {
       throw StateError('Older Memory changed. Refresh and try again.');
     }
@@ -223,7 +228,81 @@ class LegacyMemoryV2Preparation {
     if (copyPlaintext != oldPlaintext) {
       throw StateError('Older Memory copy differs from its source.');
     }
-    return (id: id, snapshot: snapshot, plaintext: oldPlaintext);
+    return (id: id, snapshot: snapshot, plaintext: oldPlaintext,
+        ciphertext: readback['payload_ciphertext'] as String,
+        memoryType: entry['memory_type'] as String);
+  }
+
+  /// Owner-initiated final switch of one confirmed copy. Only a keyed title
+  /// identity and ciphertext digest leave this device. The original encrypted
+  /// source remains stored but becomes inactive for older clients.
+  Future<int> promote({
+    required Map<String, dynamic> current,
+    required String expectedMemoryGeneration,
+  }) async {
+    if (!RegExp(r'^(0|[1-9][0-9]{0,18})$')
+        .hasMatch(expectedMemoryGeneration)) {
+      throw const FormatException('Invalid Memory inventory generation');
+    }
+    final verified = await _verifyCurrent(current);
+    final decoded = jsonDecode(verified.plaintext);
+    if (decoded is! Map<String, dynamic> ||
+        (decoded['memory_type'] != null &&
+            decoded['memory_type'] != verified.memoryType)) {
+      throw const FormatException('Invalid older Memory payload');
+    }
+    final title = decoded['title'] ?? decoded['memory_key'];
+    if (title is! String || title.trim().isEmpty) {
+      throw const FormatException('Older Memory needs a title before upgrade');
+    }
+    final lookupKey = await VaultKeyHierarchy(mvk).memoryLookupKey();
+    final lookupHash = b64urlEncode(await keyedLookupHash(
+      lookupKey, utf8.encode(title.trim().toLowerCase()),
+    ));
+    final digest = b64urlEncode(
+      crypto.sha256.convert(b64urlDecode(verified.ciphertext)).bytes,
+    );
+    _requireAccess();
+    final path = '/vault/memory/legacy-copy/${verified.id}/promote';
+    Future<Map<String, dynamic>> sendWithProof(String proof) async {
+      _requireAccess();
+      return post(path, <String, dynamic>{
+        'source_snapshot': verified.snapshot,
+        'payload_sha256': digest,
+        'memory_lookup_hash': lookupHash,
+        'expected_memory_generation': expectedMemoryGeneration,
+        'zk_proof_token': proof,
+        'client_verified_exact_readback': true,
+        'client_confirmed_cutover': true,
+      });
+    }
+    // Only transport failures are ambiguous: the server may have committed
+    // before the reply was lost. Do not retry a rejected HTTP status or local
+    // proof failure with a second one-use proof.
+    final firstProof = await proofProvider();
+    _requireAccess();
+    late final Map<String, dynamic> result;
+    try {
+      result = await sendWithProof(firstProof);
+    } on TimeoutException {
+      _requireAccess();
+      final retryProof = await proofProvider();
+      result = await sendWithProof(retryProof);
+    } on http.ClientException {
+      _requireAccess();
+      final retryProof = await proofProvider();
+      result = await sendWithProof(retryProof);
+    }
+    _requireAccess();
+    final nativeId = result['native_memory_id'];
+    if (result['memory_id'] != verified.id ||
+        result['memory_record_id'] != 'memory-migrated-${verified.id}' ||
+        result['promoted'] != true ||
+        result['old_ciphertext_preserved'] != true ||
+        nativeId is! int || nativeId <= 0) {
+      throw const FormatException('Older Memory upgrade was not confirmed');
+    }
+    return nativeId;
   }
 
   /// Preserve visibility to old clients by writing both ciphertext formats

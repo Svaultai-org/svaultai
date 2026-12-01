@@ -935,6 +935,15 @@ const bool kEnableLegacyMemoryV2OnDemandAccess = bool.fromEnvironment(
   defaultValue: false,
 ) && kSignedMemoryClientEnabled && kEnableLegacyMemoryV2ActiveRead &&
     kEnableLegacyMemoryV2StageConfirm;
+
+// Explicit owner switch from a confirmed copy to active native V2 Memory.
+// Paired with the backend promotion flag; always off in ordinary builds.
+const bool kEnableLegacyMemoryV2Promotion = bool.fromEnvironment(
+  'VAULTAI_ENABLE_LEGACY_MEMORY_V2_PROMOTION',
+  defaultValue: false,
+) && kPrivateOnlyUnlockEnabled && kEnablePrivateLegacyRetireOnDemand &&
+    kEnableLegacyMemoryV2OnDemandAccess && kZkPrivateOnlyClientReady &&
+    kPrivateWalletFeatureParityReady;
 // Temporary, opt-in browser-only trace for the stage-only rollout. The
 // formatter accepts an enum, never a PIN, identifier, key, token or error.
 const bool kEnableLegacyStageDiagnostics = bool.fromEnvironment(
@@ -5844,6 +5853,14 @@ Future<Map<String, dynamic>> _zkHttpPost(
       clientReady: kZkPrivateOnlyClientReady && kPrivateWalletFeatureParityReady,
     ));
   }
+  if (kEnableLegacyMemoryV2Promotion &&
+      RegExp(r'^/vault/memory/legacy-copy/[1-9][0-9]*/promote$')
+          .hasMatch(path)) {
+    headers.addAll(strictPinFreeClientHeaders(
+      privateOnlyBuild: kPrivateOnlyUnlockEnabled,
+      clientReady: kZkPrivateOnlyClientReady && kPrivateWalletFeatureParityReady,
+    ));
+  }
   final deviceId = apiClientDeviceId();
   if (deviceId != null && deviceId.isNotEmpty) {
     headers['X-Device-Id'] = deviceId;
@@ -6404,6 +6421,79 @@ Future<void> _mutatePreparedLegacyMemory({
         expectedMemoryGeneration: expectedMemoryGeneration!,
       );
     }
+  } finally {
+    source.close();
+  }
+}
+
+Future<void> _promotePreparedLegacyMemory({
+  required AppState app,
+  required BuildContext promptContext,
+  required Map<String, dynamic> current,
+}) async {
+  if (!kEnableLegacyMemoryV2Promotion ||
+      current['legacy_memory_id'] is! int ||
+      current['owner_verified'] != true) {
+    throw StateError('Older Memory upgrade is unavailable');
+  }
+  final token = app.sessionToken;
+  if (token == null) throw StateError('Unlock your vault');
+  final inventory = await VaultAIClient(baseUrl: backendBaseUrl)
+      .listZkMemories(authToken: token, limit: 0);
+  if (inventory['unavailable_count'] != 0 ||
+      inventory['generation'] is! String) {
+    throw const MemoryInventoryIncompleteException();
+  }
+  final title = '${current['title'] ?? current['memory_key'] ?? ''}';
+  if (title.trim().isEmpty || memoryTitleConflicts(
+    title: title,
+    memories: ((inventory['items'] as List?) ?? const [])
+        .whereType<Map>()
+        .map((row) => Map<String, dynamic>.from(row)),
+    editingMemoryId: '${current['id'] ?? ''}',
+  )) {
+    throw const MemoryTitleConflictException();
+  }
+  final source = await createLocalLegacyPasswordSourceForActiveVault(
+    app,
+    promptPin: () {
+      if (!promptContext.mounted) throw StateError('Memory screen closed');
+      return _promptForActionPin(promptContext, 'Verify Memory upgrade');
+    },
+  );
+  try {
+    final action = memory_prep.LegacyMemoryV2Preparation(
+      export: source.export,
+      codec: source.codec,
+      mvk: source.codec.mvk,
+      proofProvider: source.proof,
+      accessIsCurrent: source.stillCurrent,
+      post: (path, body) async {
+        if (!RegExp(r'^/vault/memory/legacy-copy/[1-9][0-9]*/promote$')
+            .hasMatch(path)) {
+          throw StateError('Unsupported older Memory action');
+        }
+        if (!source.stillCurrent()) throw StateError('Vault session changed');
+        assertPrivateOnlyPinFreeBody(body);
+        final response = await _zkHttpPost(path, body, bearerToken: token);
+        if (!source.stillCurrent()) throw StateError('Vault session changed');
+        return response;
+      },
+      get: (path) async {
+        if (!RegExp(r'^/vault/memory/legacy-copy/[1-9][0-9]*/readback$')
+            .hasMatch(path)) {
+          throw StateError('Unsupported older Memory readback');
+        }
+        if (!source.stillCurrent()) throw StateError('Vault session changed');
+        final response = await _zkHttpGet(path, bearerToken: token);
+        if (!source.stillCurrent()) throw StateError('Vault session changed');
+        return response;
+      },
+    );
+    await action.promote(
+      current: current,
+      expectedMemoryGeneration: inventory['generation'] as String,
+    );
   } finally {
     source.close();
   }
@@ -26069,6 +26159,13 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
           : null,
       deletePreparedLegacyMemory: kEnableLegacyMemoryV2ActiveMutation
           ? (current) => _mutatePreparedLegacyMemory(
+                app: app,
+                promptContext: context,
+                current: current,
+              )
+          : null,
+      promotePreparedLegacyMemory: kEnableLegacyMemoryV2Promotion
+          ? (current) => _promotePreparedLegacyMemory(
                 app: app,
                 promptContext: context,
                 current: current,

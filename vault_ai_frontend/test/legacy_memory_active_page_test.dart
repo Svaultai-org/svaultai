@@ -11,6 +11,7 @@ class _PreparedMemoryClient extends VaultAIClient {
   final rows = <Map<String, dynamic>>[{
     'id': 'memory-migrated-42',
     'legacy_memory_id': 42,
+    'owner_verified': true,
     'source_snapshot': List<String>.filled(43, 'S').join(),
     'title': 'Synthetic prepared memory',
     'value': 'Synthetic secret value',
@@ -77,11 +78,15 @@ void main() {
     ));
     await tester.pumpAndSettle();
     expect(prepared, 0);
+    expect(find.byKey(const Key('memory_row_upgrade_memory-migrated-42')),
+        findsNothing);
     expect(find.byKey(const Key('memory_open_older')), findsOneWidget);
     await tester.tap(find.byKey(const Key('memory_open_older')));
     await tester.pumpAndSettle();
     expect(prepared, 1);
     expect(find.text('Recovered synthetic memory'), findsWidgets);
+    expect(find.byKey(const Key('memory_row_upgrade_memory-migrated-42')),
+        findsNothing);
     expect(find.byKey(const Key('memory_open_older')), findsNothing);
     expect(tester.takeException(), isNull);
   });
@@ -133,6 +138,73 @@ void main() {
     await tester.pumpAndSettle();
     expect(deleted, 1);
     expect(client.rows, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('promotion requires a visible owner action and confirmation',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(900, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final client = _PreparedMemoryClient();
+    var promotions = 0;
+    await tester.pumpWidget(MaterialApp(
+      locale: const Locale('en'),
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
+      home: Scaffold(body: MemoryPage(
+        client: client,
+        authToken: 'synthetic-token',
+        vaultName: 'synthetic-vault',
+        isMobile: false,
+        promotePreparedLegacyMemory: (current) async {
+          expect(current['legacy_memory_id'], 42);
+          promotions++;
+          client.rows[0] = {
+            ...current,
+            'legacy_memory_id': null,
+          };
+        },
+      )),
+    ));
+    await tester.pumpAndSettle();
+    final upgrade = find.byKey(const Key('memory_row_upgrade_memory-migrated-42'));
+    expect(upgrade, findsOneWidget);
+    await tester.tap(upgrade);
+    await tester.pumpAndSettle();
+    expect(promotions, 0);
+    await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
+    await tester.pumpAndSettle();
+    expect(promotions, 0);
+    await tester.tap(upgrade);
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Upgrade'));
+    await tester.pumpAndSettle();
+    expect(promotions, 1);
+    expect(upgrade, findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('unconfirmed prepared Memory cannot display Upgrade',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(900, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final client = _PreparedMemoryClient();
+    client.rows[0]['owner_verified'] = false;
+    await tester.pumpWidget(MaterialApp(
+      locale: const Locale('en'),
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
+      home: Scaffold(body: MemoryPage(
+        client: client,
+        authToken: 'synthetic-token',
+        vaultName: 'synthetic-vault',
+        isMobile: false,
+        promotePreparedLegacyMemory: (_) async => fail('unverified promotion'),
+      )),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('memory_row_upgrade_memory-migrated-42')),
+        findsNothing);
     expect(tester.takeException(), isNull);
   });
 }

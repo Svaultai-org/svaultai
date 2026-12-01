@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:crypto/crypto.dart' as crypto;
@@ -21,6 +22,8 @@ void main() {
       bool unreadableEarlierRecord = false,
       bool deferUnreadableSource = false,
       bool reuseProtectedCopy = false,
+      bool loseFirstPromotionResponse = false,
+      bool rejectPromotion = false,
       void Function(int)? onProgress}) async {
     final legacyJson = jsonEncode(<String, dynamic>{
       'schema': 'vault_personal_memory_v1',
@@ -41,6 +44,7 @@ void main() {
     var proof = 0;
     var current = true;
     String? stagedCiphertext;
+    var promoteAttempts = 0;
     final export = LegacyCiphertextExportClient(
       proofProvider: () async => 'synthetic-export-proof-${++proof}',
       post: (path, body) async {
@@ -116,6 +120,29 @@ void main() {
         expect(wire, isNot(contains('Synthetic title')));
         expect(body.containsKey('pin'), false);
         expect(body['source_snapshot'], snapshot);
+        if (path.endsWith('/promote')) {
+          final expectedLookup = await keyedLookupHash(
+            await VaultKeyHierarchy(mvk).memoryLookupKey(),
+            utf8.encode('synthetic title'),
+          );
+          expect(body['memory_lookup_hash'], b64urlEncode(expectedLookup));
+          expect(body['payload_sha256'], b64urlEncode(crypto.sha256
+              .convert(b64urlDecode(stagedCiphertext!)).bytes));
+          expect(body['expected_memory_generation'], '23');
+          expect(body['client_verified_exact_readback'], true);
+          expect(body['client_confirmed_cutover'], true);
+          promoteAttempts++;
+          if (rejectPromotion) throw Exception('synthetic HTTP 409');
+          if (loseFirstPromotionResponse && promoteAttempts == 1) {
+            throw TimeoutException('synthetic lost response');
+          }
+          return <String, dynamic>{
+            'memory_id': 42, 'native_memory_id': 44,
+            'memory_record_id': 'memory-migrated-42', 'promoted': true,
+            'already_promoted': promoteAttempts > 1,
+            'old_ciphertext_preserved': true,
+          };
+        }
         if (path.endsWith('/confirm')) {
           expect(confirmAfterReadback, true);
           expect(body['client_verified_readback'], true);
@@ -200,6 +227,47 @@ void main() {
     expect(await action.preparation.prepare(), 1);
     expect(action.calls.where((path) => path.endsWith('/confirm')).length, 1);
     expect(action.calls.last, '/vault/memory/legacy-copy/42/confirm');
+  });
+
+  test('confirmed owner promotion sends only keyed identity and digest',
+      () async {
+    final action = await setup(confirmAfterReadback: true);
+    expect(await action.preparation.prepare(), 1);
+    expect(await action.preparation.promote(
+      current: <String, dynamic>{
+        'legacy_memory_id': 42, 'source_snapshot': snapshot,
+      },
+      expectedMemoryGeneration: '23',
+    ), 44);
+    expect(action.calls.last, '/vault/memory/legacy-copy/42/promote');
+  });
+
+  test('lost response retries once with fresh owner proof', () async {
+    final action = await setup(
+      confirmAfterReadback: true, loseFirstPromotionResponse: true,
+    );
+    expect(await action.preparation.prepare(), 1);
+    expect(await action.preparation.promote(
+      current: <String, dynamic>{
+        'legacy_memory_id': 42, 'source_snapshot': snapshot,
+      },
+      expectedMemoryGeneration: '23',
+    ), 44);
+    expect(action.calls.where((path) => path.endsWith('/promote')).length, 2);
+  });
+
+  test('rejected promotion does not spend another owner proof', () async {
+    final action = await setup(
+      confirmAfterReadback: true, rejectPromotion: true,
+    );
+    expect(await action.preparation.prepare(), 1);
+    await expectLater(action.preparation.promote(
+      current: <String, dynamic>{
+        'legacy_memory_id': 42, 'source_snapshot': snapshot,
+      },
+      expectedMemoryGeneration: '23',
+    ), throwsException);
+    expect(action.calls.where((path) => path.endsWith('/promote')).length, 1);
   });
 
   test('on-demand preparation skips an exact active owner-edited copy',

@@ -12,9 +12,11 @@ import hashlib
 import hmac
 import os
 import re
+from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
+from psycopg2.errors import DeadlockDetected, LockNotAvailable, UniqueViolation
 from psycopg2.extras import RealDictCursor
 
 from auth_local import PIN_FREE_MEMORY_OFFER, SessionPrincipal
@@ -22,6 +24,9 @@ from device_gate import verify_trusted_device
 from legacy_source_snapshot import MEMORY_SOURCE_FIELDS, source_snapshot
 from routes.auth_zk_routes import consume_recent_zk_proof_on_cursor
 from routes.vault_ciphertext_write_routes import _verify_memory_inventory_generation
+from strict_raw_pin_ingress_gate import (
+    require_strict_private_client, strict_raw_pin_ingress_enabled,
+)
 from subscription_entitlement import require_content_write
 from taxonomy import ALLOWED_MEMORY_TYPES
 from vault_core import get_db
@@ -46,6 +51,18 @@ def _require_stage_confirmation_enabled() -> None:
     _require_active_enabled()
     if os.getenv("VAULTAI_ZK_LEGACY_MEMORY_STAGE_CONFIRM_ENABLED", "false").strip().lower() != "true":
         raise HTTPException(status_code=404, detail="not_found")
+
+
+def _require_promotion_enabled(request: Request, principal: SessionPrincipal) -> None:
+    _require_stage_confirmation_enabled()
+    if os.getenv("VAULTAI_ZK_LEGACY_MEMORY_PROMOTE_ENABLED", "false").strip().lower() != "true":
+        raise HTTPException(status_code=404, detail="not_found")
+    if not strict_raw_pin_ingress_enabled():
+        raise HTTPException(status_code=409, detail="strict_pin_free_cutover_required")
+    require_strict_private_client(request)
+    if (principal.get("auth_method") != "opaque" or
+            not (int(principal.get("pin_free_read_offers", 0)) & PIN_FREE_MEMORY_OFFER)):
+        raise HTTPException(status_code=409, detail="private_memory_session_required")
 
 
 def _decode_copy(value: str) -> bytes:
@@ -92,6 +109,19 @@ class LegacyMemoryCopyDeleteRequest(BaseModel):
     source_snapshot: str = Field(..., min_length=43, max_length=43)
     zk_proof_token: str = Field(..., min_length=1, max_length=128)
     client_confirmed_delete: bool = False
+
+
+class LegacyMemoryCopyPromoteRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    source_snapshot: str = Field(..., pattern=r"^[A-Za-z0-9_-]{43}$")
+    payload_sha256: str = Field(..., pattern=r"^[A-Za-z0-9_-]{43}$")
+    memory_lookup_hash: str = Field(..., pattern=r"^[A-Za-z0-9_-]{43}$")
+    expected_memory_generation: str = Field(
+        ..., pattern=r"^(0|[1-9][0-9]{0,18})$",
+    )
+    zk_proof_token: str = Field(min_length=1, max_length=128)
+    client_verified_exact_readback: Literal[True]
+    client_confirmed_cutover: Literal[True]
 
 
 def _decode_legacy_copy(value: str) -> bytes:
@@ -537,6 +567,174 @@ def delete_active_legacy_memory_copy(
         conn.commit()
         return {"memory_id": memory_id, "hidden_from_old_clients": True,
                 "original_ciphertext_preserved": True}
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+@router.post("/vault/memory/legacy-copy/{memory_id}/promote")
+def promote_confirmed_legacy_memory_copy(
+    memory_id: int,
+    payload: LegacyMemoryCopyPromoteRequest,
+    request: Request,
+    principal: SessionPrincipal = Depends(verify_trusted_device),
+) -> dict:
+    """Atomically switch one owner-confirmed copy to native V2 Memory.
+
+    The old ciphertext remains stored, superseded and linked to the new row.
+    Its confirmed copy is removed only after the exact bytes are inserted as
+    native V2 in this same transaction. A rollback restores every source.
+    """
+    _require_promotion_enabled(request, principal)
+    # This safety cutover replaces a prepared copy with the same ciphertext
+    # bytes in the active table. It adds no user content; expired plans must
+    # still be able to retire the older PIN-derived active record.
+    if memory_id <= 0:
+        raise HTTPException(status_code=400, detail="invalid_memory_id")
+    try:
+        lookup_hash = base64.urlsafe_b64decode(
+            payload.memory_lookup_hash + "=" * (-len(payload.memory_lookup_hash) % 4),
+        )
+    except (binascii.Error, ValueError) as exc:
+        raise HTTPException(status_code=400, detail="invalid_memory_lookup_hash") from exc
+    if (len(lookup_hash) != 32 or
+            base64.urlsafe_b64encode(lookup_hash).decode("ascii").rstrip("=") !=
+            payload.memory_lookup_hash):
+        raise HTTPException(status_code=400, detail="invalid_memory_lookup_hash")
+
+    vault_id = principal["vault_id"]
+    record_id = f"memory-migrated-{memory_id}"
+    conn = get_db()
+    try:
+        cur = conn.cursor(cursor_factory=RealDictCursor)
+        # Other Memory writers advance this generation under the same vault
+        # row lock. NOWAIT turns an in-progress owner edit into a safe retry.
+        cur.execute(
+            """SELECT memory_inventory_generation FROM vaults
+                WHERE vault_id=%s FOR UPDATE NOWAIT""", (vault_id,),
+        )
+        vault = cur.fetchone()
+        if vault is None:
+            raise HTTPException(status_code=404, detail="vault_not_found")
+        cur.execute(
+            "SELECT " + ",".join(MEMORY_SOURCE_FIELDS) +
+            ",superseded_at,superseded_by_id FROM vault_ai_memory "
+            "WHERE id=%s AND vault_id=%s FOR UPDATE NOWAIT",
+            (memory_id, vault_id),
+        )
+        old = cur.fetchone()
+        if old is None:
+            raise HTTPException(status_code=404, detail="legacy_memory_not_found")
+        if source_snapshot(
+            "memory", old, vault_id=vault_id, record_id=memory_id,
+        ) != payload.source_snapshot:
+            raise HTTPException(status_code=409, detail="legacy_memory_changed")
+        cur.execute(
+            """SELECT id,memory_type,memory_lookup_hash,payload_ciphertext
+                 FROM vault_ai_memory WHERE vault_id=%s AND
+                   memory_record_id=%s AND superseded_at IS NULL
+                 FOR UPDATE NOWAIT""",
+            (vault_id, record_id),
+        )
+        promoted = cur.fetchone()
+        if old["superseded_at"] is not None:
+            # A lost HTTP response can be retried with a fresh owner proof.
+            # An edited or replaced target is never mistaken for that retry.
+            if (promoted is None or old["superseded_by_id"] != promoted["id"] or
+                    promoted["memory_lookup_hash"] is None or
+                    promoted["payload_ciphertext"] is None or
+                    bytes(promoted["memory_lookup_hash"]) != lookup_hash or
+                    promoted["memory_type"] != old["memory_type"] or
+                    not hmac.compare_digest(
+                        base64.urlsafe_b64encode(hashlib.sha256(
+                            bytes(promoted["payload_ciphertext"]),
+                        ).digest()).decode("ascii").rstrip("="),
+                        payload.payload_sha256,
+                    )):
+                raise HTTPException(status_code=409, detail="memory_promotion_changed")
+            consume_recent_zk_proof_on_cursor(payload.zk_proof_token, principal, cur)
+            conn.commit()
+            return {"memory_id": memory_id, "native_memory_id": promoted["id"],
+                    "memory_record_id": record_id, "promoted": True,
+                    "already_promoted": True, "old_ciphertext_preserved": True}
+
+        legacy = old["payload_ciphertext"]
+        if (legacy is None or len(legacy) == 0 or bytes(legacy)[0] == 1 or
+                old["memory_record_id"] is not None or
+                old["memory_lookup_hash"] is not None):
+            raise HTTPException(status_code=409, detail="memory_not_legacy")
+        if promoted is not None:
+            raise HTTPException(status_code=409, detail="memory_record_conflict")
+        if int(vault["memory_inventory_generation"]) != int(
+                payload.expected_memory_generation):
+            raise HTTPException(status_code=409, detail="memory_inventory_changed")
+        copy = _locked_prepared_copy(cur, vault_id, memory_id, old)
+        if (copy["source_snapshot"] != payload.source_snapshot or
+                copy["memory_record_id"] != record_id or
+                not (copy["owner_verified_stage"] or
+                     copy["owner_verified_edit"])):
+            raise HTTPException(status_code=409, detail="memory_copy_not_confirmed")
+        digest = base64.urlsafe_b64encode(
+            hashlib.sha256(bytes(copy["payload_ciphertext"])).digest(),
+        ).decode("ascii").rstrip("=")
+        if not hmac.compare_digest(digest, payload.payload_sha256):
+            raise HTTPException(status_code=409, detail="memory_copy_changed")
+        cur.execute(
+            """SELECT 1 FROM vault_ai_memory WHERE vault_id=%s AND
+                   memory_lookup_hash=%s AND superseded_at IS NULL LIMIT 1""",
+            (vault_id, lookup_hash),
+        )
+        if cur.fetchone() is not None:
+            raise HTTPException(status_code=409, detail="memory_title_conflict")
+        consume_recent_zk_proof_on_cursor(payload.zk_proof_token, principal, cur)
+        cur.execute(
+            """INSERT INTO vault_ai_memory
+                 (vault_id,memory_record_id,memory_type,memory_key,
+                  memory_value,payload_ciphertext,memory_lookup_hash)
+               VALUES (%s,%s,%s,NULL,NULL,%s,%s) RETURNING id""",
+            (vault_id, record_id, copy["memory_type"],
+             copy["payload_ciphertext"], lookup_hash),
+        )
+        native_id = cur.fetchone()["id"]
+        # The 0072 owner-confirmed source guard rejects an old-row update
+        # while its copy exists. Delete it only after the V2 insert; the
+        # transaction restores both if any later step fails.
+        cur.execute(
+            """DELETE FROM memory_v2_prepared_copies
+                WHERE vault_id=%s AND legacy_memory_id=%s AND
+                  source_snapshot=%s AND
+                  (owner_verified_stage OR owner_verified_edit)
+                RETURNING legacy_memory_id""",
+            (vault_id, memory_id, payload.source_snapshot),
+        )
+        if cur.fetchone() is None:
+            raise HTTPException(status_code=409, detail="memory_copy_changed")
+        cur.execute(
+            """UPDATE vault_ai_memory
+                  SET superseded_at=NOW(),superseded_by_id=%s,
+                      updated_at=NOW()
+                WHERE id=%s AND vault_id=%s AND superseded_at IS NULL
+                RETURNING id""",
+            (native_id, memory_id, vault_id),
+        )
+        if cur.fetchone() is None:
+            raise HTTPException(status_code=409, detail="legacy_memory_changed")
+        _verify_memory_inventory_generation(
+            cur, vault_id, payload.expected_memory_generation,
+            own_advances=3, signed_memory=True,
+        )
+        conn.commit()
+        return {"memory_id": memory_id, "native_memory_id": native_id,
+                "memory_record_id": record_id, "promoted": True,
+                "already_promoted": False, "old_ciphertext_preserved": True}
+    except (LockNotAvailable, DeadlockDetected) as exc:
+        conn.rollback()
+        raise HTTPException(status_code=409, detail="memory_promotion_busy") from exc
+    except UniqueViolation as exc:
+        conn.rollback()
+        raise HTTPException(status_code=409, detail="memory_title_conflict") from exc
     except Exception:
         conn.rollback()
         raise

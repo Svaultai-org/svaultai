@@ -486,6 +486,8 @@ class MemoryPage extends StatefulWidget {
       editPreparedLegacyMemory;
   final Future<void> Function(Map<String, dynamic> current)?
       deletePreparedLegacyMemory;
+  final Future<void> Function(Map<String, dynamic> current)?
+      promotePreparedLegacyMemory;
 
   const MemoryPage({
     super.key,
@@ -500,6 +502,7 @@ class MemoryPage extends StatefulWidget {
     this.preparePrivateTitles,
     this.editPreparedLegacyMemory,
     this.deletePreparedLegacyMemory,
+    this.promotePreparedLegacyMemory,
   });
 
   @override
@@ -757,6 +760,9 @@ class _MemoryPageState extends State<MemoryPage> {
               onOpenMemory: widget.onOpenMemory,
               onEdit: (row) => _showMemoryDialog(row: row),
               onDelete: _deleteMemory,
+              onPromote: widget.promotePreparedLegacyMemory == null
+                  ? null
+                  : _promoteMemory,
               isRevealed: (row) =>
                   _revealedMemoryIds.contains(_memoryRowRevealId(row)),
               onReveal: (row) => setState(() {
@@ -879,6 +885,44 @@ class _MemoryPageState extends State<MemoryPage> {
     } catch (e) {
       if (!mounted) return;
       _showSnack('Could not delete memory');
+    }
+  }
+
+  Future<void> _promoteMemory(Map<String, dynamic> row) async {
+    final promote = widget.promotePreparedLegacyMemory;
+    if (promote == null || row['legacy_memory_id'] is! int ||
+        row['owner_verified'] != true) {
+      return;
+    }
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Upgrade this memory?'),
+        content: const Text(
+          'This confirmed copy will become your active Memory. The encrypted '
+          'original is kept, but older app versions will no longer show it.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Upgrade'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    try {
+      await promote(row);
+      if (!mounted) return;
+      _showSnack('Memory upgraded');
+      await _load();
+    } catch (_) {
+      if (!mounted) return;
+      _showSnack('Could not upgrade memory. Refresh and try again.');
     }
   }
 
@@ -1116,6 +1160,7 @@ class _YearGroup extends StatelessWidget {
   final void Function(Map<String, dynamic> row, String prompt)? onOpenMemory;
   final void Function(Map<String, dynamic> row)? onEdit;
   final void Function(Map<String, dynamic> row)? onDelete;
+  final void Function(Map<String, dynamic> row)? onPromote;
   final bool Function(Map<String, dynamic> row) isRevealed;
   final void Function(Map<String, dynamic> row) onReveal;
   final void Function(Map<String, dynamic> row) onHide;
@@ -1133,6 +1178,7 @@ class _YearGroup extends StatelessWidget {
     this.onOpenMemory,
     this.onEdit,
     this.onDelete,
+    this.onPromote,
   });
 
   @override
@@ -1158,6 +1204,11 @@ class _YearGroup extends StatelessWidget {
                   onOpenMemory: onOpenMemory,
                   onEdit: onEdit == null ? null : () => onEdit!(items[i]),
                   onDelete: onDelete == null ? null : () => onDelete!(items[i]),
+                  onPromote: onPromote == null ||
+                          items[i]['legacy_memory_id'] is! int ||
+                          items[i]['owner_verified'] != true
+                      ? null
+                      : () => onPromote!(items[i]),
                   onReveal: () => onReveal(items[i]),
                   onHide: () => onHide(items[i]),
                   onCopy: () => onCopy(items[i]),
@@ -1177,6 +1228,7 @@ class _MemoryRowCard extends StatelessWidget {
   final void Function(Map<String, dynamic> row, String prompt)? onOpenMemory;
   final VoidCallback? onEdit;
   final VoidCallback? onDelete;
+  final VoidCallback? onPromote;
   final VoidCallback onReveal;
   final VoidCallback onHide;
   final VoidCallback onCopy;
@@ -1191,6 +1243,7 @@ class _MemoryRowCard extends StatelessWidget {
     this.onOpenMemory,
     this.onEdit,
     this.onDelete,
+    this.onPromote,
   });
 
   @override
@@ -1277,6 +1330,13 @@ class _MemoryRowCard extends StatelessWidget {
               tooltip: 'Edit',
               onPressed: onEdit,
               icon: const Icon(Icons.edit_outlined, size: 18),
+            ),
+          if (onPromote != null)
+            OutlinedButton.icon(
+              key: Key('memory_row_upgrade_${_memoryRowRevealId(row)}'),
+              onPressed: onPromote,
+              icon: const Icon(Icons.upgrade, size: 18),
+              label: const Text('Upgrade'),
             ),
           if (onDelete != null)
             IconButton(
