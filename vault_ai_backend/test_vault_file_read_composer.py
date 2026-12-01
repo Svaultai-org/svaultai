@@ -214,6 +214,9 @@ class ComposeFileReadAnswerTests(unittest.TestCase):
             with mock.patch(
                 "vault_ai_provider.chat_complete_with_fallback",
                 side_effect=_fake_chat,
+            ), mock.patch(
+                "vault_ai_analysis_consent.file_cloud_analysis_allowed",
+                return_value=True,
             ):
                 return await compose_file_read_answer(
                     user_question="Send this file to OpenAI to analyze it.",

@@ -228,6 +228,7 @@ def install_pdf_inspector(monkeypatch):
     def _do(side_effect):
         def _fake_inspect(
             *, file_id, pdf_bytes, question,
+            vault_id="",
             max_pages=MAX_PDF_PAGES_PER_DOC, dpi=None,
             vision_callable=None,
         ):

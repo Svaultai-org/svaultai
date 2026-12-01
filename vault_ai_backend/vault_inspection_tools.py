@@ -971,12 +971,18 @@ def read_image_with_vision(
     q = (question or "").strip()
     if not q:
         return _err("empty_question")
-    from vault_ai_analysis_consent import trusted_cloud_analysis_consented
-    if not trusted_cloud_analysis_consented("image"):
+    from vault_ai_analysis_consent import (
+        file_cloud_analysis_allowed,
+        trusted_cloud_analysis_consented,
+    )
+    if (
+        not trusted_cloud_analysis_consented("image")
+        or not file_cloud_analysis_allowed(vault_id, file_id)
+    ):
         return _err(
             "cloud_analysis_consent_required",
             hint=(
-                "To inspect this private image with OpenAI, ask: "
+                "Enable OpenAI analysis for this image, then ask: "
                 "Send this image to OpenAI to inspect. "
                 "Its image bytes will be sent to OpenAI for this request."
             ),

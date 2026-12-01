@@ -1610,6 +1610,7 @@ def find_in_vault(
                 )
                 pdf_result = inspect_pdf_pages_with_vision(
                     file_id=fid,
+                    vault_id=vault_id,
                     pdf_bytes=pdf_bytes,
                     question=vision_question,
                     max_pages=per_doc_cap,

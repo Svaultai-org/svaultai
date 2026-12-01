@@ -180,6 +180,12 @@ class ReadFileTextTests(unittest.TestCase):
 class ReadImageWithVisionTests(unittest.TestCase):
     def setUp(self):
         from vault_ai_analysis_consent import trusted_cloud_analysis_turn
+        approved = mock.patch(
+            "vault_ai_analysis_consent.file_cloud_analysis_allowed",
+            return_value=True,
+        )
+        approved.start()
+        self.addCleanup(approved.stop)
         self._consent = trusted_cloud_analysis_turn(
             "Send this image to OpenAI to inspect."
         )

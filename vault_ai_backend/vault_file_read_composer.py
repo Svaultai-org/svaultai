@@ -188,9 +188,13 @@ async def compose_file_read_answer(
 
     from vault_ai_analysis_consent import (
         cloud_analysis_instruction,
+        file_cloud_analysis_allowed,
         trusted_cloud_analysis_consented,
     )
-    if not trusted_cloud_analysis_consented("file"):
+    if (
+        not trusted_cloud_analysis_consented("file")
+        or not file_cloud_analysis_allowed(vault_id, file_id)
+    ):
         # Keep the search/read action useful without forwarding any private
         # evidence to a provider. The already-unlocked client receives the
         # result through the normal encrypted chat response.
@@ -229,11 +233,19 @@ async def compose_file_read_answer(
     if resolved_model is None:
         resolved_model = _ai_cfg().chat_model
 
+    # Internal identifiers and folder paths are unnecessary for the model.
+    # The owner-bound consent above covers this one file's excerpt only.
+    provider_facts = dict(facts)
+    provider_facts.pop("vault_id", None)
+    provider_facts["file"] = {
+        key: value for key, value in facts["file"].items()
+        if key not in {"file_id", "relative_path"}
+    }
     messages = [
         {"role": "system", "content": SYSTEM_PROMPT},
         {
             "role": "user",
-            "content": json.dumps(facts, ensure_ascii=False, sort_keys=True),
+            "content": json.dumps(provider_facts, ensure_ascii=False, sort_keys=True),
         },
     ]
     result = await chat_complete_with_fallback(

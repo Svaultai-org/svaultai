@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 import unittest
+from unittest import mock
 
 from vault_memory_answer_composer import (
     build_vault_memory_facts,
@@ -21,6 +22,9 @@ def _run(coro):
 def _run_consented(coro):
     with trusted_cloud_analysis_turn(
         "Send these search results to OpenAI to summarize them."
+    ), mock.patch(
+        "vault_ai_analysis_consent.file_cloud_analysis_allowed",
+        return_value=True,
     ):
         return _run(coro)
 
@@ -127,6 +131,52 @@ class ComposerFactsTests(unittest.TestCase):
         self.assertIn("notes.txt", reply)
         self.assertIn("OpenAI", reply)
         self.assertEqual(client.calls, [])
+
+    def test_mixed_file_consent_stays_local_and_keeps_search_results(self):
+        client = _Client()
+        bundle = _bundle(chunks=(
+            _chunk("approved-file", "synthetic first"),
+            _chunk("unapproved-file", "synthetic second", chunk_id="c-2"),
+        ))
+        with trusted_cloud_analysis_turn(
+            "Send these search results to OpenAI to summarize them."
+        ), mock.patch(
+            "vault_ai_analysis_consent.file_cloud_analysis_allowed",
+            side_effect=lambda _vault, file_id: file_id == "approved-file",
+        ):
+            reply = _run(compose_vault_memory_answer(
+                openai_client=client,
+                user_question="Send these search results to OpenAI to summarize them.",
+                intent="search_vault_content", bundle=bundle,
+                evidence_rows=(
+                    _row("approved-file", "first.txt"),
+                    _row("unapproved-file", "second.txt"),
+                ),
+                authorized_unlocked=True,
+            ))
+        self.assertIn("first.txt", reply)
+        self.assertIn("second.txt", reply)
+        self.assertEqual(client.calls, [])
+
+    def test_consented_search_packet_excludes_internal_ids(self):
+        client = _Client()
+        _run_consented(compose_vault_memory_answer(
+            openai_client=client,
+            user_question="Send these search results to OpenAI to summarize them.",
+            intent="search_vault_content",
+            bundle=_bundle(
+                vault_id="internal-vault-id",
+                chunks=(_chunk("internal-file-id", "Synthetic approved note"),),
+            ),
+            evidence_rows=(_row(
+                "internal-file-id", "note.txt", "Synthetic approved note",
+            ),),
+            authorized_unlocked=True,
+        ))
+        packet = client.calls[0]["messages"][1]["content"]
+        self.assertIn("Synthetic approved note", packet)
+        self.assertNotIn("internal-vault-id", packet)
+        self.assertNotIn("internal-file-id", packet)
 
     def test_credential_facts_are_structured_and_secrets_redacted(self):
         ch = _chunk(

@@ -343,10 +343,22 @@ async def compose_vault_memory_answer(
         allow_secret_reveal=allow_secret_reveal,
     )
     from vault_ai_analysis_consent import (
+        all_files_cloud_analysis_allowed,
         cloud_analysis_instruction,
         trusted_cloud_analysis_consented,
     )
-    if not trusted_cloud_analysis_consented("search"):
+    evidence_file_ids = [
+        str(row.file_id) for row in evidence_rows
+    ] + [
+        str(chunk.file_id) for chunk in bundle.chunks
+    ]
+    if (
+        allow_secret_reveal
+        or not trusted_cloud_analysis_consented("search")
+        or not all_files_cloud_analysis_allowed(
+            str(bundle.vault_id), evidence_file_ids,
+        )
+    ):
         names = [
             str(row.get("file_name") or "")
             for row in facts["matching_files"][:8]
@@ -376,12 +388,36 @@ async def compose_vault_memory_answer(
         from vault_config import ai as _ai_cfg
         model = _ai_cfg().intent_model
     try:
+        provider_facts = dict(facts)
+        provider_facts.pop("vault_id", None)
+        provider_facts["matching_files"] = [
+            {"file_name": row["file_name"]}
+            for row in facts["matching_files"]
+        ]
+        provider_facts["evidence_chunks"] = [
+            {
+                key: value for key, value in row.items()
+                if key != "file_id"
+            }
+            for row in facts["evidence_chunks"]
+        ]
+        provider_facts["verified_records"] = [
+            {
+                key: value for key, value in row.items()
+                if key not in {"file_id", "chunk_id", "safe_fields"}
+            }
+            for row in facts["verified_records"]
+        ]
+        provider_facts["coverage"] = {
+            key: value for key, value in facts["coverage"].items()
+            if key not in {"legacy", "brain"}
+        }
         messages = [
             {"role": "system", "content": SYSTEM_PROMPT},
             {
                 "role": "user",
                 "content": json.dumps(
-                    facts, ensure_ascii=False, sort_keys=True,
+                    provider_facts, ensure_ascii=False, sort_keys=True,
                 ),
             },
         ]

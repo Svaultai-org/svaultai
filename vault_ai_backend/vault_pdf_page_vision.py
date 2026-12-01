@@ -162,13 +162,20 @@ def inspect_pdf_pages_with_vision(
     file_id: str,
     pdf_bytes: bytes,
     question: str,
+    vault_id: str = "",
     max_pages: int = MAX_PDF_PAGES_PER_DOC,
     dpi: int = DEFAULT_RENDER_DPI,
     vision_callable: Optional[Any] = None,
 ) -> dict:
     if vision_callable is None:
-        from vault_ai_analysis_consent import trusted_cloud_analysis_consented
-        if not trusted_cloud_analysis_consented("pdf", "file"):
+        from vault_ai_analysis_consent import (
+            file_cloud_analysis_allowed,
+            trusted_cloud_analysis_consented,
+        )
+        if (
+            not trusted_cloud_analysis_consented("pdf", "file")
+            or not file_cloud_analysis_allowed(vault_id, file_id)
+        ):
             return {
                 "pages_inspected": 0,
                 "total_pages": 0,

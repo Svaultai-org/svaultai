@@ -305,6 +305,9 @@ class TestComposerRoundTrip(unittest.TestCase):
         with mock.patch(
             "vault_ai_provider.chat_complete_with_fallback",
             new=fake_call,
+        ), mock.patch(
+            "vault_ai_analysis_consent.file_cloud_analysis_allowed",
+            return_value=True,
         ):
             row = _make_verified_row(
                 file_id="abc",

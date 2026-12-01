@@ -115,6 +115,25 @@ def file_cloud_analysis_allowed(vault_id: str, file_id: str) -> bool:
         return False
 
 
+def all_files_cloud_analysis_allowed(
+    vault_id: str, file_ids: object,
+) -> bool:
+    """Require a separate owner-bound opt-in for every referenced file.
+
+    Search results may name many files. A single affirmative chat command
+    must not turn one approved file into consent for the whole vault.
+    """
+    if not isinstance(file_ids, (tuple, list, set, frozenset)):
+        return False
+    if len(file_ids) > 32 or any(
+        not isinstance(file_id, str) or not file_id or len(file_id) > 128
+        for file_id in file_ids
+    ):
+        return False
+    ids = set(file_ids)
+    return all(file_cloud_analysis_allowed(vault_id, file_id) for file_id in ids)
+
+
 @contextmanager
 def trusted_file_cloud_analysis_turn(
     vault_id: str, file_id: str, target: str,
@@ -136,7 +155,8 @@ def cloud_analysis_instruction(
     item: str, *, command: str = "Send this file to OpenAI to analyze it."
 ) -> str:
     return (
-        f"To have OpenAI analyze {item}, ask: "
+        f"To have OpenAI analyze {item}, enable OpenAI analysis in "
+        "each selected file's options, then ask: "
         f"“{command}” "
         "That sends the selected data to OpenAI for this request."
     )

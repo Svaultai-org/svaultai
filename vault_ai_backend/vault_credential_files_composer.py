@@ -320,10 +320,18 @@ async def compose_credential_files_answer(
     )
 
     from vault_ai_analysis_consent import (
+        all_files_cloud_analysis_allowed,
         cloud_analysis_instruction,
         trusted_cloud_analysis_consented,
     )
-    if not trusted_cloud_analysis_consented("search"):
+    file_ids = [
+        row.get("file_id") for row in (verified_matches or [])
+        if isinstance(row, dict)
+    ]
+    if (
+        not trusted_cloud_analysis_consented("search")
+        or not all_files_cloud_analysis_allowed(vault_id, file_ids)
+    ):
         files = facts.get("verified_credential_files") or []
         names = [
             str(f.get("file_name") or f.get("saved_name") or "")
@@ -348,11 +356,33 @@ async def compose_credential_files_answer(
     if resolved_model is None:
         resolved_model = _ai_cfg().chat_model
 
+    provider_facts = dict(facts)
+    provider_facts.pop("vault_id", None)
+    provider_facts["verified_credential_files"] = [
+        {
+            key: value for key, value in row.items()
+            if key not in {"file_id", "relative_path", "duplicate_paths"}
+        }
+        for row in facts["verified_credential_files"]
+    ]
+    provider_facts["categories"] = {
+        key: {
+            **category,
+            "files": [
+                {
+                    field: value for field, value in row.items()
+                    if field not in {"relative_path", "duplicate_paths"}
+                }
+                for row in category["files"]
+            ],
+        }
+        for key, category in facts["categories"].items()
+    }
     messages = [
         {"role": "system", "content": SYSTEM_PROMPT},
         {
             "role": "user",
-            "content": json.dumps(facts, ensure_ascii=False, sort_keys=True),
+            "content": json.dumps(provider_facts, ensure_ascii=False, sort_keys=True),
         },
     ]
     result = await chat_complete_with_fallback(

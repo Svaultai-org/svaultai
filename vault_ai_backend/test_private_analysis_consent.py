@@ -8,6 +8,7 @@ from unittest import mock
 import pytest
 
 from vault_ai_analysis_consent import (
+    all_files_cloud_analysis_allowed,
     cloud_analysis_consent_target,
     explicit_cloud_analysis_consent,
     file_cloud_analysis_allowed,
@@ -75,10 +76,18 @@ def test_tool_followup_stays_local_without_user_consent():
         "read_image_with_vision", "Send this image to OpenAI to inspect."
     )
     with trusted_cloud_analysis_turn("Send this file to OpenAI to analyze it."):
-        assert not should_keep_tool_result_local("read_file_text", "untrusted")
+        assert should_keep_tool_result_local("read_file_text", "untrusted")
+        with mock.patch(
+            "vault_ai_analysis_consent.file_cloud_analysis_allowed",
+            return_value=True,
+        ):
+            assert not should_keep_tool_result_local(
+                "read_file_text", "untrusted",
+                vault_id="vault-A", file_id="file-1",
+            )
         assert should_keep_tool_result_local("read_image_with_vision", "untrusted")
     with trusted_cloud_analysis_turn("Send this image to OpenAI to inspect."):
-        assert not should_keep_tool_result_local("read_image_with_vision", "untrusted")
+        assert should_keep_tool_result_local("read_image_with_vision", "untrusted")
     assert cloud_analysis_consent_target(
         "Send this image to OpenAI to inspect."
     ) == "image"
@@ -103,6 +112,9 @@ def test_trusted_turn_context_does_not_accept_model_authored_question():
         assert trusted_cloud_analysis_consented("image")
         assert not trusted_cloud_analysis_consented("file")
         with mock.patch(
+            "vault_ai_analysis_consent.file_cloud_analysis_allowed",
+            return_value=True,
+        ), mock.patch(
             "vault_inspection_tools._fetch_file_row", return_value=None,
         ) as fetch:
             result = read_image_with_vision(
@@ -140,6 +152,9 @@ def test_pdf_page_vision_requires_trusted_turn_before_rendering():
         "Send these PDF pages to OpenAI to inspect."
     ):
         with mock.patch(
+            "vault_ai_analysis_consent.file_cloud_analysis_allowed",
+            return_value=True,
+        ), mock.patch(
             "vault_pdf_page_vision.render_pdf_pages_to_png",
             return_value=([b"synthetic-png"], 1),
         ), mock.patch(
@@ -148,7 +163,7 @@ def test_pdf_page_vision_requires_trusted_turn_before_rendering():
         ) as inspect:
             result = inspect_pdf_pages_with_vision(
                 file_id="synthetic-file", pdf_bytes=b"synthetic",
-                question="Is this a passport?",
+                question="Is this a passport?", vault_id="synthetic-vault",
             )
     assert inspect.call_count == 1
     assert result["page_results"][0]["analysis"] == "A synthetic test page"
@@ -169,6 +184,93 @@ def test_file_read_default_returns_local_preview_without_provider_call():
         ))
     assert "Private synthetic note for preview" in reply
     assert "OpenAI" in reply
+
+
+def test_file_cloud_egress_needs_exact_owner_file_opt_in():
+    with mock.patch(
+        "vault_ai_analysis_consent.file_cloud_analysis_allowed",
+        side_effect=lambda vault_id, file_id: (
+            vault_id == "owner-vault" and file_id == "approved-file"
+        ),
+    ):
+        assert all_files_cloud_analysis_allowed(
+            "owner-vault", ["approved-file", "approved-file"],
+        )
+        assert not all_files_cloud_analysis_allowed(
+            "owner-vault", ["approved-file", "other-file"],
+        )
+        assert not all_files_cloud_analysis_allowed(
+            "other-vault", ["approved-file"],
+        )
+        assert not all_files_cloud_analysis_allowed(
+            "owner-vault", [None],
+        )
+        with trusted_cloud_analysis_turn(
+            "Send this file to OpenAI to analyze it."
+        ), mock.patch(
+            "vault_ai_provider.chat_complete_with_fallback",
+            side_effect=AssertionError("unapproved file reached provider"),
+        ):
+            reply = asyncio.run(compose_file_read_answer(
+                user_question="Send this file to OpenAI to analyze it.",
+                vault_id="owner-vault", file_id="other-file",
+                file_name="private.txt", extracted_text="unlisted private canary",
+                authorized_unlocked=True,
+            ))
+    assert "unlisted private canary" in reply
+
+
+def test_consented_file_provider_packet_omits_internal_ids_and_path():
+    captured = {}
+
+    async def provider(**kwargs):
+        captured["messages"] = kwargs["messages"]
+        return SimpleNamespace(content="I found your selected file.")
+
+    with trusted_cloud_analysis_turn(
+        "Send this file to OpenAI to analyze it."
+    ), mock.patch(
+        "vault_ai_analysis_consent.file_cloud_analysis_allowed",
+        return_value=True,
+    ), mock.patch(
+        "vault_ai_provider.chat_complete_with_fallback",
+        side_effect=provider,
+    ):
+        reply = asyncio.run(compose_file_read_answer(
+            user_question="Send this file to OpenAI to analyze it.",
+            vault_id="internal-vault-id", file_id="internal-file-id",
+            file_name="notes.txt", relative_path="/private/folder",
+            extracted_text="Synthetic approved note", authorized_unlocked=True,
+        ))
+    assert "selected file" in reply
+    packet = captured["messages"][1]["content"]
+    assert "Synthetic approved note" in packet
+    assert "internal-vault-id" not in packet
+    assert "internal-file-id" not in packet
+    assert "/private/folder" not in packet
+
+
+def test_search_consent_does_not_authorize_unapproved_second_file():
+    matches = [
+        {"file_id": "approved-file", "file_name": "first.txt", "record_count": 1},
+        {"file_id": "other-file", "file_name": "second.txt", "record_count": 1},
+    ]
+    with trusted_cloud_analysis_turn(
+        "Send these search results to OpenAI to summarize them."
+    ), mock.patch(
+        "vault_ai_analysis_consent.file_cloud_analysis_allowed",
+        side_effect=lambda _vault, file_id: file_id == "approved-file",
+    ), mock.patch(
+        "vault_ai_provider.chat_complete_with_fallback",
+        side_effect=AssertionError("mixed-consent search reached provider"),
+    ):
+        reply = asyncio.run(compose_credential_files_answer(
+            user_question="Send these search results to OpenAI to summarize them.",
+            vault_id="owner-vault", verified_matches=matches,
+            scanned_count=2, not_scanned_count=0, is_partial=False,
+            authorized_unlocked=True,
+        ))
+    assert "2 file(s)" in reply
 
 
 def test_untrusted_composer_question_cannot_authorize_private_provider_call():

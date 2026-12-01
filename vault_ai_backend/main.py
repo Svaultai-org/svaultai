@@ -9677,6 +9677,7 @@ async def ai_stream(
                                                                     
         from vault_provider_tool_boundary import (
             offered_tool_names, should_keep_tool_result_local,
+            provider_safe_tool_result,
         )
         if tool_name and tool_args_buffer and (
             _skip_tools or tool_name not in offered_tool_names(allowed_tools)
@@ -9769,6 +9770,13 @@ async def ai_stream(
             with trusted_cloud_analysis_turn(original_user_message):
                 _keep_tool_result_local = should_keep_tool_result_local(
                     tool_name, original_user_message,
+                    vault_id=vault_id,
+                    file_id=(
+                        args.get("file_id")
+                        if isinstance(args, dict)
+                        and isinstance(args.get("file_id"), str)
+                        else ""
+                    ),
                 )
             if _keep_tool_result_local:
                 # The reply is encrypted by the SSE wrapper for the unlocked
@@ -9959,7 +9967,7 @@ async def ai_stream(
                             "type": "function",
                             "function": {
                                 "name":      tool_name,
-                                "arguments": tool_args_buffer,
+                                "arguments": "{}",
                             },
                         }
                     ],
@@ -9967,8 +9975,7 @@ async def ai_stream(
                 {
                     "role": "tool",
                     "tool_call_id": tool_call_id or "call_0",
-                    "content": result if isinstance(result, str)
-                               else json.dumps(result),
+                    "content": provider_safe_tool_result(tool_name, result),
                 },
             ]
             if not _envelope_shipped:
