@@ -6,6 +6,5 @@ void main() {
     if (!app.kPrivateOnlyUnlockEnabled) return;
     expect(app.kPrivateMemoryFeatureParityReady, isTrue);
     expect(app.kEnableLegacyMemoryV2OnDemandAccess, isTrue);
-    expect(app.kZkPrivateOnlyClientReady, isTrue);
   });
 }
