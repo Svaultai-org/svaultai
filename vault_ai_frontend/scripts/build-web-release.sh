@@ -94,8 +94,15 @@ if [ "$allow_dev" -ne 1 ]; then
     "$script_dir/verify-release-baseline.sh" "$sha_full"
 fi
 
-python3 scripts/verify-release-contract.py \
-    --backend-url https://api.svaultai.com/release-contract
+# A release bundle must be buildable before the matching backend is promoted.
+# Always check the source matrix; an operator can additionally check a staged
+# backend by setting RELEASE_CONTRACT_BACKEND_URL. Promotion still requires a
+# live contract check after the backend has switched to the same release.
+contract_args=()
+if [ -n "${RELEASE_CONTRACT_BACKEND_URL:-}" ]; then
+    contract_args+=(--backend-url "$RELEASE_CONTRACT_BACKEND_URL")
+fi
+python3 scripts/verify-release-contract.py "${contract_args[@]}"
 
 # 2. Build. --pwa-strategy=none writes an empty SW stub; we
 #    overwrite it in step 3 with the migration SW body.

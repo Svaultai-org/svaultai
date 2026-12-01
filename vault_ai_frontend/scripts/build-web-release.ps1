@@ -104,9 +104,13 @@ This guard prevents shipping a production release with APP_RELEASE=dev
         Write-Host '[release-baseline] current main is included.' -ForegroundColor Green
     }
 
-    python scripts/verify-release-contract.py --backend-url https://api.svaultai.com/release-contract
+    $contractArgs = @()
+    if ($env:RELEASE_CONTRACT_BACKEND_URL) {
+        $contractArgs += @('--backend-url', $env:RELEASE_CONTRACT_BACKEND_URL)
+    }
+    python scripts/verify-release-contract.py @contractArgs
     if ($LASTEXITCODE -ne 0) {
-        Write-Error '[vault-release] live backend feature contract is incompatible.'
+        Write-Error '[vault-release] source or staged backend feature contract is incompatible.'
         exit 7
     }
 
