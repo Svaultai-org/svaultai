@@ -6,6 +6,16 @@ import os
 import unittest
 from pathlib import Path
 from unittest import mock
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def _allow_synthetic_tron_state_machine_fixtures():
+    # This module predates protobuf validation and intentionally uses dummy
+    # bytes to exercise rate limits, idempotency, and logging. Real bytes and
+    # attacker mutations are covered in test_tron_transfer_validation_2026_12_01.
+    with mock.patch("tron_transfer_validation.validate_signed_transfer"):
+        yield
 
 
 _BACKEND_ROOT = Path(__file__).parent

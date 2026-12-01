@@ -38,6 +38,15 @@ from __future__ import annotations
 import os
 import unittest
 from unittest import mock
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def _allow_synthetic_tron_expiry_fixtures():
+    # Expiry tests use impossible synthetic transaction bytes to isolate the
+    # timing rule; validated protobuf samples have separate regression tests.
+    with mock.patch("tron_transfer_validation.validate_signed_transfer"):
+        yield
 
 import vault_config
 

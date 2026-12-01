@@ -22,6 +22,15 @@ from __future__ import annotations
 import os
 import unittest
 from unittest import mock
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def _allow_synthetic_tron_state_machine_fixtures():
+    # The historical state-machine fixtures use dummy raw_data_hex; the real
+    # protobuf boundary is verified in test_tron_transfer_validation_2026_12_01.
+    with mock.patch("tron_transfer_validation.validate_signed_transfer"):
+        yield
 
 import vault_config
 

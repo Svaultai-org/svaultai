@@ -627,6 +627,18 @@ def tron_create_trc20_transfer_at_url(
     raw_hex = _extract_raw_data_hex(parsed)
     if unsigned is None or tx_id is None or raw_hex is None:
         raise TronRpcError(REASON_DRAFT_BUILD_FAILED)
+    from tron_transfer_validation import (
+        UnsafeTronTransfer, validate_unsigned_transfer,
+    )
+    try:
+        validate_unsigned_transfer(
+            unsigned, txid=tx_id, raw_hex=raw_hex,
+            owner_hex=owner_hex, token_hex=contract_hex,
+            destination_evm_hex=tron_address_to_evm_hex(destination_address_b58),
+            amount=amount_base_units, fee_limit=fee_limit_sun,
+        )
+    except UnsafeTronTransfer as exc:
+        raise TronRpcError(REASON_DRAFT_BUILD_FAILED) from exc
     return {
         "unsignedTransaction": unsigned,
         "txID":                tx_id,

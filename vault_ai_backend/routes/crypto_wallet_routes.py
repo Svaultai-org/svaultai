@@ -7782,6 +7782,23 @@ def _tron_broadcast_dispatch(
             },
         )
 
+    # txID supplied by a client is only an assertion. Recompute it from the
+    # signed protobuf bytes and check the JSON that will be broadcast. The
+    # draft-time validator already bound that hash to the reviewed transfer.
+    from tron_transfer_validation import (
+        UnsafeTronTransfer, validate_signed_transfer,
+    )
+    try:
+        validate_signed_transfer(signed_tx, expected_txid=server_txid)
+    except UnsafeTronTransfer as exc:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "wallet_engine": "signed_tx_bytes_mismatch",
+                "message": "The signed transaction differs from the validated draft. Re-draft and re-sign.",
+            },
+        ) from exc
+
     # Expiration check — refuse to consume a draft whose in-network
     # expiration has already passed. Uses the SAME shared helper as
     # `_get_tron_draft_expiry` so the client's pre-sign endpoint
