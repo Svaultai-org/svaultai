@@ -14401,6 +14401,65 @@ async def chat_endpoint(
             print("[CHAT-DEBUG] encrypted_reply_ok", flush=True)
             return resp
 
+        # An exact excerpt approval is a second, authenticated chat turn.
+        # Resolve its ticket before planning or generic chat so the approval
+        # code itself is never sent to a model. A changed file, another
+        # session, or a replay must fail closed.
+        from vault_file_excerpt_approval import (
+            approval_code_from_message as _excerpt_approval_code,
+            pending_file_id as _pending_excerpt_file_id,
+        )
+        _excerpt_code = _excerpt_approval_code(decrypted_message or "")
+        if _excerpt_code:
+            from vault_file_read_composer import (
+                _exact_approval_enabled as _excerpt_enabled,
+                compose_file_read_answer as _compose_approved_excerpt,
+            )
+            if (
+                not _excerpt_enabled() or req.uploaded_file_ids
+                or req.selection_hint or not _chat_session_id
+            ):
+                return encrypted_reply("That file approval is unavailable.")
+            _excerpt_file_id = _pending_excerpt_file_id(
+                vault_id=vault_id, session_id=str(_chat_session_id),
+                code=_excerpt_code,
+            )
+            if not _excerpt_file_id:
+                return encrypted_reply(
+                    "That file approval expired or was already used. "
+                    "Ask me to analyze the file again."
+                )
+            _excerpt_row = _load_one_file_for_analysis(
+                vault_id, _excerpt_file_id, key,
+            )
+            if not _excerpt_row:
+                return encrypted_reply(
+                    "That file is no longer available. "
+                    "Ask me to analyze it again."
+                )
+            _excerpt_name = (
+                _excerpt_row.get("saved_name")
+                or _excerpt_row.get("file_name") or "this file"
+            )
+            try:
+                _approved_answer = await _compose_approved_excerpt(
+                    user_question="",
+                    vault_id=vault_id,
+                    file_id=_excerpt_file_id,
+                    file_name=_excerpt_name,
+                    extracted_text=_excerpt_row.get("extracted_text"),
+                    authorized_unlocked=True,
+                    session_id=str(_chat_session_id),
+                    approved_code=_excerpt_code,
+                )
+            except Exception:
+                logger.exception("Exact file excerpt approval failed")
+                return encrypted_reply(
+                    "I couldn't analyze that file right now. "
+                    "Ask me to try again."
+                )
+            return encrypted_reply(_approved_answer)
+
         # An upload-only turn asks the user for a file name, but the next
         # text-only turn otherwise reaches the retrieval-free general-chat
         # router before the older name_file intent handler below. Resolve a
@@ -19273,6 +19332,7 @@ async def chat_endpoint(
                             is_partial=is_partial,
                             coverage_extra=coverage,
                             authorized_unlocked=True,
+                            session_id=str(_chat_session_id or ""),
                         )
                     composer_used = bool(composer_message)
                 except Exception:

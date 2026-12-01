@@ -183,7 +183,7 @@ def test_file_read_default_returns_local_preview_without_provider_call():
             authorized_unlocked=True,
         ))
     assert "Private synthetic note for preview" in reply
-    assert "OpenAI" in reply
+    assert "Approve OpenAI excerpt" not in reply
 
 
 def test_file_cloud_egress_needs_exact_owner_file_opt_in():
@@ -235,12 +235,28 @@ def test_consented_file_provider_packet_omits_internal_ids_and_path():
     ), mock.patch(
         "vault_ai_provider.chat_complete_with_fallback",
         side_effect=provider,
+    ), mock.patch.dict(
+        "os.environ", {"VAULTAI_EXACT_EXCERPT_APPROVAL_ENABLED": "1"},
+    ), mock.patch(
+        "vault_file_excerpt_approval.issue_approval", return_value="a" * 32,
+    ), mock.patch(
+        "vault_file_excerpt_approval.consume_approval", return_value=True,
     ):
-        reply = asyncio.run(compose_file_read_answer(
+        preview = asyncio.run(compose_file_read_answer(
             user_question="Send this file to OpenAI to analyze it.",
             vault_id="internal-vault-id", file_id="internal-file-id",
             file_name="notes.txt", relative_path="/private/folder",
             extracted_text="Synthetic approved note", authorized_unlocked=True,
+            session_id="synthetic-session",
+        ))
+        assert "Synthetic approved note" in preview
+        assert "messages" not in captured
+        reply = asyncio.run(compose_file_read_answer(
+            user_question="",
+            vault_id="internal-vault-id", file_id="internal-file-id",
+            file_name="notes.txt", relative_path="/private/folder",
+            extracted_text="Synthetic approved note", authorized_unlocked=True,
+            session_id="synthetic-session", approved_code="a" * 32,
         ))
     assert "selected file" in reply
     packet = captured["messages"][1]["content"]

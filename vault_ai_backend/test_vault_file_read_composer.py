@@ -208,7 +208,7 @@ class ComposeFileReadAnswerTests(unittest.TestCase):
         async def _fake_chat(*args, **kwargs):
             return fake_result
 
-        async def _go():
+        async def _go(*, approved_code=None):
                                                                 
                                                                
             with mock.patch(
@@ -216,6 +216,14 @@ class ComposeFileReadAnswerTests(unittest.TestCase):
                 side_effect=_fake_chat,
             ), mock.patch(
                 "vault_ai_analysis_consent.file_cloud_analysis_allowed",
+                return_value=True,
+            ), mock.patch.dict(
+                "os.environ", {"VAULTAI_EXACT_EXCERPT_APPROVAL_ENABLED": "1"},
+            ), mock.patch(
+                "vault_file_excerpt_approval.issue_approval",
+                return_value="a" * 32,
+            ), mock.patch(
+                "vault_file_excerpt_approval.consume_approval",
                 return_value=True,
             ):
                 return await compose_file_read_answer(
@@ -227,13 +235,55 @@ class ComposeFileReadAnswerTests(unittest.TestCase):
                     purpose="financial_document",
                     metrics={"meaningful_lines": 2},
                     authorized_unlocked=True,
+                    session_id="session-1",
+                    approved_code=approved_code,
                 )
 
         from vault_ai_analysis_consent import trusted_cloud_analysis_turn
         with trusted_cloud_analysis_turn("Send this file to OpenAI to analyze it."):
-            out = _run(_go())
+            preview = _run(_go())
+            self.assertIn("Loan Modification Agreement", preview)
+            self.assertIn("Approve OpenAI excerpt " + "a" * 32, preview)
+            out = _run(_go(approved_code="a" * 32))
         self.assertIn("Wells Fargo", out)
         self.assertIn("payment schedule", out)
+
+    def test_server_selected_excerpt_stays_local_until_approval(self):
+        from vault_ai_analysis_consent import trusted_cloud_analysis_turn
+        with mock.patch.dict(
+            "os.environ", {"VAULTAI_EXACT_EXCERPT_APPROVAL_ENABLED": "1"},
+        ), mock.patch(
+            "vault_ai_analysis_consent.file_cloud_analysis_allowed",
+            return_value=True,
+        ), mock.patch(
+            "vault_file_excerpt_approval.issue_approval",
+            return_value="b" * 32,
+        ), mock.patch(
+            "vault_ai_provider.chat_complete_with_fallback",
+        ) as provider:
+            with trusted_cloud_analysis_turn(
+                "Send this file to OpenAI to analyze it.",
+            ):
+                preview = _run(compose_file_read_answer(
+                    user_question="Send this file to OpenAI to analyze it.",
+                    vault_id="v1", file_id="f1", file_name="x.txt",
+                    extracted_text="my private phrase is silver cactus",
+                    authorized_unlocked=True, session_id="s1",
+                ))
+        self.assertIn("silver cactus", preview)
+        provider.assert_not_called()
+
+    def test_disabled_flag_keeps_file_read_local(self):
+        with mock.patch.dict("os.environ", {}, clear=True), mock.patch(
+            "vault_ai_provider.chat_complete_with_fallback",
+        ) as provider:
+            out = _run(compose_file_read_answer(
+                user_question="Send this file to OpenAI to analyze it.",
+                vault_id="v1", file_id="f1", file_name="x.txt",
+                extracted_text="only local preview", authorized_unlocked=True,
+            ))
+        self.assertIn("only local preview", out)
+        provider.assert_not_called()
 
 
 class ChatEndpointWiringTests(unittest.TestCase):

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 from typing import Any, Optional
 
 
@@ -164,6 +165,34 @@ def build_file_read_facts(
     }
 
 
+def _exact_approval_enabled() -> bool:
+    # The chat preview and approval affordance must be verified in every
+    # client before production enables this provider egress path.
+    return os.getenv("VAULTAI_EXACT_EXCERPT_APPROVAL_ENABLED") == "1"
+
+
+def _provider_packet(facts: dict) -> dict:
+    """Only fields displayed verbatim in the approval preview may leave."""
+    return {
+        "file_name": facts["file"]["file_name"],
+        "excerpt": facts["excerpt"],
+        "excerpt_truncated": facts["excerpt_truncated"],
+    }
+
+
+def _local_preview(file_name: str, extracted_text: Optional[str]) -> str:
+    preview = str(extracted_text or "").strip()[:1200]
+    if preview:
+        return (
+            f"I found {file_name or 'the file'}. Here is the text I "
+            f"can read from it:\n\n{preview}"
+        )
+    return (
+        f"I found {file_name or 'the file'}, but I do not have readable "
+        "text for it yet."
+    )
+
+
 async def compose_file_read_answer(
     *,
     user_question: str,
@@ -180,6 +209,8 @@ async def compose_file_read_answer(
     metrics: Optional[dict] = None,
     authorized_unlocked: bool,
     model: Optional[str] = None,
+    session_id: Optional[str] = None,
+    approved_code: Optional[str] = None,
 ) -> str:
 
 
@@ -191,23 +222,18 @@ async def compose_file_read_answer(
         file_cloud_analysis_allowed,
         trusted_cloud_analysis_consented,
     )
+    if not _exact_approval_enabled():
+        return _local_preview(file_name, extracted_text)
+
     if (
-        not trusted_cloud_analysis_consented("file")
+        (not trusted_cloud_analysis_consented("file") and not approved_code)
         or not file_cloud_analysis_allowed(vault_id, file_id)
     ):
         # Keep the search/read action useful without forwarding any private
         # evidence to a provider. The already-unlocked client receives the
         # result through the normal encrypted chat response.
-        preview = str(extracted_text or "").strip()[:1200]
-        if preview:
-            return (
-                f"I found {file_name or 'the file'}. Here is the text I "
-                f"can read from it:\n\n{preview}\n\n"
-                + cloud_analysis_instruction("this file")
-            )
-        return (
-            f"I found {file_name or 'the file'}, but I do not have readable "
-            "text for it yet. " + cloud_analysis_instruction("this file")
+        return _local_preview(file_name, extracted_text) + "\n\n" + (
+            cloud_analysis_instruction("this file")
         )
 
     facts = build_file_read_facts(
@@ -233,19 +259,44 @@ async def compose_file_read_answer(
     if resolved_model is None:
         resolved_model = _ai_cfg().chat_model
 
-    # Internal identifiers and folder paths are unnecessary for the model.
-    # The owner-bound consent above covers this one file's excerpt only.
-    provider_facts = dict(facts)
-    provider_facts.pop("vault_id", None)
-    provider_facts["file"] = {
-        key: value for key, value in facts["file"].items()
-        if key not in {"file_id", "relative_path"}
-    }
+    # A per-file toggle and a broad command do not approve a server-selected
+    # excerpt. Return an encrypted preview first, then require a fresh,
+    # session-bound one-use approval of this exact serialized packet.
+    from vault_file_excerpt_approval import (
+        consume_approval, issue_approval, packet_json,
+    )
+    provider_facts = _provider_packet(facts)
+    if not provider_facts["excerpt"]:
+        return _local_preview(file_name, extracted_text)
+    if not approved_code:
+        code = issue_approval(
+            vault_id=vault_id, session_id=str(session_id or ""),
+            file_id=file_id, packet=provider_facts,
+        )
+        if not code:
+            return _local_preview(file_name, extracted_text)
+        return (
+            "Review the exact file data I would send to OpenAI below. "
+            "It may contain private details that automatic redaction missed. "
+            "Nothing has been sent yet.\n\n"
+            + packet_json(provider_facts)
+            + "\n\nTo approve only this data, reply exactly: "
+            + f"Approve OpenAI excerpt {code}"
+            + "\nThis approval expires in five minutes and works once."
+        )
+    if not consume_approval(
+        vault_id=vault_id, session_id=str(session_id or ""),
+        file_id=file_id, code=approved_code, packet=provider_facts,
+    ):
+        return (
+            "That approval expired, was already used, or the file changed. "
+            "Ask me to analyze the file again to review a fresh preview."
+        )
     messages = [
         {"role": "system", "content": SYSTEM_PROMPT},
         {
             "role": "user",
-            "content": json.dumps(provider_facts, ensure_ascii=False, sort_keys=True),
+            "content": packet_json(provider_facts),
         },
     ]
     result = await chat_complete_with_fallback(
