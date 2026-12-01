@@ -23,8 +23,8 @@ def test_extracted_text_backfill_and_atomic_quota(monkeypatch):
     migration = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(migration)
 
-    account = uuid.uuid4()
-    vault = uuid.uuid4()
+    account = str(uuid.uuid4())
+    vault = str(uuid.uuid4())
     schema = "derivative_quota_test_" + uuid.uuid4().hex[:12]
     conn = psycopg2.connect(os.environ["TEST_DATABASE_URL"])
     try:
