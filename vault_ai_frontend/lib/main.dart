@@ -1346,7 +1346,18 @@ const bool kRequirePinFreeFileRoutes = bool.fromEnvironment(
   defaultValue: false,
 );
 
+// Older Memory is opened on the owner's device after a proof-bound exact
+// readback. A strict build must expose that recovery path before it can
+// advertise itself as a complete PIN-free client.
+const bool kPrivateMemoryFeatureParityReady = kSignedMemoryClientEnabled &&
+    kEnableLegacyMemoryV2ActiveRead &&
+    kEnableLegacyMemoryV2Preparation &&
+    kEnableLegacyMemoryV2ActiveMutation &&
+    kEnableLegacyMemoryV2StageConfirm &&
+    kEnableLegacyMemoryV2OnDemandAccess;
+
 const bool kZkPrivateOnlyClientReady = kEnableZkPrivateChat &&
+    kPrivateMemoryFeatureParityReady &&
     kVerifierFreeZkRegistration &&
     kEnableFileV2UiRead &&
     kEnableNewFileV2Upload &&
@@ -1501,7 +1512,8 @@ void debugAuthFailureTrace(
 Future<void> main() async {
   if (kPrivateOnlyUnlockEnabled && !kZkPrivateOnlyClientReady) {
     throw StateError(
-      'Private-only unlock requires private chat, V2 file read/upload, '
+      'Private-only unlock requires private chat, owner-opened Memory, '
+      'V2 file read/upload, '
       'keyless saved-item read/write/edit/delete, and PIN-free action routes '
       'in the same build.',
     );
