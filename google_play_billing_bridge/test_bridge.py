@@ -371,6 +371,82 @@ def test_publisher_stream_stops_at_byte_limit_and_closes(monkeypatch):
     assert response.raw.reads == 9
 
 
+def test_catalog_has_separate_one_mib_stream_bound(monkeypatch):
+    catalog = {
+        "packageName": publisher.PACKAGE_NAME,
+        "productId": publisher.PRODUCT_ID,
+        "basePlans": [{
+            "basePlanId": publisher.BASE_PLAN_ID,
+            "state": "ACTIVE",
+            "autoRenewingBasePlanType": {
+                "billingPeriodDuration": publisher.BILLING_PERIOD,
+            },
+        }],
+        "padding": "",
+    }
+    minimal_body = json.dumps(catalog, separators=(",", ":")).encode()
+    catalog["padding"] = "x" * (
+        publisher.CATALOG_RESPONSE_MAX_BYTES - len(minimal_body)
+    )
+    boundary_body = json.dumps(catalog, separators=(",", ":")).encode()
+    assert len(boundary_body) == publisher.CATALOG_RESPONSE_MAX_BYTES
+    assert publisher.SUBSCRIPTION_RESPONSE_MAX_BYTES == 65_536
+
+    class Raw:
+        def __init__(self, body):
+            self.body = body
+            self.reads = 0
+
+        def stream(self, size, *, decode_content):
+            assert size == 8192 and decode_content is False
+            for offset in range(0, len(self.body), size):
+                self.reads += 1
+                yield self.body[offset:offset + size]
+
+    class Response:
+        status_code = 200
+
+        def __init__(self, body, *, include_length):
+            self.headers = (
+                {"content-length": str(len(body))} if include_length else {}
+            )
+            self.raw = Raw(body)
+            self.closed = False
+
+        def close(self):
+            self.closed = True
+
+    class Session:
+        def __init__(self, response):
+            self.response = response
+
+        def get(self, _url, *, timeout, stream, headers):
+            assert timeout == 20 and stream is True
+            assert headers["Accept-Encoding"] == "identity"
+            return self.response
+
+    boundary_response = Response(boundary_body, include_length=True)
+    monkeypatch.setattr(
+        publisher, "authorized_session", lambda: Session(boundary_response),
+    )
+    result = publisher.verify_catalog(publisher.PRODUCT_ID)
+    assert result["catalog_version"] == publisher.CATALOG_VERSION
+    assert boundary_response.closed
+    assert boundary_response.raw.reads == 128
+
+    # With no Content-Length, the stream itself must enforce the same bound.
+    oversize_response = Response(boundary_body + b" ", include_length=False)
+    monkeypatch.setattr(
+        publisher, "authorized_session", lambda: Session(oversize_response),
+    )
+    with pytest.raises(publisher.PublisherVerificationError) as caught:
+        publisher.verify_catalog(publisher.PRODUCT_ID)
+    assert isinstance(caught.value.__cause__, publisher.PublisherVerificationError)
+    assert str(caught.value.__cause__) == "Publisher response is too large"
+    assert oversize_response.closed
+    assert oversize_response.raw.reads == 129
+
+
 def test_downloadable_google_credentials_are_fail_closed(monkeypatch):
     monkeypatch.setenv("GOOGLE_APPLICATION_CREDENTIALS", "/forbidden/key.json")
     try:

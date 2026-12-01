@@ -25,6 +25,10 @@ PRODUCT_IDS = frozenset({
 })
 BASE_PLAN_ID = "monthly-auto"
 BILLING_PERIOD = "P1M"
+SUBSCRIPTION_RESPONSE_MAX_BYTES = 65_536
+# Google Play's catalog response includes regional plan metadata and exceeded
+# the subscription response bound in the live zero-traffic canary.
+CATALOG_RESPONSE_MAX_BYTES = 1_048_576
 
 
 class PublisherConfigurationError(RuntimeError):
@@ -95,7 +99,9 @@ def authorized_session():
         return _session
 
 
-def _parse_json_response(response, *, limit: int = 65_536) -> Mapping[str, Any]:
+def _parse_json_response(
+    response, *, limit: int = SUBSCRIPTION_RESPONSE_MAX_BYTES,
+) -> Mapping[str, Any]:
     try:
         encoding = str(response.headers.get("content-encoding", "")).strip().lower()
         if encoding not in {"", "identity"}:
@@ -207,7 +213,10 @@ def verify_catalog(product_id: str = PRODUCT_ID) -> Mapping[str, str]:
     if response.status_code != 200:
         response.close()
         _raise_upstream_error(response.status_code)
-    validate_catalog(_parse_json_response(response), product_id)
+    validate_catalog(
+        _parse_json_response(response, limit=CATALOG_RESPONSE_MAX_BYTES),
+        product_id,
+    )
     return {
         "adc_resolution": "PASS",
         "adc_identity": SERVICE_ACCOUNT,
