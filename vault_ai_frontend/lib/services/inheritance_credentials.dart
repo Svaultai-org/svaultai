@@ -76,6 +76,28 @@ class InheritanceCredentialPackage {
       };
 }
 
+/// Verify the current vault PIN with OPAQUE before escrow. The verifier is
+/// supplied by the active vault session and sends only OPAQUE messages; a
+/// mistyped PIN must never become an unrecoverable inheritance package.
+Future<InheritanceCredentialPackage> encryptVerifiedInheritanceCredentials({
+  required String username,
+  required String pin,
+  required Uint8List beneficiaryPkVaultPublic,
+  required Future<void> Function(String pin) verifyOwnerPin,
+  required bool Function() accessIsCurrent,
+}) async {
+  if (!accessIsCurrent()) throw StateError('Vault access changed');
+  await verifyOwnerPin(pin);
+  if (!accessIsCurrent()) throw StateError('Vault access changed');
+  final package = await encryptInheritanceCredentials(
+    username: username,
+    pin: pin,
+    beneficiaryPkVaultPublic: beneficiaryPkVaultPublic,
+  );
+  if (!accessIsCurrent()) throw StateError('Vault access changed');
+  return package;
+}
+
 /// Owner-side encryption entry point.
 ///
 /// Inputs are the plaintext to escrow (username + pin) and the

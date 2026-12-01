@@ -12612,6 +12612,10 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
                           errRef = result.code == 'INH-MVK-FINGERPRINT'
                               ? 'The beneficiary key fingerprint does not match. '
                                   'Confirm it with them before preparing access.'
+                              : result.code == 'INH-CRED-CLIENT-BAD-PIN'
+                                  ? 'That PIN did not unlock this vault. Try again.'
+                              : result.code == 'INH-CRED-CLIENT-VAULT-MISMATCH'
+                                  ? 'Use the current vault name for this inheritance link.'
                               : 'Could not save ${isZkV2 ? 'saved-item access' : 'credentials'}. '
                                   'Please try again.\nReference: ${result.code}';
                         });
@@ -12670,10 +12674,19 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
   }) async {
     final app = context.read<AppState>();
     final token = app.sessionToken;
-    if (token == null) {
+    final ownerVaultId = app.vaultId;
+    final ownerHandle = app.vaultHandle;
+    final ownerVaultName = app.vaultName;
+    if (token == null || ownerVaultId == null || ownerHandle == null ||
+        ownerHandle.isEmpty || ownerVaultName == null || !app.unlocked) {
       vlog('inheritance.cred.save.no_session', {'link_id': linkId});
       return (ok: false, code: 'INH-CRED-CLIENT-NO-SESSION');
     }
+    if (username != ownerVaultName) {
+      return (ok: false, code: 'INH-CRED-CLIENT-VAULT-MISMATCH');
+    }
+    bool accessIsCurrent() => app.unlocked && app.sessionToken == token &&
+        app.vaultId == ownerVaultId && app.vaultHandle == ownerHandle;
     try {
       final client = VaultAIClient(baseUrl: backendBaseUrl);
 
@@ -12692,13 +12705,19 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
       final pk = base64Url.decode(padded);
 
       // 2. Encrypt the credential package client-side.
-      final pkg = await inh_cred.encryptInheritanceCredentials(
+      final pkg = await inh_cred.encryptVerifiedInheritanceCredentials(
         username: username,
         pin: pin,
         beneficiaryPkVaultPublic: pk,
+        verifyOwnerPin: (candidatePin) async {
+          final proof = await _zkActionProof(app, token, candidatePin);
+          rejectPinShapedZkProof(proof);
+        },
+        accessIsCurrent: accessIsCurrent,
       );
 
       // 3. POST wrapped material.
+      if (!accessIsCurrent()) throw StateError('Vault access changed');
       final body = pkg.toRequestBody(beneficiaryLinkId: linkId);
       if (isUpdate) {
         await client.replaceInheritanceCredentials(
@@ -12708,6 +12727,8 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
       }
       _showSnack(isUpdate ? 'Credentials updated' : 'Credentials saved');
       return (ok: true, code: '');
+    } on OpaqueAuthenticationFailed {
+      return (ok: false, code: 'INH-CRED-CLIENT-BAD-PIN');
     } on InheritanceCredSaveException catch (e) {
       // Backend-side failure that carried a parseable INH-CRED-* code.
       vlog('inheritance.cred.save.backend_error', {
