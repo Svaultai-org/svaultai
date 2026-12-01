@@ -125,7 +125,9 @@ def test_file_list_offer_rejects_missing_labels_and_new_v2(monkeypatch):
             cur.execute("""
                 CREATE TEMP TABLE file_v2_records (
                     file_id text, vault_id text, verification_state text,
-                    migrating_legacy boolean,
+                    lifecycle_state text, migrating_legacy boolean,
+                    crypto_version text, total_bytes bigint,
+                    chunk_size integer, chunk_count integer,
                     saved_name_override_ciphertext bytea
                 )
             """)
