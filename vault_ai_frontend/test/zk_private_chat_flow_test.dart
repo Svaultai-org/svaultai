@@ -271,6 +271,36 @@ void main() {
     expect(generalCalls, 0);
   });
 
+  test('deleted numbered choice cannot shift another file into its place',
+      () async {
+    final flow = ZkPrivateChatFlow(
+      accessIsCurrent: () => true,
+      loadIndex: () async => const ZkPrivateChatIndex(
+        savedItems: [],
+        files: [
+          ZkLocalChatRecord(
+            kind: ZkLocalChatKind.file,
+            id: 'third',
+            title: 'third.jpg',
+          ),
+        ],
+        incomplete: false,
+      ),
+      sendGeneral: (_, __) async => 'unexpected general reply',
+    );
+    flow.rememberLocalMatches(const [
+      ZkLocalChatRecord(
+          kind: ZkLocalChatKind.file, id: 'first', title: 'first.jpg'),
+      ZkLocalChatRecord(
+          kind: ZkLocalChatKind.file, id: 'second', title: 'second.jpg'),
+      ZkLocalChatRecord(
+          kind: ZkLocalChatKind.file, id: 'third', title: 'third.jpg'),
+    ]);
+    final shown = await flow.run('show the first one');
+    expect(shown.local.disposition, ZkLocalChatDisposition.notFound);
+    expect(shown.local.selection, isNull);
+  });
+
   test('offered filename lookup stays local after a name miss', () async {
     var generalCalls = 0;
     final flow = ZkPrivateChatFlow(

@@ -152,15 +152,18 @@ class ZkPrivateChatFlow {
       return null;
     }
 
+    final refreshedMatches = _previousMatches.map(currentVersion).toList();
+    // Keep numbered choices tied to their original positions. If one entry
+    // disappeared, make the user search again instead of shifting ordinals.
+    final safePreviousMatches = refreshedMatches.contains(null)
+        ? <ZkLocalChatRecord>[]
+        : refreshedMatches.cast<ZkLocalChatRecord>();
     final result = ZkLocalChatRouter.resolve(
       prompt: prompt,
       savedItems: index.savedItems,
       files: index.files,
       previousSelection: currentVersion(_selection),
-      previousMatches: _previousMatches
-          .map(currentVersion)
-          .whereType<ZkLocalChatRecord>()
-          .toList(growable: false),
+      previousMatches: safePreviousMatches,
       forcePrivate: effectiveForcePrivate,
     );
     _lastTurnWasPrivate = true;
