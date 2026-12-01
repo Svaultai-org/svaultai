@@ -106,6 +106,20 @@ class _Client:
 
 
 class ComposerFactsTests(unittest.TestCase):
+    def test_default_search_answer_stays_local(self):
+        client = _Client()
+        reply = _run(compose_vault_memory_answer(
+            openai_client=client,
+            user_question="Which files match?",
+            intent="credential_lookup",
+            bundle=_bundle(chunks=(_chunk("f-1", "synthetic note"),)),
+            evidence_rows=(_row("f-1", "notes.txt", "synthetic note"),),
+            authorized_unlocked=True,
+        ))
+        self.assertIn("notes.txt", reply)
+        self.assertIn("OpenAI", reply)
+        self.assertEqual(client.calls, [])
+
     def test_credential_facts_are_structured_and_secrets_redacted(self):
         ch = _chunk(
             "f-1",
@@ -165,7 +179,7 @@ class ComposerFactsTests(unittest.TestCase):
         ch = _chunk("f-1", "Gmail\nusername: a@example.com\npassword: p1\n")
         reply = _run(compose_vault_memory_answer(
             openai_client=client,
-            user_question="are these both the only files with credentials?",
+            user_question="Send these search results to OpenAI to summarize them.",
             intent="credential_lookup",
             bundle=_bundle(
                 chunks=(ch,),
@@ -203,7 +217,7 @@ class ComposerFactsTests(unittest.TestCase):
         ch = _chunk("f-1", "Gmail\nusername: a@example.com\npassword: p1\n")
         reply = _run(compose_vault_memory_answer(
             openai_client=client,
-            user_question="are these both the only files with credentials?",
+            user_question="Send these search results to OpenAI to summarize them.",
             intent="credential_lookup",
             bundle=_bundle(
                 chunks=(ch,),
@@ -252,7 +266,7 @@ class ComposerFactsTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 _run(compose_vault_memory_answer(
                     openai_client=_BadClient(),
-                    user_question="find credentials",
+                    user_question="Send these search results to OpenAI to summarize them.",
                     intent="credential_lookup",
                     bundle=_bundle(chunks=(ch,)),
                     evidence_rows=(_row("f-1", "gmail.html", ch.text),),

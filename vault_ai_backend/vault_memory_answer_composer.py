@@ -342,6 +342,34 @@ async def compose_vault_memory_answer(
         result_type=result_type,
         allow_secret_reveal=allow_secret_reveal,
     )
+    from vault_ai_analysis_consent import (
+        cloud_analysis_instruction,
+        explicit_cloud_analysis_consent,
+    )
+    if not explicit_cloud_analysis_consent(user_question):
+        names = [
+            str(row.get("file_name") or "")
+            for row in facts["matching_files"][:8]
+            if row.get("file_name")
+        ]
+        coverage = facts["coverage"]
+        if names:
+            answer = (
+                f"I found {facts['matching_file_count']} matching "
+                "file(s): " + ", ".join(names) + "."
+            )
+        else:
+            answer = "I found no matches in the files I can currently read."
+        if not coverage["is_complete"]:
+            answer += (
+                f" I have checked {coverage['analyzed_files']} of "
+                f"{coverage['total_files']} files so far; this is not a "
+                "complete search."
+            )
+        return answer + " " + cloud_analysis_instruction(
+            "these search results",
+            command="Send these search results to OpenAI to summarize them.",
+        )
     if model is None:
                                                                     
                                                                   

@@ -186,6 +186,26 @@ async def compose_file_read_answer(
     if not authorized_unlocked:
         raise PermissionError("vault_not_authorized")
 
+    from vault_ai_analysis_consent import (
+        cloud_analysis_instruction,
+        explicit_cloud_analysis_consent,
+    )
+    if not explicit_cloud_analysis_consent(user_question):
+        # Keep the search/read action useful without forwarding any private
+        # evidence to a provider. The already-unlocked client receives the
+        # result through the normal encrypted chat response.
+        preview = str(extracted_text or "").strip()[:1200]
+        if preview:
+            return (
+                f"I found {file_name or 'the file'}. Here is the text I "
+                f"can read from it:\n\n{preview}\n\n"
+                + cloud_analysis_instruction("this file")
+            )
+        return (
+            f"I found {file_name or 'the file'}, but I do not have readable "
+            "text for it yet. " + cloud_analysis_instruction("this file")
+        )
+
     facts = build_file_read_facts(
         user_question=user_question,
         vault_id=vault_id,

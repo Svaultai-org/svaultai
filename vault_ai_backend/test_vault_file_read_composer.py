@@ -216,7 +216,7 @@ class ComposeFileReadAnswerTests(unittest.TestCase):
                 side_effect=_fake_chat,
             ):
                 return await compose_file_read_answer(
-                    user_question="what's in contract.pdf?",
+                    user_question="Send this file to OpenAI to analyze it.",
                     vault_id="v1",
                     file_id="f1",
                     file_name="contract.pdf",

@@ -54,7 +54,7 @@ def _redact(text: str) -> str:
         from extractor import redact_message
         return redact_message(text or "")
     except Exception:
-        return text or ""
+        return "[private text omitted]"
 
 
 def _short(s: str, cap: int) -> str:
@@ -971,6 +971,16 @@ def read_image_with_vision(
     q = (question or "").strip()
     if not q:
         return _err("empty_question")
+    from vault_ai_analysis_consent import explicit_cloud_analysis_consent
+    if not explicit_cloud_analysis_consent(q):
+        return _err(
+            "cloud_analysis_consent_required",
+            hint=(
+                "To inspect this private image with OpenAI, ask: "
+                "Send this image to OpenAI to inspect. "
+                "Its image bytes will be sent to OpenAI for this request."
+            ),
+        )
     row = _fetch_file_row(vault_id, file_id)
     if row is None:
         return _err("not_found")

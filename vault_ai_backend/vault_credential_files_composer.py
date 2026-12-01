@@ -147,7 +147,7 @@ def _redact_text(text: str) -> str:
         from extractor import redact_message
         return redact_message(text or "")
     except Exception:
-        return text or ""
+        return "[private text omitted]"
 
 
 def build_credential_files_facts(
@@ -318,6 +318,28 @@ async def compose_credential_files_answer(
         coverage_extra=coverage_extra,
         authorized_unlocked=authorized_unlocked,
     )
+
+    from vault_ai_analysis_consent import (
+        cloud_analysis_instruction,
+        explicit_cloud_analysis_consent,
+    )
+    if not explicit_cloud_analysis_consent(user_question):
+        files = facts.get("verified_credential_files") or []
+        names = [
+            str(f.get("file_name") or f.get("saved_name") or "")
+            for f in files[:8] if isinstance(f, dict)
+        ]
+        count = int(facts.get("verified_file_count") or 0)
+        answer = f"I found {count} file(s) with verified login records."
+        if names:
+            answer += " Files: " + ", ".join(n for n in names if n) + "."
+        coverage = facts.get("coverage") or {}
+        if not coverage.get("is_complete", False):
+            answer += " More files are still being checked."
+        return answer + " " + cloud_analysis_instruction(
+            "these search results",
+            command="Send these search results to OpenAI to summarize them.",
+        )
 
     from vault_ai_provider import chat_complete_with_fallback
     from vault_config import ai as _ai_cfg

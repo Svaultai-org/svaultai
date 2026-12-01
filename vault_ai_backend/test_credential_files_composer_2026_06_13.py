@@ -234,6 +234,28 @@ class TestCredentialFilesFactsShape(unittest.TestCase):
 
 
 class TestComposerRoundTrip(unittest.TestCase):
+    def test_default_credential_file_answer_stays_local(self):
+        from vault_credential_files_composer import compose_credential_files_answer
+
+        with mock.patch(
+            "vault_ai_provider.chat_complete_with_fallback",
+            side_effect=AssertionError("provider called without consent"),
+        ):
+            answer = asyncio.run(compose_credential_files_answer(
+                user_question="Which files contain logins?",
+                vault_id="synthetic-vault",
+                verified_matches=[_make_verified_row(
+                    file_id="synthetic-file", file_name="logins.txt",
+                    record_count=1, safe_service_names=["Example"],
+                )],
+                scanned_count=1,
+                not_scanned_count=0,
+                is_partial=False,
+                authorized_unlocked=True,
+            ))
+        self.assertIn("logins.txt", answer)
+        self.assertIn("OpenAI", answer)
+
     def test_authorized_unlocked_required(self):
         from vault_credential_files_composer import (
             compose_credential_files_answer,
@@ -291,7 +313,7 @@ class TestComposerRoundTrip(unittest.TestCase):
                 safe_service_names=["AOL"],
             )
             text = asyncio.run(compose_credential_files_answer(
-                user_question="any files with credentials?",
+                user_question="Send these search results to OpenAI to summarize them.",
                 vault_id="v",
                 verified_matches=[row],
                 scanned_count=194,

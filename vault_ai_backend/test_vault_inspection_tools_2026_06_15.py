@@ -186,7 +186,7 @@ class ReadImageWithVisionTests(unittest.TestCase):
         ):
             out = vit.read_image_with_vision(
                 vault_id="v1", key=_KEY,
-                file_id="f1", question="who is in it?",
+                file_id="f1", question="Send this image to OpenAI to inspect.",
             )
         payload = json.loads(out)
         self.assertEqual(payload.get("error"), "not_an_image")
@@ -204,7 +204,7 @@ class ReadImageWithVisionTests(unittest.TestCase):
         ):
             out = vit.read_image_with_vision(
                 vault_id="v1", key=_KEY,
-                file_id="f1", question="who is it?",
+                file_id="f1", question="Send this image to OpenAI to inspect.",
             )
         self.assertEqual(
             json.loads(out).get("error"), "decrypt_failed",
@@ -221,7 +221,7 @@ class ReadImageWithVisionTests(unittest.TestCase):
         ):
             out = vit.read_image_with_vision(
                 vault_id="v1", key=_KEY,
-                file_id="f1", question="?",
+                file_id="f1", question="Send this image to OpenAI to inspect.",
             )
         payload = json.loads(out)
         self.assertEqual(payload.get("error"), "image_too_large")
@@ -236,7 +236,7 @@ class ReadImageWithVisionTests(unittest.TestCase):
         ), mock.patch.dict("os.environ", {"OPENAI_API_KEY": ""}):
             out = vit.read_image_with_vision(
                 vault_id="v1", key=_KEY,
-                file_id="f1", question="?",
+                file_id="f1", question="Send this image to OpenAI to inspect.",
             )
         self.assertEqual(json.loads(out).get("error"), "unavailable")
 
@@ -270,7 +270,7 @@ class ReadImageWithVisionTests(unittest.TestCase):
             out = vit.read_image_with_vision(
                 vault_id="v1", key=_KEY,
                 file_id="f1",
-                question="Is this Louis Iodato's ID?",
+                question="Send this image to OpenAI to inspect. Is this Louis Iodato's ID?",
             )
         payload = json.loads(out)
         self.assertIn("Louis Iodato", payload["analysis"])

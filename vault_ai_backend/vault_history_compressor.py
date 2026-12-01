@@ -188,7 +188,7 @@ def _strip_secrets(text: str) -> str:
         from extractor import redact_message
         out = redact_message(out)
     except Exception:
-        pass
+        return "[private text omitted]"
     return out
 
 
