@@ -31,6 +31,14 @@ def drain_video_transcription(
 
     if max_jobs <= 0:
         return _empty_report()
+    import vault_audio_transcription as at
+    from vault_ai_analysis_consent import trusted_cloud_analysis_consented
+    if (
+        at.uses_default_cloud_transcription_engine()
+        and not trusted_cloud_analysis_consented("media")
+    ):
+        # Extracted video audio uses the same OpenAI transcription engine.
+        return _empty_report()
 
     succeeded = 0
     failed = 0

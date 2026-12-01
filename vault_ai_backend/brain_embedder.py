@@ -33,6 +33,9 @@ async def embed_for_brain(
         return None
     if not text or not str(text).strip():
         return None
+    from vault_ai_analysis_consent import trusted_cloud_analysis_consented
+    if not trusted_cloud_analysis_consented("search"):
+        return None
     payload = str(text)[:MAX_INPUT_CHARS]
     try:
         resp = await openai_client.embeddings.create(

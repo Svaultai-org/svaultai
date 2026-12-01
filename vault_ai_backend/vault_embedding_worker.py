@@ -31,6 +31,14 @@ def drain_file_embedding(
 
     if max_jobs <= 0:
         return _empty_report()
+    from vault_ai_analysis_consent import trusted_cloud_analysis_consented
+    if (
+        ve.uses_default_cloud_embedding_engine()
+        and not trusted_cloud_analysis_consented("file")
+    ):
+        # The queued job has no durable, file-bound provider consent. Leave it
+        # pending; a future local engine or consent-aware job can process it.
+        return _empty_report()
 
     succeeded = 0
     failed = 0

@@ -101,6 +101,9 @@ def _inspect_one_png_with_vision(
 ) -> Optional[str]:
 
 
+    from vault_ai_analysis_consent import trusted_cloud_analysis_consented
+    if not trusted_cloud_analysis_consented("pdf", "file"):
+        return None
     if not png_bytes or not question:
         return None
     try:
@@ -163,8 +166,16 @@ def inspect_pdf_pages_with_vision(
     dpi: int = DEFAULT_RENDER_DPI,
     vision_callable: Optional[Any] = None,
 ) -> dict:
-
-
+    if vision_callable is None:
+        from vault_ai_analysis_consent import trusted_cloud_analysis_consented
+        if not trusted_cloud_analysis_consented("pdf", "file"):
+            return {
+                "pages_inspected": 0,
+                "total_pages": 0,
+                "budget_exceeded": False,
+                "page_results": [],
+                "error": "cloud_analysis_consent_required",
+            }
     if vision_callable is None:
         vision_callable = _inspect_one_png_with_vision
 

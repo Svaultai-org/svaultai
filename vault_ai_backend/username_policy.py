@@ -462,6 +462,9 @@ async def infer_policy_via_llm(
 ) -> Optional[dict]:
 
 
+    from vault_ai_analysis_consent import trusted_cloud_analysis_consented
+    if not trusted_cloud_analysis_consented("service"):
+        return None
     prompt = (
         "You are a research helper that returns ONLY a strict JSON object "
         "describing the username rules for a named online service.\n"

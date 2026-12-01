@@ -178,6 +178,14 @@ class ReadFileTextTests(unittest.TestCase):
 
 
 class ReadImageWithVisionTests(unittest.TestCase):
+    def setUp(self):
+        from vault_ai_analysis_consent import trusted_cloud_analysis_turn
+        self._consent = trusted_cloud_analysis_turn(
+            "Send this image to OpenAI to inspect."
+        )
+        self._consent.__enter__()
+        self.addCleanup(self._consent.__exit__, None, None, None)
+
     def test_rejects_non_image_file(self):
         row = _row(asset_type="document",
                    content_type="application/pdf")

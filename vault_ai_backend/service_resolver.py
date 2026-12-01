@@ -149,6 +149,9 @@ def _parse_llm_output(raw: Optional[str]) -> Optional[str]:
 def _llm_classify(service_name: str, locale: str) -> Optional[str]:
 
 
+    from vault_ai_analysis_consent import trusted_cloud_analysis_consented
+    if not trusted_cloud_analysis_consented("service"):
+        return None
     try:
                                                           
                                                               

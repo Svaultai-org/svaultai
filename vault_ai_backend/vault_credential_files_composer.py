@@ -321,9 +321,9 @@ async def compose_credential_files_answer(
 
     from vault_ai_analysis_consent import (
         cloud_analysis_instruction,
-        explicit_cloud_analysis_consent,
+        cloud_analysis_consent_target,
     )
-    if not explicit_cloud_analysis_consent(user_question):
+    if cloud_analysis_consent_target(user_question) != "search":
         files = facts.get("verified_credential_files") or []
         names = [
             str(f.get("file_name") or f.get("saved_name") or "")

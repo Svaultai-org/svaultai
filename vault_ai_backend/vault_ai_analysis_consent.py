@@ -8,29 +8,80 @@ to an OpenAI request without a separate instruction from the vault owner.
 from __future__ import annotations
 
 import re
+from contextlib import contextmanager
+from contextvars import ContextVar
+
+
+_TRUSTED_TURN_CONSENT: ContextVar[str | None] = ContextVar(
+    "svaultai_private_cloud_analysis_consent", default=None,
+)
 
 
 _COMMAND = re.compile(
     r"^send\s+(?:this|the|my|these)\s+"
-    r"(?:file|document|photo|image|video|recording|vault\s+content|"
-    r"vault\s+search\s+results|search\s+results|files)\s+"
-    r"to\s+openai\b(?:\s+(?:to\s+analy[sz]e|for\s+analysis|"
-    r"to\s+summari[sz]e|for\s+summari[sz]ation|to\s+inspect).*)?$",
-    re.IGNORECASE | re.DOTALL,
+    r"(?P<target>file|document|photo|photos|image|images|pdf\s+pages|"
+    r"video|recording|vault\s+content|"
+    r"vault\s+search\s+results|search\s+results|files|service)\s+"
+    r"to\s+openai\b(?:\s+(?:to\s+analy[sz]e(?:\s+(?:it|them))?|"
+    r"for\s+analysis|to\s+summari[sz]e(?:\s+(?:it|them))?|"
+    r"for\s+summari[sz]ation|to\s+inspect(?:\s+(?:it|them))?))?"
+    r"(?:\s*:\s*[^.\r\n\"“”]{1,180})?\.?$",
+    re.IGNORECASE,
 )
 
 
-def explicit_cloud_analysis_consent(user_message: str) -> bool:
-    """Only an affirmative command at the start of this turn opts in."""
+def cloud_analysis_consent_target(user_message: str) -> str | None:
+    """Parse a single affirmative command authored in this chat turn."""
     if not isinstance(user_message, str):
-        return False
+        return None
     message = user_message.strip()
     if len(message) > 500 or re.search(
         r"\b(?:not|never|don't|do\s+not|without)\b",
         message, re.IGNORECASE,
     ):
-        return False
-    return bool(_COMMAND.fullmatch(message))
+        return None
+    match = _COMMAND.fullmatch(message)
+    if match is None:
+        return None
+    target = " ".join(match.group("target").lower().split())
+    if target in {"photo", "photos", "image", "images"}:
+        return "image"
+    if target == "pdf pages":
+        return "pdf"
+    if target in {"file", "files", "document"}:
+        return "file"
+    if target in {"video", "recording"}:
+        return "media"
+    if target in {"vault search results", "search results"}:
+        return "search"
+    if target == "service":
+        return "service"
+    return "vault"
+
+
+def explicit_cloud_analysis_consent(user_message: str) -> bool:
+    return cloud_analysis_consent_target(user_message) is not None
+
+
+@contextmanager
+def trusted_cloud_analysis_turn(user_message: str):
+    """Set consent only from the authenticated user's current chat text.
+
+    Tool arguments and retrieved document text must never set this context.
+    ``asyncio.to_thread`` copies the context into the tool worker.
+    """
+    token = _TRUSTED_TURN_CONSENT.set(
+        cloud_analysis_consent_target(user_message),
+    )
+    try:
+        yield
+    finally:
+        _TRUSTED_TURN_CONSENT.reset(token)
+
+
+def trusted_cloud_analysis_consented(*targets: str) -> bool:
+    target = _TRUSTED_TURN_CONSENT.get()
+    return target is not None and (not targets or target in targets)
 
 
 def cloud_analysis_instruction(

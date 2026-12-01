@@ -156,6 +156,10 @@ def reset_embedding_engine() -> None:
     _EMBEDDING_ENGINE = None
 
 
+def uses_default_cloud_embedding_engine() -> bool:
+    return _EMBEDDING_ENGINE is None
+
+
 class EmbeddingError(Exception):
     pass
 
@@ -192,6 +196,9 @@ def generate_embedding(
 def _default_engine(text: str) -> list[float]:
 
 
+    from vault_ai_analysis_consent import trusted_cloud_analysis_consented
+    if not trusted_cloud_analysis_consented("file"):
+        raise EmbeddingError("cloud_analysis_consent_required")
     try:
         from openai import OpenAI                
     except Exception as exc:

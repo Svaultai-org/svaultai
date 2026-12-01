@@ -971,8 +971,8 @@ def read_image_with_vision(
     q = (question or "").strip()
     if not q:
         return _err("empty_question")
-    from vault_ai_analysis_consent import explicit_cloud_analysis_consent
-    if not explicit_cloud_analysis_consent(q):
+    from vault_ai_analysis_consent import trusted_cloud_analysis_consented
+    if not trusted_cloud_analysis_consented("image"):
         return _err(
             "cloud_analysis_consent_required",
             hint=(

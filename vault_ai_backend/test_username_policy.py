@@ -248,7 +248,11 @@ class LlmInferenceSecretsSafetyTests(unittest.TestCase):
             "user_id=descope_user_abc",
         ]
 
-        result = _run(infer_policy_via_llm(SERVICE, FakeOpenAI()))
+        from vault_ai_analysis_consent import trusted_cloud_analysis_turn
+        with trusted_cloud_analysis_turn(
+            "Send this service to OpenAI to analyze it."
+        ):
+            result = _run(infer_policy_via_llm(SERVICE, FakeOpenAI()))
         self.assertIsNotNone(result)
         messages = captured_prompt["messages"]
         joined = " ".join(m.get("content", "") for m in messages)

@@ -9268,6 +9268,7 @@ async def ai_stream(
     force_no_tools: bool = False,
     tool_routing_message: str = "",
     correlation_id: str = "",
+    original_user_message: str = "",
 ):
     tool_name: Optional[str] = None
     _search_attempted = False
@@ -9313,7 +9314,11 @@ async def ai_stream(
             )
 
                                                                   
-        _routing_message = tool_routing_message or last_user_message or ""
+        # Compound clauses can contain unredacted user text; the planner is
+        # a separate provider call, so never pass that raw routing string.
+        _routing_message = redact_message(
+            tool_routing_message or last_user_message or ""
+        )
         if force_no_tools:
             _planner = None
         else:
@@ -9586,7 +9591,7 @@ async def ai_stream(
 
                                                                     
         from vault_provider_tool_boundary import (
-            offered_tool_names, tool_result_stays_local,
+            offered_tool_names, should_keep_tool_result_local,
         )
         if tool_name and tool_args_buffer and (
             _skip_tools or tool_name not in offered_tool_names(allowed_tools)
@@ -9623,10 +9628,12 @@ async def ai_stream(
                 )
             _tool_exception_class = ""
             try:
-                result = await handle_tool_call(
-                    tool_name, args, vault_id, key,
-                    token_id=token_id,
-                )
+                from vault_ai_analysis_consent import trusted_cloud_analysis_turn
+                with trusted_cloud_analysis_turn(original_user_message):
+                    result = await handle_tool_call(
+                        tool_name, args, vault_id, key,
+                        token_id=token_id,
+                    )
             except Exception as _exc:
                 _tool_exception_class = type(_exc).__name__
                 logger.exception(
@@ -9673,9 +9680,12 @@ async def ai_stream(
 
                                                                         
             _envelope_shipped = False
-            if tool_result_stays_local(tool_name):
+            if should_keep_tool_result_local(
+                tool_name, original_user_message,
+            ):
                 # The reply is encrypted by the SSE wrapper for the unlocked
-                # client. Do not put decrypted credentials into an AI followup.
+                # client. Without this turn's own explicit consent, keep all
+                # decrypted tool results out of the provider followup.
                 _local_result = (
                     result if isinstance(result, str) else json.dumps(result)
                 )
@@ -14889,6 +14899,7 @@ async def chat_endpoint(
                         force_no_tools=force_no_tools,
                         tool_routing_message=_tool_routing_message,
                         correlation_id=str(_chat_request_id or ""),
+                        original_user_message=decrypted_message or "",
                     ):
                         chunk_str = chunk.decode("utf-8")
                         encrypted_chunk = encrypt_message(chunk_str, key)

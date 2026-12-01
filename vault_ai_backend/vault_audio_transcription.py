@@ -79,6 +79,10 @@ def reset_audio_transcription_engine() -> None:
     _TRANSCRIBE_ENGINE = _default_engine if AUDIO_AVAILABLE else None
 
 
+def uses_default_cloud_transcription_engine() -> bool:
+    return _TRANSCRIBE_ENGINE is _default_engine
+
+
 def _default_engine(
     audio_bytes: bytes,
     mime: Optional[str],
@@ -86,6 +90,9 @@ def _default_engine(
 ) -> str:
 
 
+    from vault_ai_analysis_consent import trusted_cloud_analysis_consented
+    if not trusted_cloud_analysis_consented("media"):
+        raise AudioTranscriptionError("cloud_analysis_consent_required")
     try:
         from openai import OpenAI                
     except Exception as exc:

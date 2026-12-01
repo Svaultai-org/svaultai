@@ -13,10 +13,15 @@ from brain_embedder import (
     EMBED_DIM,
     MAX_INPUT_CHARS,
 )
+from vault_ai_analysis_consent import trusted_cloud_analysis_turn
 
 
 def _run(coro):
-    return asyncio.new_event_loop().run_until_complete(coro)
+    # Positive embedding tests exercise the explicitly authorized path.
+    with trusted_cloud_analysis_turn(
+        "Send these search results to OpenAI to summarize them."
+    ):
+        return asyncio.new_event_loop().run_until_complete(coro)
 
 
 class _StubResponse:

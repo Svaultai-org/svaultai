@@ -80,6 +80,12 @@ async def embed_text(openai_client, text: str) -> Optional[list[float]]:
 
     if not is_enabled() or not text:
         return None
+    # Upload, rename, and saved-item routes can enqueue this without any
+    # instruction to share their metadata with OpenAI. A chat-turn opt-in is
+    # the only current authorization; otherwise lexical search remains usable.
+    from vault_ai_analysis_consent import trusted_cloud_analysis_consented
+    if not trusted_cloud_analysis_consented("search"):
+        return None
     trimmed = text[:MAX_INPUT_CHARS]
     resp = await openai_client.embeddings.create(model=EMBED_MODEL, input=trimmed)
     return list(resp.data[0].embedding)

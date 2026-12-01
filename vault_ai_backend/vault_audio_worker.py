@@ -31,6 +31,13 @@ def drain_audio_transcription(
 
     if max_jobs <= 0:
         return _empty_report()
+    from vault_ai_analysis_consent import trusted_cloud_analysis_consented
+    if (
+        at.uses_default_cloud_transcription_engine()
+        and not trusted_cloud_analysis_consented("media")
+    ):
+        # A queued audio job has no authorization to send bytes to OpenAI.
+        return _empty_report()
 
     succeeded = 0
     failed = 0
