@@ -17,7 +17,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, ConfigDict, Field
 from psycopg2.extras import RealDictCursor
 
-from auth_local import SessionPrincipal
+from auth_local import PIN_FREE_MEMORY_OFFER, SessionPrincipal
 from device_gate import verify_trusted_device
 from legacy_source_snapshot import MEMORY_SOURCE_FIELDS, source_snapshot
 from routes.auth_zk_routes import consume_recent_zk_proof_on_cursor
@@ -329,7 +329,8 @@ def list_active_legacy_memory_copies(
                       m.memory_lookup_hash,c.source_snapshot,
                       c.memory_record_id AS copy_record_id,
                       c.memory_type AS copy_type,
-                      c.payload_ciphertext AS copy_ciphertext
+                      c.payload_ciphertext AS copy_ciphertext,
+                      c.owner_verified_edit,c.owner_verified_stage
                  FROM vault_ai_memory m
                  LEFT JOIN memory_v2_prepared_copies c
                    ON c.legacy_memory_id=m.id AND c.vault_id=m.vault_id
@@ -346,8 +347,15 @@ def list_active_legacy_memory_copies(
         next_after_memory_id = rows[-1]["id"] if rows else after_memory_id
         copies = []
         unavailable = 0
+        signed_memory = bool(
+            principal.get("pin_free_read_offers", 0) & PIN_FREE_MEMORY_OFFER
+        )
         for row in rows:
-            if row["copy_ciphertext"] is None:
+            copy = row["copy_ciphertext"]
+            if (copy is None or len(copy) < 29 or bytes(copy)[0] != 1 or
+                    (signed_memory and not (
+                        row["owner_verified_edit"] or row["owner_verified_stage"]
+                    ))):
                 unavailable += 1
                 continue
             snapshot = source_snapshot(

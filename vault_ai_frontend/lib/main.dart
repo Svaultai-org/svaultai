@@ -894,6 +894,24 @@ const bool kEnableLegacyMemoryV2ActiveMutation = bool.fromEnvironment(
   defaultValue: false,
 ) && kEnableLegacyMemoryV2ActiveRead;
 
+// Confirm an owner-decrypted, exact-readback Memory copy only after the
+// active V2 reader and editor are present. Confirmation fences older-client
+// edits to that one row while preserving the original ciphertext for reads.
+// The backend has a matching, separate confirmation switch.
+const bool kEnableLegacyMemoryV2StageConfirm = bool.fromEnvironment(
+  'VAULTAI_ENABLE_LEGACY_MEMORY_V2_STAGE_CONFIRM',
+  defaultValue: false,
+) &&
+    kEnableLegacyMemoryV2Preparation &&
+    kEnableLegacyMemoryV2ActiveMutation;
+
+// Let an owner prepare missing older Memory copies when they open Memory.
+// This is separate from the signed offer and never runs automatically.
+const bool kEnableLegacyMemoryV2OnDemandAccess = bool.fromEnvironment(
+  'VAULTAI_ENABLE_LEGACY_MEMORY_V2_ON_DEMAND_ACCESS',
+  defaultValue: false,
+) && kSignedMemoryClientEnabled && kEnableLegacyMemoryV2ActiveRead &&
+    kEnableLegacyMemoryV2StageConfirm;
 // Temporary, opt-in browser-only trace for the stage-only rollout. The
 // formatter accepts an enum, never a PIN, identifier, key, token or error.
 const bool kEnableLegacyStageDiagnostics = bool.fromEnvironment(
@@ -5585,6 +5603,9 @@ Future<Map<String, dynamic>> _zkHttpPost(
     if (kEnableLegacyMemoryV2ActiveMutation) {
       headers['X-SVaultAI-Memory-Active-Copy'] = '1';
     }
+    if (kEnableLegacyMemoryV2OnDemandAccess) {
+      headers['X-SVaultAI-Memory-On-Demand'] = '1';
+    }
   }
   if (path == '/auth/zk-login-finalize' ||
       path == '/auth/zk-register-finalize') {
@@ -5829,6 +5850,66 @@ Future<({
   } catch (_) {
     action.close();
     rethrow;
+  }
+}
+
+Future<void> _prepareOlderMemoriesOnDemand({
+  required AppState app,
+  required BuildContext promptContext,
+}) async {
+  if (!kEnableLegacyMemoryV2OnDemandAccess) {
+    throw StateError('Older Memory access is unavailable');
+  }
+  final pinLease = RenewableLegacyStagePinLease(promptPin: () {
+    if (!promptContext.mounted) throw StateError('Memory screen closed');
+    return _promptForActionPin(promptContext, 'Open older memories');
+  });
+  try {
+    final source = await createLocalLegacyPasswordSourceForActiveVault(
+      app,
+      promptPin: pinLease.requireOrPrompt,
+      requireProofLeaseActive: pinLease.requireActive,
+    );
+    try {
+      final token = app.sessionToken;
+      if (token == null || !source.stillCurrent()) {
+        throw StateError('Vault session changed');
+      }
+      await memory_prep.LegacyMemoryV2Preparation(
+        export: source.export,
+        codec: source.codec,
+        mvk: source.codec.mvk,
+        proofProvider: source.proof,
+        accessIsCurrent: source.stillCurrent,
+        confirmAfterReadback: true,
+        post: (path, body) async {
+          if (!RegExp(
+                  r'^/vault/memory/legacy-copy/[1-9][0-9]*/(stage|confirm)$')
+              .hasMatch(path)) {
+            throw StateError('Unsupported older Memory action');
+          }
+          if (!source.stillCurrent()) throw StateError('Vault session changed');
+          assertPrivateOnlyPinFreeBody(body);
+          final reply = await _zkHttpPost(path, body, bearerToken: token);
+          if (!source.stillCurrent()) throw StateError('Vault session changed');
+          return reply;
+        },
+        get: (path) async {
+          if (!RegExp(r'^/vault/memory/legacy-copy/[1-9][0-9]*/readback$')
+              .hasMatch(path)) {
+            throw StateError('Unsupported older Memory readback');
+          }
+          if (!source.stillCurrent()) throw StateError('Vault session changed');
+          final reply = await _zkHttpGet(path, bearerToken: token);
+          if (!source.stillCurrent()) throw StateError('Vault session changed');
+          return reply;
+        },
+      ).prepare(maxRecords: 5000);
+    } finally {
+      source.close();
+    }
+  } finally {
+    pinLease.clear();
   }
 }
 
@@ -23736,6 +23817,12 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
       vaultName: vaultName,
       isMobile: isMobile,
       pinProvider: _VaultCrypto.currentPinOrThrow,
+      prepareOlderMemories: kEnableLegacyMemoryV2OnDemandAccess
+          ? () => _prepareOlderMemoriesOnDemand(
+                app: app,
+                promptContext: context,
+              )
+          : null,
       editPreparedLegacyMemory: kEnableLegacyMemoryV2ActiveMutation
           ? (current, updated) => _mutatePreparedLegacyMemory(
                 app: app,

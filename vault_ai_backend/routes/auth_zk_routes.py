@@ -1104,7 +1104,10 @@ def _beneficiary_v2_offer_ready(conn, vault_id: str) -> bool:
 def _signed_memory_negotiation(request: Request, *, signed_reads: bool) -> bool:
     """An explicit client signal is required before old Memory calls are fenced."""
     header = request.headers.get("x-svaultai-pin-free-memory", "")
+    on_demand = request.headers.get("x-svaultai-memory-on-demand", "")
     if header not in ("", "1"):
+        raise HTTPException(status_code=400, detail="invalid_memory_capability")
+    if on_demand not in ("", "1") or (on_demand == "1" and header != "1"):
         raise HTTPException(status_code=400, detail="invalid_memory_capability")
     if header != "1":
         return False
@@ -1115,17 +1118,37 @@ def _signed_memory_negotiation(request: Request, *, signed_reads: bool) -> bool:
             os.getenv("VAULTAI_SIGNED_MEMORY_OFFER_ENABLED", "false")
             .strip().lower() != "true"):
         raise HTTPException(status_code=409, detail="signed_memory_unavailable")
+    if on_demand == "1" and not _memory_on_demand_ready():
+        raise HTTPException(status_code=409, detail="memory_on_demand_unavailable")
     return True
+
+
+def _memory_on_demand_ready() -> bool:
+    """All server-side pieces needed for owner-only local Memory preparation."""
+    required = (
+        "VAULTAI_ZK_LEGACY_MEMORY_ON_DEMAND_ENABLED",
+        "VAULTAI_ZK_LEGACY_MEMORY_COPY_ENABLED",
+        "VAULTAI_ZK_LEGACY_MEMORY_ACTIVE_ENABLED",
+        "VAULTAI_ZK_LEGACY_MEMORY_STAGE_CONFIRM_ENABLED",
+        "VAULTAI_ZK_LEGACY_EXPORT_ENABLED",
+    )
+    return all(os.getenv(name, "false").strip().lower() == "true"
+               for name in required)
 
 
 def _memory_v2_offer_ready(
     conn, vault_id: str, *, allow_prepared: bool = False,
+    allow_on_demand: bool = False,
 ) -> bool:
-    """Offer only if every active Memory row has a private readable copy.
+    """Offer exact copies, or owner-initiated recovery under every guard.
 
-    Older PIN-derived encrypted rows lack a client-owned record id. They
-    cannot be opened with the V2 Memory key and must retain legacy access.
+    Older PIN-derived rows cannot be opened by the V2 key. A missing copy is
+    tolerated only when this client explicitly supports local preparation and
+    every server route needed for proof-bound staging/confirmation is enabled.
     """
+    can_prepare_missing = allow_prepared and allow_on_demand and (
+        _memory_on_demand_ready()
+    )
     if (allow_prepared and
             os.getenv("VAULTAI_ZK_LEGACY_MEMORY_COPY_ENABLED", "false")
             .strip().lower() == "true" and
@@ -1159,15 +1182,21 @@ def _memory_v2_offer_ready(
                     return False
                 continue
             copy_ct = row["copy_ciphertext"]
+            owner_verified = bool(row["owner_verified_edit"] or
+                                  row["owner_verified_stage"])
             if (copy_ct is None or len(copy_ct) < 29 or
                     bytes(copy_ct)[0] != 1 or
-                    not (row["owner_verified_edit"] or row["owner_verified_stage"]) or
+                    not owner_verified or
                     row["copy_type"] != row["memory_type"] or
                     row["copy_record_id"] != f"memory-migrated-{row['id']}" or
                     row["source_snapshot"] != source_snapshot(
                         "memory", row, vault_id=vault_id, record_id=row["id"]
                     )):
-                return False
+                # Stage deliberately protects owner-confirmed copies from
+                # replacement. Do not offer a recovery path that cannot fix
+                # an already-confirmed copy with changed source/bytes.
+                if not can_prepare_missing or owner_verified:
+                    return False
         return True
     cur = conn.cursor()
     cur.execute(
@@ -1590,6 +1619,9 @@ def _zk_login_finalize_sync(
                         conn, str(vault_row["vault_id"]),
                         allow_prepared=(
                             request.headers.get("x-svaultai-memory-active-copy") == "1"
+                        ),
+                        allow_on_demand=(
+                            request.headers.get("x-svaultai-memory-on-demand") == "1"
                         ),
                     )
             except Exception:

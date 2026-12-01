@@ -7,6 +7,7 @@ import 'package:vault_ai_frontend/ui/dashboards/memory_page.dart';
 class _PreparedMemoryClient extends VaultAIClient {
   _PreparedMemoryClient() : super(baseUrl: 'https://synthetic.invalid');
 
+  int unavailableCount = 0;
   final rows = <Map<String, dynamic>>[{
     'id': 'memory-migrated-42',
     'legacy_memory_id': 42,
@@ -21,7 +22,11 @@ class _PreparedMemoryClient extends VaultAIClient {
   Future<Map<String, dynamic>> listZkMemories({
     required String authToken,
     int limit = 200,
-  }) async => {'items': rows, 'counts': {'note': rows.length}};
+  }) async => {
+    'items': rows,
+    'counts': {'note': rows.length},
+    'unavailable_count': unavailableCount,
+  };
 
   @override
   Future<void> upsertZkMemory({
@@ -38,6 +43,49 @@ class _PreparedMemoryClient extends VaultAIClient {
 }
 
 void main() {
+  testWidgets('older Memory recovery is owner initiated and refreshes rows',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(900, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final client = _PreparedMemoryClient()
+      ..rows.clear()
+      ..unavailableCount = 1;
+    var prepared = 0;
+    await tester.pumpWidget(MaterialApp(
+      locale: const Locale('en'),
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
+      home: Scaffold(body: MemoryPage(
+        client: client,
+        authToken: 'synthetic-token',
+        vaultName: 'synthetic-vault',
+        isMobile: false,
+        prepareOlderMemories: () async {
+          prepared++;
+          client.unavailableCount = 0;
+          client.rows.add({
+            'id': 'memory-migrated-42',
+            'legacy_memory_id': 42,
+            'source_snapshot': List<String>.filled(43, 'S').join(),
+            'title': 'Recovered synthetic memory',
+            'value': 'Synthetic only',
+            'memory_type': 'note',
+            'updated_at': '2026-11-09T00:00:00Z',
+          });
+        },
+      )),
+    ));
+    await tester.pumpAndSettle();
+    expect(prepared, 0);
+    expect(find.byKey(const Key('memory_open_older')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('memory_open_older')));
+    await tester.pumpAndSettle();
+    expect(prepared, 1);
+    expect(find.text('Recovered synthetic memory'), findsWidgets);
+    expect(find.byKey(const Key('memory_open_older')), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('prepared Memory edit and delete use owner callbacks',
       (tester) async {
     await tester.binding.setSurfaceSize(const Size(900, 900));

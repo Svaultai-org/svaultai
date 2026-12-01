@@ -3,6 +3,8 @@ import 'package:flutter/services.dart';
 import '../../api_client.dart';
 import '../../l10n/app_localizations.dart';
 import '../../services/memory_title_identity.dart';
+import '../../services/ephemeral_legacy_file_action.dart'
+    show LegacyFileActionCancelled;
 import '../motion.dart';
 import '../primitives.dart';
 import '../tokens.dart';
@@ -477,6 +479,7 @@ class MemoryPage extends StatefulWidget {
   final void Function(String prompt)? onAskVaultAI;
   final void Function(Map<String, dynamic> row, String prompt)? onOpenMemory;
   final Future<String> Function()? pinProvider;
+  final Future<void> Function()? prepareOlderMemories;
   final Future<void> Function(
       Map<String, dynamic> current, Map<String, dynamic> updated)?
       editPreparedLegacyMemory;
@@ -492,6 +495,7 @@ class MemoryPage extends StatefulWidget {
     this.onAskVaultAI,
     this.onOpenMemory,
     this.pinProvider,
+    this.prepareOlderMemories,
     this.editPreparedLegacyMemory,
     this.deletePreparedLegacyMemory,
   });
@@ -507,6 +511,7 @@ class _MemoryPageState extends State<MemoryPage> {
   String? _error;
   String? _typeFilter;
   int _unavailableMemoryCount = 0;
+  bool _preparingOlderMemories = false;
   final TextEditingController _searchCtrl = TextEditingController();
   String _searchQuery = '';
   final Set<String> _revealedMemoryIds = <String>{};
@@ -638,10 +643,32 @@ class _MemoryPageState extends State<MemoryPage> {
     final raw = _items ?? const <Map<String, dynamic>>[];
     if (raw.isEmpty) {
       if (_unavailableMemoryCount > 0) {
-        return DashboardError(
-          message: 'Your saved memories could not be opened. Unlock again or '
-              'try refreshing. Nothing was deleted.',
-          onRetry: _load,
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            DashboardError(
+              message: widget.prepareOlderMemories != null
+                  ? 'Your older memories need to be opened on this device. '
+                      'Nothing was deleted.'
+                  : 'Your saved memories could not be opened. Unlock again '
+                      'or try refreshing. Nothing was deleted.',
+              onRetry: _load,
+            ),
+            if (widget.prepareOlderMemories != null) ...[
+              const SizedBox(height: VaultSpacing.md),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: FilledButton.icon(
+                  key: const Key('memory_open_older'),
+                  onPressed: _preparingOlderMemories
+                      ? null : _openOlderMemories,
+                  icon: const Icon(Icons.lock_open_outlined),
+                  label: Text(_preparingOlderMemories
+                      ? 'Opening older memories…' : 'Open older memories'),
+                ),
+              ),
+            ],
+          ],
         );
       }
       return DashboardEmpty(
@@ -661,9 +688,25 @@ class _MemoryPageState extends State<MemoryPage> {
         if (_unavailableMemoryCount > 0)
           Padding(
             padding: const EdgeInsets.only(bottom: VaultSpacing.md),
-            child: const Text(
-              'Some saved memories could not be opened. Your other memories '
-              'are still available. Nothing was deleted.',
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Some saved memories could not be opened. Your other '
+                  'memories are still available. Nothing was deleted.',
+                ),
+                if (widget.prepareOlderMemories != null) ...[
+                  const SizedBox(height: VaultSpacing.sm),
+                  FilledButton.icon(
+                    key: const Key('memory_open_older'),
+                    onPressed: _preparingOlderMemories
+                        ? null : _openOlderMemories,
+                    icon: const Icon(Icons.lock_open_outlined),
+                    label: Text(_preparingOlderMemories
+                        ? 'Opening older memories…' : 'Open older memories'),
+                  ),
+                ],
+              ],
             ),
           ),
         _FilterControls(
@@ -715,6 +758,24 @@ class _MemoryPageState extends State<MemoryPage> {
     );
     if (data == null) return;
     await _persistMemoryDialog(row: row, data: data);
+  }
+
+  Future<void> _openOlderMemories() async {
+    final prepare = widget.prepareOlderMemories;
+    if (prepare == null || _preparingOlderMemories) return;
+    setState(() => _preparingOlderMemories = true);
+    try {
+      await prepare();
+      if (mounted) await _load();
+    } on LegacyFileActionCancelled {
+      // Closing the local PIN prompt leaves the original Memory rows intact.
+    } catch (_) {
+      if (mounted) {
+        _showSnack('Could not open older memories. Nothing was deleted.');
+      }
+    } finally {
+      if (mounted) setState(() => _preparingOlderMemories = false);
+    }
   }
 
   Future<void> _persistMemoryDialog({

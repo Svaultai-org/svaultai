@@ -6237,6 +6237,8 @@ class VaultAIClient {
       'counts': counts,
       'engine': 'ciphertext',
       'unavailable_count': unavailableCount,
+      'complete_inventory': kEnableLegacyMemoryV2ActiveRead &&
+          limit <= 0 && unavailableCount == 0,
       if (inventoryGeneration != null) 'generation': inventoryGeneration,
     };
   }

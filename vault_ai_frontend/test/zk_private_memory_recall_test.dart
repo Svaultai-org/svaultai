@@ -82,13 +82,27 @@ void main() {
         httpClient: MockClient((request) async {
           requests++;
           expect(request.method, 'GET');
-          expect(request.url.path, '/vault/ciphertext/vault-ai-memory');
-          expect(request.url.query, isEmpty);
           expect(request.body, isEmpty);
           expect(request.headers['authorization'], 'Bearer $_token');
           expect(request.headers['x-device-id'], 'synthetic-memory-device');
           expect(request.url.toString(), isNot(contains(_secret)));
           expect(request.url.toString().toLowerCase(), isNot(contains('pin')));
+          if (kEnableLegacyMemoryV2ActiveRead &&
+              request.url.path == '/vault/memory/legacy-copy/generation') {
+            return http.Response('{"generation":"0"}', 200);
+          }
+          if (kEnableLegacyMemoryV2ActiveRead &&
+              request.url.path == '/vault/memory/legacy-copy/list') {
+            expect(request.url.queryParameters['after_memory_id'], '0');
+            return http.Response(jsonEncode(<String, dynamic>{
+              'copies': <Object>[],
+              'unavailable_count': 0,
+              'has_more': false,
+              'next_after_memory_id': 0,
+            }), 200);
+          }
+          expect(request.url.path, '/vault/ciphertext/vault-ai-memory');
+          expect(request.url.query, isEmpty);
           return http.Response(jsonEncode([ready]), 200);
         }),
       );
@@ -97,7 +111,7 @@ void main() {
         readMemories: () => client.listZkMemories(authToken: _token, limit: 0),
         accessIsCurrent: () => true,
       );
-      expect(requests, 1);
+      expect(requests, kEnableLegacyMemoryV2ActiveRead ? 4 : 1);
       expect(reply, contains(_secret));
       expect(reply, contains('Project Atlas launch date'));
     },
@@ -126,6 +140,21 @@ void main() {
       );
     },
   );
+
+  test('complete private inventory can report a missing Memory plainly',
+      () async {
+    final reply = await tryZkPrivateMemoryRecall(
+      prompt: 'What do you remember about Project Atlas?',
+      readMemories: () async => <String, dynamic>{
+        'engine': 'ciphertext',
+        'items': <Map<String, dynamic>>[],
+        'unavailable_count': 0,
+        'complete_inventory': true,
+      },
+      accessIsCurrent: () => true,
+    );
+    expect(reply, 'I could not find a match in your private memories.');
+  });
 
   test('unrelated question makes no memory request', () async {
     var reads = 0;
@@ -183,6 +212,25 @@ void main() {
     );
     expect(reply, contains('could not be opened'));
     expect(reply, isNot(contains('No saved memory')));
+  });
+
+  test('owned vault question with missing old Memory stays local', () async {
+    var reads = 0;
+    final reply = await tryZkPrivateMemoryRecall(
+      prompt: 'What is my Project Atlas launch date?',
+      readMemories: () async {
+        reads++;
+        return <String, dynamic>{
+          'engine': 'ciphertext',
+          'items': <Map<String, dynamic>>[],
+          'unavailable_count': 1,
+          'complete_inventory': false,
+        };
+      },
+      accessIsCurrent: () => true,
+    );
+    expect(reads, 1);
+    expect(reply, contains('Some private memories could not be opened'));
   });
 
   test('vault switch during read drops the result', () async {

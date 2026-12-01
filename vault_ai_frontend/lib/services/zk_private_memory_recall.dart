@@ -84,12 +84,18 @@ Future<String?> tryZkPrivateMemoryRecall({
     return 'Several private memories match "${command.query}". '
         'Open Memory and select the exact one.';
   }
+  final unavailable = (result['unavailable_count'] as num?)?.toInt() ?? 0;
+  // An ownership cue can be less explicit than the word "memory". If rows
+  // are missing, keep that vault-content question local instead of allowing
+  // the general AI bridge to infer an answer from an incomplete inventory.
+  if (unavailable > 0) {
+    return 'I could not match that memory. Some private memories could not be '
+        'opened; open Memory and try again.';
+  }
   final explicit = command.explicitKind || _explicitRecallCue.hasMatch(prompt);
   if (!explicit) return null;
-  final unavailable = (result['unavailable_count'] as num?)?.toInt() ?? 0;
-  return unavailable > 0
-      ? 'I could not match that memory. Some private memories could not be opened; '
-          'unlock again or refresh Memory and try again.'
-      : 'I could not find a match in the private memories available here. '
-          'Older memories may still need a private upgrade.';
+  return result['complete_inventory'] == true
+          ? 'I could not find a match in your private memories.'
+          : 'I could not find a match in the private memories available here. '
+              'Older memories may still need a private upgrade.';
 }
