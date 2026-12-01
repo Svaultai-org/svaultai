@@ -1101,6 +1101,35 @@ Future<String> _zkActionProof(
   return proof.token;
 }
 
+/// Ask for a fresh OPAQUE action proof without sending the entered PIN to the
+/// server. Device-management callers must bind the proof to the vault/session
+/// that was visible before the dialog opened.
+Future<String?> requestZkDeviceActionProof(
+  BuildContext context,
+  AppState app,
+  String token,
+  String title,
+) async {
+  final vaultId = app.vaultId;
+  final handle = app.vaultHandle;
+  if (vaultId == null || handle == null || handle.isEmpty ||
+      app.sessionToken != token) {
+    throw StateError('Vault verification is unavailable. Sign in again.');
+  }
+  final pin = await _promptForActionPin(context, title);
+  if (pin == null) return null;
+  if (!context.mounted || app.sessionToken != token ||
+      app.vaultId != vaultId || app.vaultHandle != handle) {
+    throw StateError('Vault access changed during verification.');
+  }
+  final proof = await _zkActionProof(app, token, pin);
+  if (!context.mounted || app.sessionToken != token ||
+      app.vaultId != vaultId || app.vaultHandle != handle || proof.isEmpty) {
+    throw StateError('Vault access changed during verification.');
+  }
+  return proof;
+}
+
 bool _privateBeneficiarySession(AppState app, String token) =>
     app.vaultHandle?.isNotEmpty == true &&
     (kPrivateOnlyUnlockEnabled ||

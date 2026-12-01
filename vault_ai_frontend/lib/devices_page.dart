@@ -6,11 +6,25 @@ import 'package:provider/provider.dart';
 
 import 'api_client.dart';
 import 'l10n/app_localizations.dart';
-import 'main.dart' show AppState, backendBaseUrl;
+import 'main.dart'
+    show AppState, backendBaseUrl, requestZkDeviceActionProof;
 
+typedef DeviceActionProofRequester = Future<String?> Function(
+  BuildContext context,
+  AppState app,
+  String token,
+  String title,
+);
 
 class DevicesPage extends StatefulWidget {
-  const DevicesPage({super.key});
+  const DevicesPage({
+    super.key,
+    this.client,
+    this.proofRequester = requestZkDeviceActionProof,
+  });
+
+  final VaultAIClient? client;
+  final DeviceActionProofRequester proofRequester;
 
   @override
   State<DevicesPage> createState() => _DevicesPageState();
@@ -27,7 +41,7 @@ class _DevicesPageState extends State<DevicesPage> {
   @override
   void initState() {
     super.initState();
-    _client = VaultAIClient(baseUrl: backendBaseUrl);
+    _client = widget.client ?? VaultAIClient(baseUrl: backendBaseUrl);
     _refresh();
     _refreshTimer = Timer.periodic(const Duration(seconds: 30), (_) => _refresh());
   }
@@ -39,11 +53,13 @@ class _DevicesPageState extends State<DevicesPage> {
   }
 
   Future<void> _refresh() async {
-    final token = context.read<AppState>().sessionToken;
+    final app = context.read<AppState>();
+    final token = app.sessionToken;
+    final vaultId = app.vaultId;
     if (token == null) return;
     try {
       final me = await _client.listDevices(authToken: token);
-      if (!mounted) return;
+      if (!mounted || app.sessionToken != token || app.vaultId != vaultId) return;
       setState(() {
         _devices = List<Map<String, dynamic>>.from(
           (me['devices'] as List? ?? <dynamic>[])
@@ -54,7 +70,7 @@ class _DevicesPageState extends State<DevicesPage> {
         _error = null;
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || app.sessionToken != token || app.vaultId != vaultId) return;
       setState(() {
         _loading = false;
         _error = 'Could not load devices: $e';
@@ -63,18 +79,26 @@ class _DevicesPageState extends State<DevicesPage> {
   }
 
   Future<void> _approve(String deviceId) async {
-    final token = context.read<AppState>().sessionToken;
+    final app = context.read<AppState>();
+    final token = app.sessionToken;
+    final vaultId = app.vaultId;
+    final handle = app.vaultHandle;
     if (token == null) return;
-    
-    
-    final messenger = ScaffoldMessenger.of(context);
     setState(() => _pendingActionDeviceId = deviceId);
     try {
+      final proof = await widget.proofRequester(
+        context, app, token, 'Verify PIN to approve device',
+      );
+      if (proof == null) return;
+      if (proof.isEmpty) throw StateError('Vault verification failed.');
+      if (!mounted || !_sameVaultSession(app, token, vaultId, handle)) return;
       await _client.approveDevice(
         authToken: token,
         deviceId: deviceId,
+        zkProofToken: proof,
       );
-      messenger.showSnackBar(
+      if (!mounted || !_sameVaultSession(app, token, vaultId, handle)) return;
+      ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
             AppLocalizations.of(context).snackDeviceApproved,
@@ -83,7 +107,8 @@ class _DevicesPageState extends State<DevicesPage> {
       );
       await _refresh();
     } catch (e) {
-      messenger.showSnackBar(
+      if (!mounted || !_sameVaultSession(app, token, vaultId, handle)) return;
+      ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('Approve failed: $e')),
       );
     } finally {
@@ -92,6 +117,11 @@ class _DevicesPageState extends State<DevicesPage> {
   }
 
   Future<void> _confirmRevoke(Map<String, dynamic> device) async {
+    final app = context.read<AppState>();
+    final token = app.sessionToken;
+    final vaultId = app.vaultId;
+    final handle = app.vaultHandle;
+    if (token == null) return;
     final isCurrent = device['is_current'] == true;
     final label = (device['label'] ?? device['user_agent_brand'] ??
                    'this device').toString();
@@ -120,21 +150,40 @@ class _DevicesPageState extends State<DevicesPage> {
         ],
       ),
     );
-    if (confirmed != true) return;
+    if (confirmed != true || !mounted ||
+        !_sameVaultSession(app, token, vaultId, handle)) {
+      return;
+    }
     await _revoke(device['device_id'].toString(), isCurrent: isCurrent);
   }
+
+  bool _sameVaultSession(
+    AppState app, String token, String? vaultId, String? handle,
+  ) =>
+      app.sessionToken == token &&
+      app.vaultId == vaultId &&
+      app.vaultHandle == handle;
 
   Future<void> _revoke(String deviceId, {required bool isCurrent}) async {
     final app = context.read<AppState>();
     final token = app.sessionToken;
+    final vaultId = app.vaultId;
+    final handle = app.vaultHandle;
     if (token == null) return;
     setState(() => _pendingActionDeviceId = deviceId);
     try {
+      final proof = await widget.proofRequester(
+        context, app, token, 'Verify PIN to revoke device',
+      );
+      if (proof == null) return;
+      if (proof.isEmpty) throw StateError('Vault verification failed.');
+      if (!mounted || !_sameVaultSession(app, token, vaultId, handle)) return;
       final result = await _client.revokeDevice(
         authToken: token,
         deviceId: deviceId,
+        zkProofToken: proof,
       );
-      if (!mounted) return;
+      if (!mounted || !_sameVaultSession(app, token, vaultId, handle)) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
@@ -153,7 +202,7 @@ class _DevicesPageState extends State<DevicesPage> {
       }
       await _refresh();
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || !_sameVaultSession(app, token, vaultId, handle)) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('Revoke failed: $e')),
       );
@@ -172,7 +221,7 @@ class _DevicesPageState extends State<DevicesPage> {
     final isCurrent = d['is_current'] == true;
     final lastSeen = d['last_seen_at']?.toString();
     final cooldown = d['cooldown_until']?.toString();
-    final busy = _pendingActionDeviceId == deviceId;
+    final busy = _pendingActionDeviceId != null;
 
     Color statusColor;
     switch (status) {
