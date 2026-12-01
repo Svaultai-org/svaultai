@@ -124,9 +124,17 @@ def _source_blockers(cur, vault_id: str) -> list[str]:
         ("legacy_memories", """
             SELECT EXISTS(SELECT 1 FROM vault_ai_memory
              WHERE vault_id=%s AND superseded_at IS NULL AND
-               CASE WHEN payload_ciphertext IS NULL OR
+               (CASE WHEN payload_ciphertext IS NULL OR
                     OCTET_LENGTH(payload_ciphertext)<29 THEN TRUE
-                    ELSE GET_BYTE(payload_ciphertext,0)<>1 END) AS blocked
+                    ELSE GET_BYTE(payload_ciphertext,0)<>1 END OR
+                memory_record_id IS NULL OR memory_record_id='' OR
+                LENGTH(memory_record_id)>128 OR
+                memory_lookup_hash IS NULL OR
+                OCTET_LENGTH(memory_lookup_hash)<>32 OR
+                memory_key IS NOT NULL OR memory_value IS NOT NULL OR
+                memory_normalized_key IS NOT NULL OR
+                memory_language IS NOT NULL OR memory_script IS NOT NULL OR
+                event_date IS NOT NULL)) AS blocked
         """, (vault_id,)),
         ("legacy_beneficiary_links", """
             SELECT EXISTS(SELECT 1 FROM beneficiary_links

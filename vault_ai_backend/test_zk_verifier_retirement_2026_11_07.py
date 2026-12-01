@@ -282,6 +282,9 @@ def test_schema_guards_every_checked_legacy_oracle_table():
     assert "retired_vault_cannot_store_legacy_pin_oracle" in migration
     assert "BEFORE INSERT OR UPDATE ON vault_ai_memory" in memory_guard
     assert "pin_verifier_retired_at IS NOT NULL" in memory_guard
+    for field in ("memory_record_id", "memory_lookup_hash", "memory_key",
+                  "memory_value", "memory_normalized_key"):
+        assert field in memory_guard
 
 
 def test_active_old_memory_blocks_retirement_even_with_a_prepared_copy(monkeypatch):
@@ -300,6 +303,9 @@ def test_active_old_memory_blocks_retirement_even_with_a_prepared_copy(monkeypat
                       if "FROM vault_ai_memory" in sql)
     assert "superseded_at IS NULL" in memory_sql
     assert "GET_BYTE(payload_ciphertext,0)<>1" in memory_sql
+    assert "memory_record_id IS NULL" in memory_sql
+    assert "memory_lookup_hash IS NULL" in memory_sql
+    assert "memory_key IS NOT NULL" in memory_sql
     assert "memory_v2_prepared_copies" not in memory_sql
     assert "vault_ai_memory" in cur.events[0][0]
     assert conn.commits == 0 and conn.rollbacks == 1
@@ -321,6 +327,48 @@ def test_my_vault_reports_opaque_signin_after_verifier_retirement():
     assert result["has_pin"] is True
     assert result["vault_name"] is None
     conn.close.assert_called_once()
+
+
+@pytest.mark.skipif(
+    not os.getenv("VAULTAI_TEST_DATABASE_URL"),
+    reason="isolated migrated PostgreSQL test database not configured",
+)
+def test_prefix_one_legacy_memory_without_v2_identity_blocks_retirement():
+    """A legacy AES-GCM nonce may start with the V2 version byte by chance."""
+    vault_id = str(uuid.uuid4())
+    label = "vault-" + vault_id.replace("-", "")
+    conn = psycopg2.connect(os.environ["VAULTAI_TEST_DATABASE_URL"])
+    try:
+        with conn.cursor(cursor_factory=RealDictCursor) as cur:
+            cur.execute("""
+                INSERT INTO vaults (
+                  vault_id,vault_name,pin_salt,pin_verifier,
+                  username_lookup_v1,vault_handle,
+                  opaque_registration_record,wrapped_mvk,
+                  wrapped_sk_vault,pk_vault_public,
+                  display_name_ciphertext
+                ) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+            """, (vault_id, label, "synthetic-salt", "synthetic-verifier",
+                  bytes([1]) * 32, bytes([2]) * 15, b"synthetic-record",
+                  b"synthetic-mvk", b"synthetic-sk", bytes([3]) * 32,
+                  b"synthetic-display"))
+            cur.execute("""
+                INSERT INTO vault_ai_memory (
+                  vault_id,memory_type,memory_key,memory_value,
+                  payload_ciphertext
+                ) VALUES (%s,'note',NULL,NULL,%s) RETURNING id
+            """, (vault_id, b"\x01" + bytes([4]) * 28))
+            memory_id = cur.fetchone()["id"]
+            assert "legacy_memories" in route._source_blockers(cur, vault_id)
+            cur.execute("""
+                UPDATE vault_ai_memory
+                   SET memory_record_id=%s,memory_lookup_hash=%s
+                 WHERE id=%s
+            """, ("synthetic-v2-memory", bytes([5]) * 32, memory_id))
+            assert "legacy_memories" not in route._source_blockers(cur, vault_id)
+    finally:
+        conn.rollback()
+        conn.close()
 
 
 @pytest.mark.skipif(
@@ -369,7 +417,7 @@ def test_migrated_database_rejects_reintroduced_verifier_and_legacy_content():
                 ("INSERT INTO vault_ai_memory "
                  "(vault_id,memory_type,memory_key,memory_value,"
                  "payload_ciphertext) VALUES (%s,'note',NULL,NULL,%s)",
-                 (vault_id, b"synthetic-legacy-memory-ciphertext")),
+                 (vault_id, b"\x01" + bytes([6]) * 28)),
             ):
                 cur.execute("SAVEPOINT source_attempt")
                 with pytest.raises(psycopg2.Error) as exc:
@@ -389,9 +437,11 @@ def test_migrated_database_rejects_reintroduced_verifier_and_legacy_content():
             cur.execute("SAVEPOINT source_attempt")
             with pytest.raises(psycopg2.Error) as exc:
                 cur.execute("""
-                    UPDATE vault_ai_memory SET payload_ciphertext=%s
+                    UPDATE vault_ai_memory
+                       SET payload_ciphertext=%s,
+                           memory_record_id=NULL,memory_lookup_hash=NULL
                      WHERE id=%s
-                """, (b"synthetic-legacy-memory-ciphertext", memory_id))
+                """, (b"\x01" + bytes([7]) * 28, memory_id))
             assert exc.value.pgcode == "23514"
             cur.execute("ROLLBACK TO SAVEPOINT source_attempt")
             cur.execute("SELECT payload_ciphertext FROM vault_ai_memory WHERE id=%s",

@@ -24,7 +24,16 @@ def upgrade() -> None:
           END IF;
           IF NEW.payload_ciphertext IS NOT NULL AND
              OCTET_LENGTH(NEW.payload_ciphertext)>=29 THEN
-            IF GET_BYTE(NEW.payload_ciphertext,0)=1 THEN
+            IF GET_BYTE(NEW.payload_ciphertext,0)=1 AND
+               NEW.memory_record_id IS NOT NULL AND
+               NEW.memory_record_id<>'' AND
+               LENGTH(NEW.memory_record_id)<=128 AND
+               NEW.memory_lookup_hash IS NOT NULL AND
+               OCTET_LENGTH(NEW.memory_lookup_hash)=32 AND
+               NEW.memory_key IS NULL AND NEW.memory_value IS NULL AND
+               NEW.memory_normalized_key IS NULL AND
+               NEW.memory_language IS NULL AND NEW.memory_script IS NULL AND
+               NEW.event_date IS NULL THEN
               RETURN NEW;
             END IF;
           END IF;
