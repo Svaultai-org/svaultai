@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import io
 import logging
-import os
 from typing import Optional, Tuple
 
 
@@ -46,9 +44,6 @@ except Exception:
     MAX_AUDIO_BYTES = 25 * 1024 * 1024
 
 
-_TRANSCRIBE_TIMEOUT_SECONDS = 300
-
-
 def _detect_transcription_backend() -> Tuple[bool, str]:
 
 
@@ -83,46 +78,27 @@ def uses_default_cloud_transcription_engine() -> bool:
     return _TRANSCRIBE_ENGINE is _default_engine
 
 
+def local_transcription_engine_available() -> bool:
+    """Whether a configured engine can transcribe without a cloud upload."""
+    return (
+        _TRANSCRIBE_ENGINE is not None
+        and _TRANSCRIBE_ENGINE is not _default_engine
+    )
+
+
 def _default_engine(
     audio_bytes: bytes,
     mime: Optional[str],
     file_name: Optional[str],
 ) -> str:
-
-
+    del audio_bytes, mime, file_name
     from vault_ai_analysis_consent import trusted_cloud_analysis_consented
     if not trusted_cloud_analysis_consented("media"):
         raise AudioTranscriptionError("cloud_analysis_consent_required")
-    try:
-        from openai import OpenAI                
-    except Exception as exc:
-        raise AudioTranscriptionError(
-            f"openai SDK unavailable: {exc}"
-        ) from exc
-    api_key = os.environ.get("OPENAI_API_KEY", "").strip()
-    if not api_key:
-        raise AudioTranscriptionError("OPENAI_API_KEY not set")
-    client = OpenAI(api_key=api_key, timeout=_TRANSCRIBE_TIMEOUT_SECONDS)
-
-                                                                
-    safe_name = (file_name or "audio.wav").strip()
-    buf = io.BytesIO(audio_bytes)
-    buf.name = safe_name                              
-
-    try:
-        resp = client.audio.transcriptions.create(
-            model="whisper-1",
-            file=buf,
-            response_format="text",
-        )
-    except Exception as exc:
-        raise AudioTranscriptionError(
-            f"transcription engine error: {exc}"
-        ) from exc
-    if isinstance(resp, str):
-        return resp
-                                                             
-    return str(getattr(resp, "text", "") or "")
+    # A standing per-file opt-in does not authorize every future recording
+    # byte. Until the owner can preview and approve the exact audio packet
+    # once, no background job may send it to the provider.
+    raise AudioTranscriptionError("exact_media_approval_required")
 
 
 if AUDIO_AVAILABLE:

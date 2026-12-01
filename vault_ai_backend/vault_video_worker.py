@@ -34,6 +34,9 @@ def drain_video_transcription(
     import vault_audio_transcription as at
     from vault_ai_analysis_consent import trusted_file_cloud_analysis_turn
     cloud_engine = at.uses_default_cloud_transcription_engine()
+    if not at.local_transcription_engine_available():
+        # Video audio reaches the same transcription provider sink.
+        return {**_empty_report(), "paused_reason": "exact_media_approval_required"}
 
     succeeded = 0
     failed = 0

@@ -388,6 +388,9 @@ def test_background_cloud_jobs_wait_without_claiming_private_file():
         "vault_audio_transcription.uses_default_cloud_transcription_engine",
         return_value=True,
     ), mock.patch(
+        "vault_audio_transcription.local_transcription_engine_available",
+        return_value=False,
+    ), mock.patch(
         "vault_embedding.uses_default_cloud_embedding_engine",
         return_value=True,
     ), mock.patch(
@@ -402,15 +405,7 @@ def test_background_cloud_jobs_wait_without_claiming_private_file():
         assert vault_embedding_worker.drain_file_embedding(
             vault_id="synthetic-vault", key=b"x" * 32,
         )["processed"] == 0
-    assert claim.call_count == 2
-    for call, stage in zip(claim.call_args_list, (
-        "audio_transcription", "video_transcription",
-    )):
-        assert call.kwargs == {
-            "vault_id": "synthetic-vault",
-            "require_file_cloud_consent": True,
-            "stage": stage,
-        }
+    claim.assert_not_called()
 
 
 def test_cloud_claim_sql_filters_stage_and_file_owner_before_lock():
@@ -540,56 +535,30 @@ def test_file_consent_route_updates_only_owner_file_and_enqueues_opted_in():
     no_enqueue.assert_not_called()
 
 
-def test_audio_job_can_use_cloud_only_during_its_consented_file_scope():
+def test_audio_job_does_not_claim_cloud_work_after_standing_file_opt_in():
     import vault_audio_worker
 
-    job = {
-        "job_id": "synthetic-job", "file_id": "chosen-file",
-        "stage": "audio_transcription", "vault_id": "owner-vault",
-    }
-
-    def process(**_kwargs):
-        assert trusted_cloud_analysis_consented("media")
-        assert not trusted_cloud_analysis_consented("file")
-        return True
-
     with mock.patch(
-        "vault_audio_transcription.uses_default_cloud_transcription_engine",
-        return_value=True,
+        "vault_audio_transcription.local_transcription_engine_available",
+        return_value=False,
     ), mock.patch(
-        "vault_analysis.claim_next_analysis_job", side_effect=[job, None],
+        "vault_analysis.claim_next_analysis_job",
+        side_effect=AssertionError("standing opt-in claimed cloud work"),
     ) as claim, mock.patch(
         "vault_ai_analysis_consent.file_cloud_analysis_allowed",
         return_value=True,
     ) as allowed, mock.patch(
-        "vault_audio_worker._process_one_audio_job", side_effect=process,
+        "vault_audio_worker._process_one_audio_job",
     ) as run:
         report = vault_audio_worker.drain_audio_transcription(
             vault_id="owner-vault", key=b"x" * 32, max_jobs=2,
         )
-    assert report["succeeded"] == 1
-    allowed.assert_called_once_with("owner-vault", "chosen-file")
-    run.assert_called_once()
-    assert claim.call_args_list[0].kwargs["require_file_cloud_consent"]
-    assert not trusted_cloud_analysis_consented()
-
-    with mock.patch(
-        "vault_audio_transcription.uses_default_cloud_transcription_engine",
-        return_value=True,
-    ), mock.patch(
-        "vault_analysis.claim_next_analysis_job", return_value=job,
-    ), mock.patch(
-        "vault_ai_analysis_consent.file_cloud_analysis_allowed",
-        return_value=False,
-    ), mock.patch(
-        "vault_audio_worker._process_one_audio_job",
-    ) as run, mock.patch("vault_audio_worker._release_unhandled_job") as release:
-        report = vault_audio_worker.drain_audio_transcription(
-            vault_id="owner-vault", key=b"x" * 32,
-        )
     assert report["processed"] == 0
+    assert report["paused_reason"] == "exact_media_approval_required"
+    claim.assert_not_called()
+    allowed.assert_not_called()
     run.assert_not_called()
-    release.assert_called_once_with(job)
+    assert not trusted_cloud_analysis_consented()
 
 
 def test_opaque_legacy_file_embedding_opt_in_and_v2_default_block():

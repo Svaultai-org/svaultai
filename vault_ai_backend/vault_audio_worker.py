@@ -33,6 +33,10 @@ def drain_audio_transcription(
         return _empty_report()
     from vault_ai_analysis_consent import trusted_file_cloud_analysis_turn
     cloud_engine = at.uses_default_cloud_transcription_engine()
+    if not at.local_transcription_engine_available():
+        # Leave queued work and encrypted bytes untouched until a local
+        # engine is configured or exact one-use cloud approval exists.
+        return {**_empty_report(), "paused_reason": "exact_media_approval_required"}
 
     succeeded = 0
     failed = 0
