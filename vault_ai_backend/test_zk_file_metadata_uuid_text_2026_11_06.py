@@ -34,7 +34,8 @@ def test_file_list_offer_and_inventory_match_schema_0056_types(monkeypatch):
                 detected_service_ciphertext bytea, asset_type_ciphertext bytea,
                 encrypted_file_data text, created_at timestamptz,
                 file_name text, saved_name text, content_type text, detected_type text,
-                detected_service text, asset_type text, relative_path text
+                detected_service text, asset_type text, relative_path text,
+                cloud_ai_analysis_consent_at timestamptz
             )
         """)
         cur.execute("""
@@ -123,7 +124,7 @@ def test_file_list_offer_rejects_missing_labels_and_new_v2(monkeypatch):
             """)
             cur.execute("""
                 CREATE TEMP TABLE file_v2_records (
-                    vault_id text, verification_state text,
+                    file_id text, vault_id text, verification_state text,
                     migrating_legacy boolean,
                     saved_name_override_ciphertext bytea
                 )
