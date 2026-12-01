@@ -53,6 +53,7 @@ does read-model arbitration only; policy checks live in
 from __future__ import annotations
 
 import logging
+import hashlib
 import time
 from dataclasses import dataclass, field
 from typing import Any, Optional
@@ -277,7 +278,12 @@ def _read_memory_login_draft(
         return None
     return PendingAction(
         kind=KIND_SAVE_LOGIN_DRAFT,
-        action_id=f"memlogin:{svc.lower()}",
+        # This ID is included in the intent model's prompt. Salt the stable
+        # identifier with the private vault UUID so a service name cannot be
+        # read directly from that prompt or guessed across vaults.
+        action_id="memlogin:" + hashlib.sha256(
+            f"{vault_id}\0{svc.casefold()}".encode("utf-8")
+        ).hexdigest()[:32],
         source_kind=SOURCE_MEMORY_LOGIN_DRAFT,
         target_label=f"{svc.title()} login",
         created_at=stamped_at,

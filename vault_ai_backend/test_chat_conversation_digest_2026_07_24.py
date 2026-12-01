@@ -130,8 +130,8 @@ class TestSnapshotEnrichment(unittest.TestCase):
             session_id=SESS,
             is_multi=True,
             candidates=[
-                {"id": "aa11", "service": "gmail-personal"},
-                {"id": "bb22", "service": "gmail-work"},
+                {"id": "aa11" * 8, "service": "gmail-personal"},
+                {"id": "bb22" * 8, "service": "gmail-work"},
             ],
         )
         snap = build_turn_snapshot(
@@ -146,7 +146,9 @@ class TestSnapshotEnrichment(unittest.TestCase):
         cands = entity.get("candidates")
         self.assertEqual(len(cands), 2)
         self.assertIn("id", cands[0])
-        self.assertEqual(cands[0]["service"], "gmail-personal")
+        self.assertEqual(snap.active_entity.candidates[0]["service"], "gmail-personal")
+        self.assertNotIn("service", cands[0])
+        self.assertEqual(entity["display_label"], "private item")
 
     def test_digest_appears_in_prompt_dict_when_meaningful(self):
         # No recent turns, no pending, no entity → digest empty
@@ -171,7 +173,9 @@ class TestSnapshotEnrichment(unittest.TestCase):
         )
         prompt = snap.to_prompt_dict()
         digest = prompt.get("conversation_digest") or ""
-        self.assertIn("delete_secure_item", digest)
+        self.assertIn("delete_secure_item", snap.conversation_digest)
+        self.assertEqual(digest, "")
+        self.assertEqual(prompt["pending_action"]["target_label"], "private item")
 
 
 if __name__ == "__main__":

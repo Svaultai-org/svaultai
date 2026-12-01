@@ -400,12 +400,17 @@ class Draft:
     def get(self, field_name: str) -> Optional[DraftField]:
         return self.fields.get(field_name)
 
-    def to_prompt_dict(self, *, redact_secrets: bool = True) -> dict:
+    def to_prompt_dict(
+        self, *, redact_secrets: bool = True,
+        redact_private_metadata: bool = False,
+    ) -> dict:
         """Redacted view for the semantic decider's prompt.
 
         Password-shaped fields (currently only ``password_ref``)
         expose only ``{present, source}`` — never their value.
-        Non-secret fields expose ``{value, source}``.
+        ``redact_private_metadata`` also hides usernames, email addresses,
+        service names, and other vault-derived field values, retaining only
+        presence and provenance for intent classification.
         """
         out_fields: dict[str, dict] = {}
         for name, spec in schema_for(self.draft_kind).items():
@@ -413,7 +418,7 @@ class Draft:
             if f is None:
                 continue
             is_secret_shaped = (name == "password_ref")
-            if is_secret_shaped and redact_secrets:
+            if (is_secret_shaped and redact_secrets) or redact_private_metadata:
                 out_fields[name] = {
                     "present": f.value not in (CLEARED, PENDING_GENERATION),
                     "source":  f.source,

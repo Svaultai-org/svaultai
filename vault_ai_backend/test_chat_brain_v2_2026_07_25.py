@@ -181,9 +181,10 @@ class SnapshotRedactionTest(unittest.TestCase):
             "memory:pending_login_draft:password", str(views[0]),
         )
         self.assertTrue(pw["present"])
-        self.assertEqual(
-            views[0]["fields"]["service"]["value"], "Netflix",
-        )
+        self.assertEqual(d.fields["service"].value, "Netflix")
+        self.assertNotIn("value", views[0]["fields"]["service"])
+        self.assertNotIn("value", views[0]["fields"]["username"])
+        self.assertTrue(views[0]["fields"]["service"]["present"])
 
     def test_focus_view_carries_no_vault_content(self):
         stamp_focus(

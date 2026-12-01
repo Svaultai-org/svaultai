@@ -232,7 +232,7 @@ and product-explanation questions, not for empty confirmations.
 
 Reference resolution: when the user says "the second one",
 "that one", "the other login", check
-`snapshot.active_entity` and `snapshot.recent_turns`. If
+`snapshot.active_entity`. If
 `snapshot.active_entity.candidates` is a list, "the second one"
 means candidates[1], "the first" means candidates[0], etc. — but
 you still request_clarification if the mapping is not obviously
@@ -244,17 +244,13 @@ delete it", "what did I save", "which login do I have for
 Netflix", "how many files do I have") are lookups — choose
 `fallthrough` so the existing pipeline can read the actual
 state. Never fabricate an answer inside `conversational_reply`.
-`snapshot.recent_turns` and `snapshot.conversation_digest` are
-useful CONTEXT but they are not a substitute for querying the
-vault.
-
-Multi-turn reasoning: `snapshot.conversation_digest` is a short
-factual headline of what has happened so far this conversation.
-Use it (together with recent_turns) to understand what the user
-is referring to across turns. If the user asks "what were we
-talking about", answer from the digest and recent turns via
-`conversational_reply`. If the user says "let's continue with
-that", the digest tells you what "that" is.
+`snapshot.recent_turns` contains roles and ages only; previous
+message text and the conversation digest are intentionally withheld
+for privacy. Do not infer private history from those fields. If the
+current request depends on a previous private label or message and
+the opaque active-entity state is insufficient, request clarification
+or choose `fallthrough` for a local vault lookup. Never invent the
+missing history inside `conversational_reply`.
 
 # CONFIDENCE
 

@@ -6,10 +6,9 @@ already-authorized inputs into one immutable record.
 
 Design principles:
 
-  * Everything in the snapshot is either a stable id / short label
-    / count, or plain text the user just typed. NEVER decrypted
-    vault plaintext. NEVER a password, PIN, seed phrase, private
-    key, or token.
+  * The local snapshot may include private labels and previous chat text
+    for routing. ``to_prompt_dict`` strips those before the intent model
+    sees them; current user-authored text remains in the prompt.
   * The snapshot is composable — the decider prompt renderer
     reads exactly the fields listed here; adding a new field is
     a two-line change.
@@ -22,6 +21,7 @@ Design principles:
 from __future__ import annotations
 
 import logging
+import re
 import time
 from dataclasses import dataclass, field
 from typing import Any, Optional
@@ -33,10 +33,26 @@ from vault_chat_pending_action import (
 logger = logging.getLogger(__name__)
 
 
-# Phase II: larger recent-turn window so the model sees enough
-# history to answer "what did I just ask you" and to resolve
-# short-range references like "that one" against actual prior
-# text.
+_OPAQUE_CANDIDATE_ID = re.compile(
+    r"(?:[0-9]+|[0-9a-fA-F]{8,128}|"
+    r"[0-9a-fA-F]{8}-[0-9a-fA-F-]{8,120})\Z"
+)
+
+
+def _prompt_candidate(candidate: dict) -> dict:
+    """Expose only generated database IDs, never a label-shaped ref."""
+    out: dict = {}
+    for key in ("id", "file_id", "item_id", "draft_id"):
+        value = candidate.get(key)
+        if isinstance(value, int) and not isinstance(value, bool):
+            out[key] = value
+        elif isinstance(value, str) and _OPAQUE_CANDIDATE_ID.fullmatch(value):
+            out[key] = value
+    return out
+
+
+# Local recent-turn window for same-session recall and routing. The provider
+# prompt receives only roles and ages, not previous message text.
 MAX_HISTORY_TURNS: int = 12
 MAX_MESSAGE_CHARS: int = 2000
 # Maximum candidates from the active entity that we surface in
@@ -91,39 +107,39 @@ class TurnSnapshot:
         return self.pending_action.kind != NONE_PENDING.kind
 
     def to_prompt_dict(self) -> dict:
+        # Local routing retains labels and previous turns. The external
+        # intent model receives only structural state and opaque IDs.
+        pending = self.pending_action.to_prompt_dict() if self.has_pending() else None
+        if pending is not None:
+            pending["target_label"] = "private item"
         return {
-            "vault_name":     self.vault_name,
+            "vault_name":     "",
             "reply_language": self.reply_language,
             "user_message":   self.user_message,
             "unlocked":       bool(self.unlocked),
             "user_tier":      self.user_tier,
-            "features":       dict(self.features or {}),
-            "pending_action": (
-                self.pending_action.to_prompt_dict()
-                if self.has_pending() else None
-            ),
+            "features":       {},
+            "pending_action": pending,
             "active_entity": (
                 {
                     "entity_type":     self.active_entity.entity_type,
-                    "display_label":   self.active_entity.display_label,
+                    "display_label":   "private item",
                     "is_multi":        self.active_entity.is_multi,
                     "allowed_actions": list(
                         self.active_entity.allowed_actions
                     ),
                     "candidates":      [
-                        dict(c) for c in self.active_entity.candidates
+                        _prompt_candidate(c)
+                        for c in self.active_entity.candidates
                     ],
-                    "query":           self.active_entity.query,
+                    "query":           "",
                 }
                 if self.active_entity is not None else None
             ),
-            "conversation_digest": (
-                self.conversation_digest or None
-            ),
+            "conversation_digest": None,
             "recent_turns": [
                 {
                     "role":       t.role,
-                    "text":       t.text,
                     "age_seconds": max(0, int(self.now - t.ts)),
                 }
                 for t in self.recent_turns
@@ -175,7 +191,10 @@ def _recent_turns_from_memory(memory: Any, now: float) -> tuple[HistoryTurn, ...
     return tuple(out)
 
 
-def append_recent_turn(memory: Any, *, role: str, text: str) -> None:
+def append_recent_turn(
+    memory: Any, *, role: str, text: str,
+    session_id: Optional[str] = None,
+) -> None:
     """Called by the router after each turn to keep the rolling
     log fresh. Preserves the SavedDict semantics — every write
     flushes to the shared backend."""
@@ -197,6 +216,7 @@ def append_recent_turn(memory: Any, *, role: str, text: str) -> None:
         "role": role,
         "text": stripped[:MAX_MESSAGE_CHARS],
         "ts":   time.time(),
+        "session_id": session_id,
     })
     if len(existing) > MAX_HISTORY_TURNS * 2:
         existing = existing[-MAX_HISTORY_TURNS * 2:]

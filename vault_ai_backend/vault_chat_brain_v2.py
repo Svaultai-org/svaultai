@@ -27,15 +27,10 @@ The decider prompt payload NEVER contains:
       keys, attachment ciphertext, attachment extraction text;
     * authorization record ids or Redis keys.
 
-The decider prompt payload MAY contain (deliberate, per design):
-
-    * usernames, email addresses, and service names embedded in
-      draft fields -- required so the model can honor edits like
-      "use my email as the username". These values MUST NEVER
-      appear in shadow logs, fingerprints, or telemetry.
-    * ``PendingAction.target_label`` -- short human-readable labels
-      (e.g. "Instagram login") already curated as safe-to-show;
-      they never appear in shadow logs / telemetry.
+The decider prompt payload contains only field presence/source for drafts
+and a generic label for pending actions. Real values stay in the local policy
+snapshot. Edits involving a private stored value need local resolution or a
+fresh user instruction; the model must not infer those values from history.
 
 Failure invariant (commit 5a: V2ExecutionPhase)
 -----------------------------------------------
@@ -270,11 +265,16 @@ def _build_v2_snapshot(
     )
 
     active_draft_views = tuple(
-        d.to_prompt_dict(redact_secrets=True) for d in live_drafts
+        d.to_prompt_dict(
+            redact_secrets=True, redact_private_metadata=True,
+        ) for d in live_drafts
     )
-    pending_views = tuple(
-        p.to_prompt_dict() for p in live_pending
-    )
+    pending_views = []
+    for pending in live_pending:
+        view = pending.to_prompt_dict()
+        view["target_label"] = "private item"
+        pending_views.append(view)
+    pending_views = tuple(pending_views)
     focus_view = _focus_to_view(focus_record)
     known_ids = frozenset(
         [d.draft_id for d in live_drafts]

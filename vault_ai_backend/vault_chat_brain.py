@@ -20,6 +20,7 @@ decrypted vault content.
 from __future__ import annotations
 
 import logging
+import re
 import time
 from dataclasses import dataclass
 from typing import Any, Optional  # noqa: F401 — Optional used by _apply_destructive_failsafe
@@ -61,6 +62,48 @@ class BrainResult:
 FALLTHROUGH: BrainResult = BrainResult(handled=False)
 
 
+_LOCAL_RECALL_USER = re.compile(
+    r"(?:what did i just ask(?: you)?|repeat my last question)[?.! ]*\Z",
+    re.IGNORECASE,
+)
+_LOCAL_RECALL_ASSISTANT = re.compile(
+    r"(?:what did you just say|repeat your last answer)[?.! ]*\Z",
+    re.IGNORECASE,
+)
+
+
+def _recall_recent_turn_locally(
+    memory: Any, session_id: Optional[str], user_message: str,
+) -> Optional[str]:
+    """Answer exact transcript recalls locally, without sending old turns to AI.
+
+    Older turn records had no session binding. They are intentionally excluded
+    so a request in one signed-in session cannot replay another session's text.
+    """
+    role = (
+        "user" if _LOCAL_RECALL_USER.fullmatch(user_message.strip())
+        else "assistant" if _LOCAL_RECALL_ASSISTANT.fullmatch(user_message.strip())
+        else None
+    )
+    if role is None:
+        return None
+    try:
+        turns = memory.get("recent_turns") if memory is not None else None
+    except Exception:
+        turns = None
+    if session_id and isinstance(turns, list):
+        for entry in reversed(turns[-24:]):
+            if not isinstance(entry, dict):
+                continue
+            if entry.get("session_id") != session_id:
+                continue
+            if entry.get("role") == role and isinstance(entry.get("text"), str):
+                text = entry["text"].strip()
+                if text:
+                    return text[:2000]
+    return "I don't have an earlier message in this chat to repeat."
+
+
 async def run_chat_brain(
     *,
     vault_id: str,
@@ -94,6 +137,14 @@ async def run_chat_brain(
     """
     if not vault_id or not isinstance(user_message, str):
         return FALLTHROUGH
+
+    local_recall = _recall_recent_turn_locally(
+        memory, session_id, user_message,
+    )
+    if local_recall is not None:
+        return BrainResult(
+            handled=True, reply_text=local_recall, tool="local_recent_recall",
+        )
 
     # Feature-flag dispatch — read once, fail closed to "off".
     try:
@@ -250,10 +301,10 @@ async def _run_legacy_brain(
     user_tier: str = "free",
     features: Optional[dict] = None,
 ) -> BrainResult:
-    """The v1 brain body, unchanged. Called when
-    ``VAULTAI_CHAT_BRAIN_MODE == "off"`` or ``"shadow"``. Kept
-    byte-identical to the pre-commit-5 body so the legacy
-    regression suite remains green."""
+    """The v1 brain body. Called when
+    ``VAULTAI_CHAT_BRAIN_MODE == "off"`` or ``"shadow"``.
+    Recent turns stay local; the provider sees only the redacted
+    intent projection built by ``TurnSnapshot.to_prompt_dict``."""
 
     started = time.time()
 
@@ -399,9 +450,13 @@ async def _run_legacy_brain(
     # 5) success — write the turn back into recent_turns so the
     # next turn has conversational context.
     try:
-        append_recent_turn(memory, role="user", text=user_message)
+        append_recent_turn(
+            memory, role="user", text=user_message,
+            session_id=snapshot.session_id,
+        )
         append_recent_turn(
             memory, role="assistant", text=router_result.reply_text,
+            session_id=snapshot.session_id,
         )
     except Exception:
         # non-fatal — the reply still stands
