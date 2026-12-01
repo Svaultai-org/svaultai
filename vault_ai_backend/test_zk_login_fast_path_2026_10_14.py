@@ -243,12 +243,13 @@ def test_negotiated_live56_login_signs_exact_offers_and_fails_closed(
         assert auth_local._parse_token_claims(offered.session_token) == (
             bytes(range(16)), 15,
         )
-        # A transient writer-gate change may hide the V2 write, but the
-        # signed PIN fence must still cover this negotiated bearer.
+        # A transient writer-gate change must reject negotiation before a
+        # signed upload offer can be issued without a working V2 route.
         monkeypatch.setenv("VAULTAI_ZK_NEW_FILE_V2_ENABLED", "false")
-        degraded = run_finalizer(finalizer, signed=True, create=True, reader=True)
-        assert degraded.pin_free_v2_file_upload is False
-        assert auth_local._parse_token_claims(degraded.session_token)[1] == 15
+        with pytest.raises(routes.HTTPException) as degraded:
+            run_finalizer(finalizer, signed=True, create=True, reader=True)
+        assert degraded.value.status_code == 409
+        assert degraded.value.detail == "file_v2_upload_unavailable"
         old_client = run_finalizer(finalizer)
         assert list_ready.call_args.kwargs["allow_ready_v2"] is False
         assert old_client.session_token == old

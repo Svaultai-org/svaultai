@@ -53,8 +53,8 @@ def _request(device_id: str, path: str = "/vault/file-v2") -> Request:
         (file_v2_routes, 8),
         (vault_ciphertext_write_routes, 15),
         (credential_v2_routes, 8),
-        (wallet_v2_routes, 4),
-        (wallet_backup_v2_routes, 4),
+        (wallet_v2_routes, 8),
+        (wallet_backup_v2_routes, 5),
         (vault_metadata_migration_routes, 7),
     ],
 )
