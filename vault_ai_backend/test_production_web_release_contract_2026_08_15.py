@@ -21,12 +21,12 @@ EXPECTED = {
     "FILE_V2_MIGRATION_ENABLED": False,
     "ZK_V2_MIGRATION_ENABLED": False,
     "MEMORY_V2_MIGRATION_ENABLED": False,
-    "WALLET_BACKUP_V2_READ_ENABLED": False,
-    "WALLET_BACKUP_V2_WRITE_ENABLED": False,
-    "WALLET_BACKUP_V2_MIGRATION_ENABLED": False,
-    "WALLET_V2_READ_ENABLED": False,
-    "WALLET_V2_WRITE_ENABLED": False,
-    "WALLET_V2_MIGRATION_ENABLED": False,
+    "WALLET_BACKUP_V2_READ_ENABLED": True,
+    "WALLET_BACKUP_V2_WRITE_ENABLED": True,
+    "WALLET_BACKUP_V2_MIGRATION_ENABLED": True,
+    "WALLET_V2_READ_ENABLED": True,
+    "WALLET_V2_WRITE_ENABLED": True,
+    "WALLET_V2_MIGRATION_ENABLED": True,
     "PRIVATE_VAULT_LOCAL_ROUTING_ENABLED": False,
 }
 
@@ -56,14 +56,15 @@ def test_every_release_surface_shares_the_canonical_feature_matrix() -> None:
     assert _bools_from_text(production_env) == EXPECTED
     assert "--dart-define-from-file=config/release-contract.production.json" in shell
     assert "--dart-define-from-file=config/release-contract.production.json" in powershell
+    assert "--dart-define-from-file=config/private-only.production.json" in shell
+    assert "--dart-define-from-file=config/private-only.production.json" in powershell
 
     for verifier_name in ("verify-web-release.ps1", "verify-web-release.sh"):
         verifier = (FRONTEND / "scripts" / verifier_name).read_text()
-        assert WEB_API_CONTRACT in verifier
-        for feature_name in ZkMigrationFlags.from_environment(
-            {name: str(value).lower() for name, value in EXPECTED.items()}
-        ).public_client_features():
-            assert feature_name in verifier
+        # Both wrappers delegate the full matrix and API-contract comparison
+        # to the canonical verifier instead of duplicating feature names.
+        assert "verify-release-contract.py" in verifier
+        assert "--check-manifest" in verifier
 
 
 def test_public_contract_is_non_secret_and_matches_expected_matrix() -> None:
@@ -81,11 +82,11 @@ def test_public_contract_is_non_secret_and_matches_expected_matrix() -> None:
         "fileV2Read": True,
         "fileV2Write": True,
         "fileV2Migration": False,
-        "walletBackupV2Read": False,
-        "walletBackupV2Write": False,
-        "walletBackupV2Migration": False,
-        "walletV2Read": False,
-        "walletV2Write": False,
-        "walletV2Migration": False,
+        "walletBackupV2Read": True,
+        "walletBackupV2Write": True,
+        "walletBackupV2Migration": True,
+        "walletV2Read": True,
+        "walletV2Write": True,
+        "walletV2Migration": True,
         "privateVaultLocalRouting": False,
     }

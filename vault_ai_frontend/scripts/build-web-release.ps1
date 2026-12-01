@@ -120,6 +120,7 @@ This guard prevents shipping a production release with APP_RELEASE=dev
         '--pwa-strategy=none',
         "--dart-define=APP_RELEASE=$shaFull",
         '--dart-define-from-file=config/release-contract.production.json',
+        '--dart-define-from-file=config/private-only.production.json',
         '--dart-define=CRYPTO_WALLET_DEFAULT_NETWORK=ethereum_mainnet',
         '--dart-define=CRYPTO_WALLET_ENGINE_MAINNET_RECEIVE_ENABLED=true',
         '--dart-define=CRYPTO_WALLET_ENGINE_MAINNET_ERC20_RECEIVE_ENABLED=true',
