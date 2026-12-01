@@ -83,3 +83,27 @@ def test_retrieved_secret_is_returned_locally_without_followup(monkeypatch):
     assert "local-only-canary" in asyncio.run(run())
     assert len(completions.calls) == 1
     assert "local-only-canary" not in str(completions.calls)
+
+
+def test_generated_credential_card_is_local_without_provider_followup(monkeypatch):
+    schema = [{"type": "function", "function": {"name": "generate_credential_draft"}}]
+    main, completions = _prepare(monkeypatch, "generate_credential_draft", schema)
+
+    async def local_result(*args, **kwargs):
+        return '{"draft_id":"draft-test","service_name":"Example","username":"synthetic-user","password":"synthetic-secret"}'
+
+    monkeypatch.setattr(main, "handle_tool_call", local_result)
+
+    async def run():
+        return b"".join([
+            chunk async for chunk in main.ai_stream(
+                [{"role": "user", "content": "create login"}], "test-vault",
+                b"x" * 32, last_user_message="create login",
+            )
+        ]).decode()
+
+    answer = asyncio.run(run())
+    assert "vault_generated_login_card" in answer
+    assert "synthetic-secret" in answer
+    assert len(completions.calls) == 1
+    assert "synthetic-secret" not in str(completions.calls)

@@ -1476,6 +1476,25 @@ def _clean_supplied_field(value: Optional[str]) -> Optional[str]:
     return s[:512]
 
 
+def _client_owned_credential_draft(vault_id: str) -> bool:
+    """Read the immutable ZK adoption marker; never guess on DB failure."""
+    from vault_core import get_db
+
+    conn = get_db()
+    try:
+        cur = conn.cursor()
+        cur.execute(
+            "SELECT (vault_handle IS NOT NULL) FROM vaults "
+            "WHERE vault_id = %s LIMIT 1", (vault_id,),
+        )
+        row = cur.fetchone()
+        if row is None:
+            raise LookupError("vault not found")
+        return bool(row[0])
+    finally:
+        conn.close()
+
+
 def generate_credential_draft(
     *, vault_id: str, key: bytes,
     service_name: str,
@@ -1584,18 +1603,21 @@ def generate_credential_draft(
         explicit_fields.append("title")
 
     try:
+        # A failed lookup must not silently select legacy serialization.
+        _client_owned_draft = _client_owned_credential_draft(vault_id)
+    except Exception:
+        logger.exception("[INSPECT] draft adoption lookup failed")
+        return _err("unavailable")
+
+    try:
         draft = store_draft(
             vault_id=vault_id,
             service_name=svc_display,
             username=username,
             password=password,
-            # Credential-v2 clients receive the generated values in this
-            # response and encrypt them locally. Their server draft is an
-            # opaque lifecycle marker; legacy chat keeps its old contract.
-            opaque_server_storage=(
-                os.getenv("ZK_V2_GENERATED_DRAFT_OPAQUE", "false")
-                .strip().lower() in ("1", "true", "yes", "on")
-            ),
+            # ZK clients receive the values once in the encrypted response
+            # and encrypt the card locally before finalizing the draft.
+            opaque_server_storage=_client_owned_draft,
             # A complete username+password assertion is storage input, not
             # generated content. Partial inputs still generate the missing
             # field and therefore retain generated provenance.
@@ -1655,6 +1677,17 @@ def save_generated_credential_after_confirmation(
         )
     if not _key_ok(key):
         return _err("vault_locked")
+
+    # A text confirmation cannot reproduce client-owned draft values. The
+    # card Save button performs the ciphertext write and finalize sequence.
+    try:
+        if _client_owned_credential_draft(vault_id):
+            return _err(
+                "client_finalize_required",
+                hint="Tap Save on the login draft card to encrypt it locally.",
+            )
+    except Exception:
+        return _err("unavailable")
 
     svc: str = ""
     save_fields: dict = {}

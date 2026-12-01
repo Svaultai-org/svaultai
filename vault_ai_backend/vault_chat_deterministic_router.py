@@ -799,7 +799,7 @@ def _save_generated_drafts_after_confirmation(
                 (vault_id or "")[:8] + "...",
             )
             return False, saved_services
-        if result is None:
+        if result is None or getattr(result, "action", "save") != "save":
             return False, saved_services
         saved_service = str(result.service_name or "").strip()
         if saved_service:
@@ -1030,7 +1030,10 @@ def _try_route_inner(
                 return None
             draft_payloads.append(draft_payload)
 
-        if _has_explicit_save_now_phrase(decrypted_message):
+        if (
+            _has_explicit_save_now_phrase(decrypted_message)
+            and not any(p.get("opaque_server_storage") for p in draft_payloads)
+        ):
             saved, saved_services = _save_generated_drafts_after_confirmation(
                 vault_id=vault_id,
                 key=key,
@@ -1161,7 +1164,10 @@ def _try_route_inner(
                     explicit_password_present=explicit_password_present,
                 )
                 return None
-            if _has_explicit_save_now_phrase(decrypted_message):
+            if (
+                _has_explicit_save_now_phrase(decrypted_message)
+                and not draft_payload.get("opaque_server_storage")
+            ):
                 saved, saved_services = _save_generated_drafts_after_confirmation(
                     vault_id=vault_id,
                     key=key,

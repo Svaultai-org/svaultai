@@ -1242,6 +1242,34 @@ class TryRouteBug4CredentialCreationTest(unittest.TestCase):
         self.assertIn("Saved your Facebook login", outcome.envelope_json)
         self.assertNotIn("GeneratedPassword12345", outcome.envelope_json)
 
+    def test_opaque_create_and_save_returns_client_card_without_server_save(self):
+        saves = []
+
+        def opaque_drafter(**kwargs):
+            payload = json.loads(_stub_drafter_ok(**kwargs))
+            payload["opaque_server_storage"] = True
+            return json.dumps(payload)
+
+        outcome = try_route_deterministically(
+            vault_id=_VAULT_ID,
+            session_id=_SESSION_ID,
+            key=_KEY,
+            decrypted_message="create and save a Facebook login",
+            files_lister=lambda: [],
+            credential_drafter=opaque_drafter,
+            active_entity_getter=lambda vid, session_id=None: None,
+            active_entity_setter=lambda *a, **k: True,
+            chat_request_id=_REQ,
+            credential_saver=lambda *a, **k: saves.append((a, k)),
+        )
+        self.assertIsNotNone(outcome)
+        self.assertEqual(outcome.kind, KIND_CREDENTIAL_DRAFT)
+        self.assertEqual(saves, [])
+        self.assertEqual(
+            json.loads(outcome.envelope_json)["card"]["data"]["actions"],
+            ["save", "cancel"],
+        )
+
     def test_prime_login_email_username(self):
         drafter_calls: list = []
 

@@ -23,7 +23,12 @@ VAULT_B = "22222222-aaaa-bbbb-cccc-dddddddddddd"
 
 
 @pytest.fixture(autouse=True)
-def _clean_store():
+def _clean_store(monkeypatch):
+    # These historical cases exercise the legacy non-ZK vault contract.
+    monkeypatch.setattr(
+        "vault_inspection_tools._client_owned_credential_draft",
+        lambda vault_id: False,
+    )
     draft_store._reset_store_for_test()
     yield
     draft_store._reset_store_for_test()

@@ -9688,10 +9688,24 @@ async def ai_stream(
             if tool_result_stays_local(tool_name):
                 # The reply is encrypted by the SSE wrapper for the unlocked
                 # client. Do not put decrypted credentials into an AI followup.
-                _reply_buf.clear()
-                _reply_buf.append(
+                _local_result = (
                     result if isinstance(result, str) else json.dumps(result)
                 )
+                if tool_name == "generate_credential_draft":
+                    try:
+                        from vault_chat_deterministic_router import (
+                            _build_credential_draft_envelope,
+                        )
+                        _draft_payload = json.loads(_local_result)
+                        if isinstance(_draft_payload, dict) and not _draft_payload.get("error"):
+                            _local_result = _build_credential_draft_envelope(
+                                _draft_payload,
+                                str(_draft_payload.get("service_name") or ""),
+                            )
+                    except Exception:
+                        logger.exception("[CHAT-TRACE] draft card build failed")
+                _reply_buf.clear()
+                _reply_buf.append(_local_result)
                 any_content_streamed = True
                 _envelope_shipped = True
             if tool_name == "find_in_vault":
@@ -16111,6 +16125,21 @@ async def chat_endpoint(
             raise
         print("[CHAT-DEBUG] memory_ok", flush=True)
 
+        # Older chat builds persisted the draft's username/password in Redis.
+        # Drop any such residue as soon as an adopted ZK vault opens chat.
+        if memory.get("pending_login_draft"):
+            try:
+                from vault_inspection_tools import (
+                    _client_owned_credential_draft,
+                )
+                if _client_owned_credential_draft(vault_id):
+                    memory.pop("pending_login_draft", None)
+            except Exception:
+                return encrypted_reply(
+                    "I couldn't verify your vault's private draft mode. "
+                    "Please try again shortly."
+                )
+
         # Credential documents use an explicit two-turn contract:
         # extraction produces a masked review card; only a later authenticated
         # approve/save turn may persist the exact reviewed records.  Chat state
@@ -16366,8 +16395,8 @@ async def chat_endpoint(
              
             _credential_draft = None
             try:
-                from vault_credential_draft import consume_draft as _consume_credential_draft
-                _credential_draft = _consume_credential_draft(
+                from vault_credential_draft import get_draft as _get_credential_draft
+                _credential_draft = _get_credential_draft(
                     vault_id=vault_id,
                 )
             except Exception:
@@ -16378,6 +16407,20 @@ async def chat_endpoint(
                 _credential_draft = None
 
             if _credential_draft is not None:
+                if _credential_draft.opaque_server_storage:
+                    return encrypted_reply(
+                        "Tap Save on the login draft card to encrypt and "
+                        "store it in your vault."
+                    )
+                from vault_credential_draft import consume_draft as _consume_credential_draft
+                _credential_draft = _consume_credential_draft(
+                    vault_id=vault_id,
+                    draft_id=_credential_draft.draft_id,
+                )
+                if _credential_draft is None:
+                    return encrypted_reply(
+                        "That login draft expired. Please generate it again."
+                    )
                 _draft_service = str(_credential_draft.service_name or "")
                 _draft_username = str(_credential_draft.username or "")
                 _draft_password = str(_credential_draft.password or "")
@@ -18155,6 +18198,53 @@ async def chat_endpoint(
                     "Which service should I create the login for?"
                 )
 
+            try:
+                from vault_inspection_tools import (
+                    _client_owned_credential_draft,
+                    generate_credential_draft as _client_draft_generator,
+                )
+                _client_draft_mode = _client_owned_credential_draft(vault_id)
+            except Exception:
+                return encrypted_reply(
+                    "I couldn't verify your vault's private draft mode. "
+                    "Please try again shortly."
+                )
+            if _client_draft_mode:
+                # The card already has a client-side ciphertext Save action.
+                # Never enter the legacy pending_login_draft state machine,
+                # which writes password/username into Redis chat memory.
+                _draft_cmd = _extract_credential_command(
+                    decrypted_message or "", has_pending_draft=False,
+                )
+                _draft_username = (
+                    _draft_cmd.explicit_fields.get(_FIELD_USERNAME)
+                    or _draft_cmd.explicit_fields.get(_FIELD_EMAIL)
+                )
+                _draft_password = _draft_cmd.explicit_fields.get(
+                    _FIELD_PASSWORD
+                )
+                _draft_raw = _client_draft_generator(
+                    vault_id=vault_id,
+                    key=key,
+                    service_name=service,
+                    username=_draft_username,
+                    password=_draft_password,
+                )
+                try:
+                    _draft_payload = json.loads(_draft_raw)
+                    if not isinstance(_draft_payload, dict) or _draft_payload.get("error"):
+                        raise ValueError("draft generation unavailable")
+                    from vault_chat_deterministic_router import (
+                        _build_credential_draft_envelope,
+                    )
+                    return encrypted_reply(
+                        _build_credential_draft_envelope(_draft_payload, service)
+                    )
+                except Exception:
+                    return encrypted_reply(
+                        "I couldn't prepare that login draft. Try again."
+                    )
+
             parts = intent_data.get("parts_wanted") or "full"
             parts = parts.lower() if isinstance(parts, str) else "full"
             if parts not in ("password_only", "username_password", "full"):
@@ -18454,6 +18544,21 @@ async def chat_endpoint(
 
                                                                         
         if intent == "generated_login_repair":
+            try:
+                from vault_inspection_tools import (
+                    _client_owned_credential_draft,
+                )
+                _client_repair_mode = _client_owned_credential_draft(vault_id)
+            except Exception:
+                return encrypted_reply(
+                    "I couldn't verify your vault's private draft mode. "
+                    "Please try again shortly."
+                )
+            if _client_repair_mode:
+                return encrypted_reply(
+                    "For a private login draft, tap Cancel on the card and "
+                    "ask me to generate a new one with the changes you want."
+                )
             print(
                 f"[CHAT-DEBUG] generated_login_repair_start "
                 f"intent_service={intent_data.get('service')!r} "

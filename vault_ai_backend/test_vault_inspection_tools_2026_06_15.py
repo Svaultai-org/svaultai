@@ -387,6 +387,13 @@ class InspectUploadedFileTests(unittest.TestCase):
 
 
 class SaveConfirmationGateTests(unittest.TestCase):
+    def setUp(self):
+        self._adoption_patch = mock.patch.object(
+            vit, "_client_owned_credential_draft", return_value=False,
+        )
+        self._adoption_patch.start()
+        self.addCleanup(self._adoption_patch.stop)
+
     def test_refuses_without_user_confirmed(self):
         out = vit.save_generated_credential_after_confirmation(
             vault_id="v1", key=_KEY,

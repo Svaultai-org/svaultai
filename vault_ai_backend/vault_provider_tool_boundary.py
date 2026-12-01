@@ -3,7 +3,11 @@
 from __future__ import annotations
 
 
-LOCAL_ONLY_RESULTS = frozenset({"retrieve_secret"})
+LOCAL_ONLY_RESULTS = frozenset({
+    "retrieve_secret",
+    "generate_credential_draft",
+    "save_generated_credential_after_confirmation",
+})
 
 
 def offered_tool_names(schemas: object) -> frozenset[str]:

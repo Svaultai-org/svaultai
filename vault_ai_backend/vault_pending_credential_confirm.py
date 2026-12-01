@@ -47,6 +47,17 @@ def save_pending_credential(
         draft = None
 
     if draft is not None:
+        if draft.opaque_server_storage:
+            return PendingCredentialResult(
+                reply_text=(
+                    "Tap Save on the login draft card to encrypt and store "
+                    "it in your vault."
+                ),
+                service_name=str(draft.service_name or ""),
+                draft_id=str(draft.draft_id or ""),
+                source="client_owned",
+                action="client_finalize_required",
+            )
         service = str(draft.service_name or "")
         fields = {"password": str(draft.password or "")}
         username = str(draft.username or "")
