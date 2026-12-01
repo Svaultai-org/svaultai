@@ -260,6 +260,42 @@ def test_unknown_storage_tier_never_reaches_publisher(monkeypatch):
     assert response.status_code == 400
 
 
+def test_publisher_stream_stops_at_byte_limit_and_closes(monkeypatch):
+    class Raw:
+        reads = 0
+
+        def stream(self, size, *, decode_content):
+            assert size == 8192 and decode_content is False
+            while True:
+                self.reads += 1
+                yield b"x" * size
+
+    class Response:
+        status_code = 200
+        headers = {}
+
+        def __init__(self):
+            self.raw = Raw()
+            self.closed = False
+
+        def close(self):
+            self.closed = True
+
+    response = Response()
+
+    class Session:
+        def get(self, _url, *, timeout, stream, headers):
+            assert timeout == 20 and stream is True
+            assert headers["Accept-Encoding"] == "identity"
+            return response
+
+    monkeypatch.setattr(publisher, "authorized_session", lambda: Session())
+    with pytest.raises(publisher.PublisherVerificationError):
+        publisher.get_subscription("opaque-token")
+    assert response.closed
+    assert response.raw.reads == 9
+
+
 def test_downloadable_google_credentials_are_fail_closed(monkeypatch):
     monkeypatch.setenv("GOOGLE_APPLICATION_CREDENTIALS", "/forbidden/key.json")
     try:

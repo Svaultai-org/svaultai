@@ -330,6 +330,7 @@ class GooglePlayPublisherClient:
         )
         headers = {
             "Content-Type": "application/json",
+            "Accept-Encoding": "identity",
             BRIDGE_TIMESTAMP_HEADER: timestamp,
             BRIDGE_NONCE_HEADER: nonce,
             BRIDGE_SIGNATURE_HEADER: signature,
@@ -354,11 +355,13 @@ class GooglePlayPublisherClient:
                         "POST", f"{base_url}{path}", content=body,
                         headers=headers,
                     ) as response:
+                        if response.headers.get("content-encoding", "").strip().lower() not in {"", "identity"}:
+                            raise ProviderResponseTooLarge("compressed bridge response")
                         declared = response.headers.get("content-length")
                         if declared is not None and declared.isdecimal() and int(declared) > 65_536:
                             raise ProviderResponseTooLarge("bridge response too large")
                         chunks = bytearray()
-                        for chunk in response.iter_bytes():
+                        for chunk in response.iter_raw():
                             if len(chunks) + len(chunk) > 65_536:
                                 raise ProviderResponseTooLarge("bridge response too large")
                             chunks.extend(chunk)
@@ -459,11 +462,10 @@ class GooglePlayPublisherClient:
             f"subscriptionsv2/tokens/{quote(purchase_token, safe='')}"
         )
         session = self._authorized_session()
-        try:
-            response = session.get(url, timeout=20, stream=True)
-        except TypeError:
-            # Deterministic injected sessions can predate streaming support.
-            response = session.get(url, timeout=20)
+        response = session.get(
+            url, timeout=20, stream=True,
+            headers={"Accept-Encoding": "identity"},
+        )
         if response.status_code != 200:
             if hasattr(response, "close"):
                 response.close()
@@ -483,15 +485,12 @@ class GooglePlayPublisherClient:
                 f"Android Publisher verification failed ({response.status_code})"
             )
         try:
-            if hasattr(response, "iter_content"):
-                from provider_response_limits import (
-                    read_requests_response, validate_json_shape,
-                )
-                raw = read_requests_response(response, limit=65_536)
-                payload = json.loads(raw)
-                validate_json_shape(payload, max_nodes=2000, max_string=16_384)
-            else:
-                payload = response.json()
+            from provider_response_limits import (
+                read_requests_response, validate_json_shape,
+            )
+            raw = read_requests_response(response, limit=65_536)
+            payload = json.loads(raw)
+            validate_json_shape(payload, max_nodes=2000, max_string=16_384)
         except Exception as exc:
             raise GooglePlayVerificationError(
                 "invalid Android Publisher response"
@@ -519,10 +518,10 @@ class GooglePlayPublisherClient:
             f"{quote(purchase_token, safe='')}:acknowledge"
         )
         session = self._authorized_session()
-        try:
-            response = session.post(url, json={}, timeout=20, stream=True)
-        except TypeError:
-            response = session.post(url, json={}, timeout=20)
+        response = session.post(
+            url, json={}, timeout=20, stream=True,
+            headers={"Accept-Encoding": "identity"},
+        )
         if hasattr(response, "close"):
             response.close()
         if response.status_code not in {200, 204}:

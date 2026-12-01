@@ -183,6 +183,7 @@ def _headers_with_key(api_key: str) -> dict[str, str]:
     headers = {
         "Content-Type": "application/json",
         "Accept":       "application/json",
+        "Accept-Encoding": "identity",
     }
     if api_key:
         headers["TRON-PRO-API-KEY"] = api_key

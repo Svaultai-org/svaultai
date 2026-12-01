@@ -1,5 +1,7 @@
 """Provider bytes stop at their budget even without Content-Length."""
 
+import gzip
+
 import httpx
 import pytest
 
@@ -44,9 +46,30 @@ def test_declared_length_rejected_before_reading():
     assert body.read_count == 0
 
 
+def test_compressed_body_rejected_before_expansion():
+    wire = gzip.compress(b"x" * 8_000_000)
+    assert len(wire) < 10_000
+    body = _StreamingBody([wire])
+
+    def handler(request):
+        assert request.headers["accept-encoding"] == "identity"
+        return httpx.Response(
+            200, headers={"Content-Encoding": "gzip"}, stream=body,
+        )
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        with pytest.raises(ProviderResponseTooLarge, match="compressed"):
+            read_httpx_response(
+                client, "GET", "https://provider.example", limit=1_048_576,
+            )
+    assert body.read_count == 0
+
+
 def test_small_response_and_urllib_cap():
     transport = httpx.MockTransport(
-        lambda request: httpx.Response(200, content=b'{"result":1}'),
+        lambda request: httpx.Response(
+            200, stream=_StreamingBody([b'{"result":1}']),
+        ),
     )
     with httpx.Client(transport=transport) as client:
         assert read_httpx_response(
@@ -90,7 +113,7 @@ def test_google_bridge_streaming_keeps_response_signature(monkeypatch):
             status=200, body=body,
         )
         return httpx.Response(
-            200, content=body,
+            200, stream=_StreamingBody([body]),
             headers={billing.BRIDGE_RESPONSE_SIGNATURE_HEADER: signature},
         )
 

@@ -148,6 +148,50 @@ def test_google_higher_tier_ack_failure_cannot_grant_storage(monkeypatch):
     assert captured[0].entitlement_bytes == 1_073_741_824_000
 
 
+def test_google_ack_success_then_db_failure_remains_pending_until_reconcile(monkeypatch):
+    durable = {"status": None}
+    fail_grant_once = True
+
+    def reconcile(_account_id, update, **_kwargs):
+        nonlocal fail_grant_once
+        if update.status == "active" and fail_grant_once:
+            fail_grant_once = False
+            raise RuntimeError("synthetic database interruption")
+        durable["status"] = update.status
+        return "e1", "pending_to_active"
+
+    monkeypatch.setattr(
+        google, "reconcile_google_play_storage_entitlement", reconcile,
+    )
+
+    class Publisher(_Publisher):
+        def get_subscription(self, token):
+            result = super().get_subscription(token)
+            if self.acknowledged:
+                result["acknowledgementState"] = "ACKNOWLEDGEMENT_STATE_ACKNOWLEDGED"
+            return result
+
+    publisher = Publisher(_google_payload())
+    with pytest.raises(RuntimeError, match="synthetic database interruption"):
+        google.verify_and_apply_google_subscription(
+            account_id="account-1", purchase_token="purchase-token",
+            publisher=publisher,
+        )
+    assert durable["status"] == "pending"
+    assert len(publisher.acknowledged) == 1
+
+    # The existing Google Play reconciliation route rechecks bound pending
+    # purchases; once Play reports acknowledgement, it grants without another
+    # acknowledgement call or relying on the device to supply the product.
+    result = google.verify_and_apply_google_subscription(
+        account_id="account-1", purchase_token="purchase-token",
+        publisher=publisher,
+    )
+    assert result.acknowledged is True
+    assert durable["status"] == "active"
+    assert len(publisher.acknowledged) == 1
+
+
 def test_google_authoritative_test_purchase_is_accepted_only_when_enabled(
     monkeypatch,
 ):

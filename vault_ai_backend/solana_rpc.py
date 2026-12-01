@@ -98,6 +98,7 @@ def _post_json_rpc(
         headers={
             "Content-Type": "application/json",
             "Accept":       "application/json",
+            "Accept-Encoding": "identity",
         },
         method="POST",
     )

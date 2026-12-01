@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import json
 import threading
 from typing import Any, Mapping
 from urllib.parse import quote
@@ -94,13 +95,26 @@ def authorized_session():
         return _session
 
 
-def _parse_json_response(response) -> Mapping[str, Any]:
+def _parse_json_response(response, *, limit: int = 65_536) -> Mapping[str, Any]:
     try:
-        payload = response.json()
+        encoding = str(response.headers.get("content-encoding", "")).strip().lower()
+        if encoding not in {"", "identity"}:
+            raise PublisherVerificationError("compressed Publisher response is forbidden")
+        length = response.headers.get("content-length")
+        if length is not None and str(length).isdecimal() and int(length) > limit:
+            raise PublisherVerificationError("Publisher response is too large")
+        chunks = bytearray()
+        for chunk in response.raw.stream(8192, decode_content=False):
+            if len(chunks) + len(chunk) > limit:
+                raise PublisherVerificationError("Publisher response is too large")
+            chunks.extend(chunk)
+        payload = json.loads(chunks)
     except Exception as exc:
         raise PublisherVerificationError(
             "Android Publisher returned invalid JSON"
         ) from exc
+    finally:
+        response.close()
     if not isinstance(payload, dict):
         raise PublisherVerificationError("Android Publisher returned invalid JSON")
     return payload
@@ -122,8 +136,12 @@ def get_subscription(purchase_token: str) -> Mapping[str, Any]:
         f"applications/{quote(PACKAGE_NAME, safe='')}/purchases/"
         f"subscriptionsv2/tokens/{quote(purchase_token, safe='')}"
     )
-    response = authorized_session().get(url, timeout=20)
+    response = authorized_session().get(
+        url, timeout=20, stream=True,
+        headers={"Accept-Encoding": "identity"},
+    )
     if response.status_code != 200:
+        response.close()
         _raise_upstream_error(response.status_code, purchase_lookup=True)
     return _parse_json_response(response)
 
@@ -137,7 +155,11 @@ def acknowledge_subscription(product_id: str, purchase_token: str) -> None:
         f"{quote(product_id, safe='')}/tokens/"
         f"{quote(purchase_token, safe='')}:acknowledge"
     )
-    response = authorized_session().post(url, json={}, timeout=20)
+    response = authorized_session().post(
+        url, json={}, timeout=20, stream=True,
+        headers={"Accept-Encoding": "identity"},
+    )
+    response.close()
     if response.status_code not in {200, 204}:
         _raise_upstream_error(response.status_code)
 
@@ -178,8 +200,12 @@ def verify_catalog(product_id: str = PRODUCT_ID) -> Mapping[str, str]:
         f"applications/{quote(PACKAGE_NAME, safe='')}/subscriptions/"
         f"{quote(product_id, safe='')}"
     )
-    response = authorized_session().get(url, timeout=20)
+    response = authorized_session().get(
+        url, timeout=20, stream=True,
+        headers={"Accept-Encoding": "identity"},
+    )
     if response.status_code != 200:
+        response.close()
         _raise_upstream_error(response.status_code)
     validate_catalog(_parse_json_response(response), product_id)
     return {
