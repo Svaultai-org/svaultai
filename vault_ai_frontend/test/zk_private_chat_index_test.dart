@@ -154,6 +154,11 @@ void main() {
     expect(index.savedItems, hasLength(1));
     expect(index.files, hasLength(4));
     expect(index.files.any((record) => record.id == 'staged-1'), isFalse);
+    final textFile = index.files.singleWhere((record) => record.id == 'text-1');
+    expect(textFile.readableText, 'A quiet walk along the beach at sunset.');
+    expect(localFileTextExcerpt(textFile), textFile.readableText);
+    expect(index.files.singleWhere((record) => record.id == 'photo-1')
+        .readableText, isNull);
     expect(requested.any((path) => path.contains('/staged-1/')), isFalse);
     expect(index.savedItems.single.searchText,
         isNot(contains('synthetic-password-must-not-index')));
@@ -313,6 +318,7 @@ void main() {
     );
     expect(found.selection?.id, 'new-photo');
     expect(found.maySendToGeneralAi, isFalse);
+    expect(index.files.single.readableText, isNull);
     expect(index.contentIndexedFiles, 1);
     expect(requests.join(' '), isNot(contains('red cloth')));
   });

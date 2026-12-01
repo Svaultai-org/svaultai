@@ -284,8 +284,12 @@ class ZkPrivateChatIndexLoader {
             textFiles < textFileLimit &&
             textBytes + manifest.totalBytes <= totalTextByteLimit) {
           final download = await reader.download(manifest.fileId);
-          _checkAccess();
-          content = utf8.decode(download.bytes);
+          try {
+            _checkAccess();
+            content = utf8.decode(download.bytes);
+          } finally {
+            download.bytes.fillRange(0, download.bytes.length, 0);
+          }
           fullTextRead = true;
           textFiles++;
           textBytes += manifest.totalBytes;
@@ -353,6 +357,7 @@ class ZkPrivateChatIndexLoader {
             id: manifest.fileId,
             title: manifest.displayName,
             searchText: description.isEmpty ? content : '$description $content',
+            readableText: fullTextRead ? content : null,
             mimeType: manifest.contentType,
             mediaKind: mediaKindFor(manifest.contentType, manifest.displayName),
             visualColors: visualColors,

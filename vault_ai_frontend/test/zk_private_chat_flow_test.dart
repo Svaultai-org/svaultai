@@ -224,6 +224,57 @@ void main() {
     expect(generalCalls, 0);
   });
 
+  test('selected text follow-up uses only the fresh local V2 excerpt',
+      () async {
+    const stale = ZkLocalChatRecord(
+      kind: ZkLocalChatKind.file,
+      id: 'journal',
+      title: 'old-name.txt',
+      readableText: 'STALE PRIVATE TEXT',
+    );
+    var current = const <ZkLocalChatRecord>[
+      ZkLocalChatRecord(
+        kind: ZkLocalChatKind.file,
+        id: 'journal',
+        title: 'journal.txt',
+        readableText: 'CURRENT PRIVATE TEXT',
+      ),
+    ];
+    var generalCalls = 0;
+    final flow = ZkPrivateChatFlow(
+      accessIsCurrent: () => true,
+      loadIndex: () async => ZkPrivateChatIndex(
+        savedItems: const [], files: current, incomplete: false,
+      ),
+      sendGeneral: (_, __) async {
+        generalCalls++;
+        return 'unexpected network reply';
+      },
+    );
+    flow.rememberLocalSelection(stale);
+    final read = await flow.run('what does it say?');
+    expect(read.local.action, ZkLocalChatAction.readText);
+    expect(read.local.selection?.title, 'journal.txt');
+    expect(localFileTextExcerpt(read.local.selection!), 'CURRENT PRIVATE TEXT');
+    expect(read.local.mayOfferProviderEvidence, isFalse);
+    current = const [
+      ZkLocalChatRecord(
+        kind: ZkLocalChatKind.file,
+        id: 'journal',
+        title: 'journal.txt',
+        searchText: 'filename and path only',
+        requiresLegacyProof: true,
+      ),
+    ];
+    final legacy = await flow.run('read it');
+    expect(legacy.local.action, ZkLocalChatAction.readText);
+    expect(localFileTextExcerpt(legacy.local.selection!), isNull);
+    current = const [];
+    final removed = await flow.run('what is written in it?');
+    expect(removed.local.disposition, ZkLocalChatDisposition.notFound);
+    expect(generalCalls, 0);
+  });
+
   test('ordinal follow-up refreshes proof mode for each listed choice',
       () async {
     var generalCalls = 0;

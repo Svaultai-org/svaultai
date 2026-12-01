@@ -23,11 +23,16 @@ enum ZkLocalChatDisposition {
   unsupportedAction,
 }
 
+enum ZkLocalChatAction { none, readText }
+
 class ZkLocalChatRecord {
   final ZkLocalChatKind kind;
   final String id;
   final String title;
   final String searchText;
+  /// Client-decrypted V2 content that may be shown for this exact file.
+  /// Search metadata and proof-only legacy names never populate this field.
+  final String? readableText;
   final String? mimeType;
   final ZkLocalMediaKind mediaKind;
 
@@ -44,6 +49,7 @@ class ZkLocalChatRecord {
     required this.id,
     required this.title,
     this.searchText = '',
+    this.readableText,
     this.mimeType,
     this.mediaKind = ZkLocalMediaKind.other,
     this.visualColors = const {},
@@ -56,14 +62,29 @@ class ZkLocalChatResult {
   final ZkLocalChatDisposition disposition;
   final List<ZkLocalChatRecord> matches;
   final ZkLocalChatRecord? selection;
+  final ZkLocalChatAction action;
 
   const ZkLocalChatResult(
     this.disposition, {
     this.matches = const [],
     this.selection,
+    this.action = ZkLocalChatAction.none,
   });
 
   bool get maySendToGeneralAi => disposition == ZkLocalChatDisposition.general;
+  bool get mayOfferProviderEvidence => action != ZkLocalChatAction.readText;
+}
+
+String? localFileTextExcerpt(
+  ZkLocalChatRecord record, {
+  int maxCharacters = 1600,
+}) {
+  if (record.kind != ZkLocalChatKind.file || maxCharacters < 1) return null;
+  final text = record.readableText?.trim();
+  if (text == null || text.isEmpty) return null;
+  final runes = text.runes;
+  if (runes.length <= maxCharacters) return text;
+  return '${String.fromCharCodes(runes.take(maxCharacters))}\n\nExcerpt shown.';
 }
 
 class ZkChatDispatchResult {
@@ -112,6 +133,12 @@ class ZkLocalChatRouter {
     r'^(?:please\s+)?(?:show|open|view|play|display|where\s+is)\s+(?:me\s+)?(?:it|that|this|the\s+one)\??$',
     caseSensitive: false,
   );
+  static final RegExp _readTextFollowUp = RegExp(
+    r'^(?:please\s+)?(?:read\s+(?:it|that|this|the\s+file)|'
+    r'what\s+does\s+(?:it|that|this)\s+say|'
+    r'what\s+is\s+written\s+in\s+(?:it|that|this))[?.!]*$',
+    caseSensitive: false,
+  );
   static final RegExp _contextReference = RegExp(
     r'\b(it|its|that|this|these|those|one|ones|same)\b',
     caseSensitive: false,
@@ -129,6 +156,7 @@ class ZkLocalChatRouter {
   /// meaning may depend on the prior private result, even without "my vault".
   static bool referencesPreviousPrivateResult(String prompt) =>
       _contextReference.hasMatch(prompt) ||
+      _readTextFollowUp.hasMatch(prompt.trim()) ||
       _relatedCue.hasMatch(prompt) ||
       _ordinalFollowUp.hasMatch(prompt);
   static const Set<String> _stop = {
@@ -247,6 +275,21 @@ class ZkLocalChatRouter {
         ZkLocalChatDisposition.related,
         matches: ZkLocalFileRelations.related(previous, files),
         selection: previous,
+      );
+    }
+    if (_readTextFollowUp.hasMatch(query)) {
+      final previous = previousSelection;
+      final current = previous == null || previous.kind != ZkLocalChatKind.file
+          ? <ZkLocalChatRecord>[]
+          : files.where((file) => file.id == previous.id).toList();
+      if (current.length != 1) {
+        return const ZkLocalChatResult(ZkLocalChatDisposition.notFound);
+      }
+      return ZkLocalChatResult(
+        ZkLocalChatDisposition.found,
+        matches: [current.single],
+        selection: current.single,
+        action: ZkLocalChatAction.readText,
       );
     }
     if (_followUp.hasMatch(query)) {

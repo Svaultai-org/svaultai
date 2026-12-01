@@ -23309,6 +23309,25 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
           if (selected == null) {
             answer = _Msg('assistant', 'I could not find a match.');
           } else if (selected.kind == zk_private_chat.ZkLocalChatKind.file &&
+              local.action == zk_private_chat.ZkLocalChatAction.readText) {
+            final excerpt = zk_private_chat.localFileTextExcerpt(selected);
+            final reply = excerpt == null
+                ? 'I can open “${selected.title}”, but its text is not '
+                    'available in private chat yet.'
+                : '“${selected.title}”:\n$excerpt';
+            answer = kZkChatFileCardsEnabled
+                ? _Msg(
+                    'assistant', reply,
+                    kind: ChatMessage.kVaultFile,
+                    fileId: selected.id,
+                    fileName: selected.title,
+                    mimeType: selected.mimeType,
+                    payload: selected.requiresLegacyProof
+                        ? const {'pin_free_chat_file': true}
+                        : const {'zk_private_chat_v2': true},
+                  )
+                : _Msg('assistant', reply);
+          } else if (selected.kind == zk_private_chat.ZkLocalChatKind.file &&
               kZkChatFileCardsEnabled) {
             answer = _Msg(
               'assistant',
@@ -23378,7 +23397,8 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
             'That vault action is not available in private chat yet.',
           );
       }
-      final review = kEnableExactSearchEvidenceApproval
+      final review = kEnableExactSearchEvidenceApproval &&
+              local.mayOfferProviderEvidence
           ? zk_provider_evidence.ZkPrivateProviderEvidence.forFiles(
               question: text,
               matches: local.matches,

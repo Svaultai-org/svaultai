@@ -40,6 +40,40 @@ void main() {
     expect(result.maySendToGeneralAi, isFalse);
   });
 
+  test('selected-file text stays local and is Unicode bounded', () {
+    const file = ZkLocalChatRecord(
+      kind: ZkLocalChatKind.file,
+      id: 'synthetic-text',
+      title: 'journal.txt',
+      readableText: '🗝️secret note',
+    );
+    for (final prompt in [
+      'read it',
+      'what does it say?',
+      'what is written in this?',
+    ]) {
+      final result = ZkLocalChatRouter.resolve(
+        prompt: prompt,
+        savedItems: const [],
+        files: const [file],
+        previousSelection: file,
+      );
+      expect(result.selection?.id, file.id);
+      expect(result.action, ZkLocalChatAction.readText);
+      expect(result.maySendToGeneralAi, isFalse);
+      expect(result.mayOfferProviderEvidence, isFalse);
+    }
+    expect(localFileTextExcerpt(file, maxCharacters: 3),
+        '🗝️s\n\nExcerpt shown.');
+    final unbound = ZkLocalChatRouter.resolve(
+      prompt: 'read it', savedItems: const [], files: const [file],
+    );
+    expect(unbound.disposition, ZkLocalChatDisposition.notFound);
+    expect(unbound.maySendToGeneralAi, isFalse);
+    expect(localFileTextExcerpt(recoveryFile), isNull);
+    expect(localFileTextExcerpt(login), isNull);
+  });
+
   test('private miss does not fall through to general AI', () {
     final result = ZkLocalChatRouter.resolve(
       prompt: 'Where is my passport?',
