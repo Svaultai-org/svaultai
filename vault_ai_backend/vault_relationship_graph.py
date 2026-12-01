@@ -6,6 +6,8 @@ import logging
 import re
 from typing import Any, Iterable, Optional
 
+import vault_embedding as ve
+
 
 logger = logging.getLogger(__name__)
 
@@ -803,10 +805,11 @@ def load_file_facts_for_vault(vault_id: str) -> list[dict]:
             LEFT JOIN vault_file_embeddings e
               ON e.vault_id = u.vault_id AND e.file_id::text = u.id
              AND e.status = 'ready'
+             AND e.embedding_model = %s
             WHERE u.vault_id = %s
               AND u.upload_status = 'complete'
             """,
-            (vault_id,),
+            (ve.EMBEDDING_MODEL_DEFAULT, vault_id),
         )
         rows = list(cur.fetchall() or [])
     finally:

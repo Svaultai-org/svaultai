@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import hmac
 import logging
 import math
 import os
@@ -52,10 +53,10 @@ EMBEDDING_SOURCES: tuple[str, ...] = (
 try:
     from vault_config import ai as _ai_cfg
     _a = _ai_cfg()
-    EMBEDDING_MODEL_DEFAULT = f"openai:{_a.embedding_model}"
-    EMBEDDING_DIM = _a.embedding_dim
+    EMBEDDING_MODEL_DEFAULT = "local:hmac-token-v1"
+    EMBEDDING_DIM = 1536
 except Exception:
-    EMBEDDING_MODEL_DEFAULT = "openai:text-embedding-3-small"
+    EMBEDDING_MODEL_DEFAULT = "local:hmac-token-v1"
                                                                       
                                                                       
     EMBEDDING_DIM = 1536
@@ -157,7 +158,8 @@ def reset_embedding_engine() -> None:
 
 
 def uses_default_cloud_embedding_engine() -> bool:
-    return _EMBEDDING_ENGINE is None
+    """The built-in engine is local; injected engines are test-only."""
+    return False
 
 
 class EmbeddingError(Exception):
@@ -166,16 +168,18 @@ class EmbeddingError(Exception):
 
 def generate_embedding(
     text: str, *, model: str = EMBEDDING_MODEL_DEFAULT,
+    key: bytes | None = None,
 ) -> list[float]:
 
 
     if text is None or not str(text).strip():
         raise EmbeddingError("no text to embed")
     engine = _EMBEDDING_ENGINE
-    if engine is None:
-        engine = _default_engine
     try:
-        vec = engine(str(text))
+        vec = (
+            _default_engine(str(text), key=key)
+            if engine is None else engine(str(text))
+        )
     except EmbeddingError:
         raise
     except Exception as exc:
@@ -193,23 +197,61 @@ def generate_embedding(
         ) from exc
 
 
-def _default_engine(text: str) -> list[float]:
+_TOKEN_RE = re.compile(r"[a-z0-9]{2,}")
+_CONCEPT_WORDS = {
+    "finance": "bank banking money financial account statement deposit withdrawal",
+    "travel": "travel trip holiday vacation flight hotel itinerary passport visa",
+    "medical": "medical health hospital doctor prescription diagnosis medicine",
+    "legal": "legal law lawyer attorney contract agreement court settlement",
+    "identity": "identity id passport license licence identification",
+    "education": "education school college university transcript diploma degree",
+    "credentials": "credential credentials login password account authentication",
+    "insurance": "insurance policy premium claim coverage beneficiary",
+    "property": "property real estate mortgage deed lease rental home house",
+}
+_WORD_TO_CONCEPT = {
+    word: concept
+    for concept, words in _CONCEPT_WORDS.items()
+    for word in words.split()
+}
 
 
-    # A standing per-file opt-in does not identify the exact decrypted
-    # summary, filename, names, or excerpt built for this background job.
-    # Keep the cloud sink closed until an owner-visible exact-packet preview
-    # and one-use approval can be attached to the embedding request. Local
-    # lexical and saved-metadata search does not need this provider call.
-    del text
-    raise EmbeddingError("exact_embedding_approval_required")
+def _default_engine(text: str, *, key: bytes | None = None) -> list[float]:
+    """Make a vault-keyed retrieval vector without provider or network access.
+
+    HMAC prevents a database-only observer from checking guessed words against
+    the stored vector. The vocabulary is intentionally small and local; this
+    complements exact text and metadata search, rather than replacing a full
+    language model.
+    """
+    if not isinstance(key, bytes) or not key:
+        raise EmbeddingError("local_embedding_key_required")
+    secret = hmac.digest(key, b"svaultai-local-embedding-v1", "sha256")
+    vector = [0.0] * EMBEDDING_DIM
+    words = _TOKEN_RE.findall(text.lower()[:MAX_INPUT_CHARS])
+    if not words:
+        raise EmbeddingError("no searchable tokens")
+    for word in words:
+        features = (("word:" + word, 1.0),)
+        concept = _WORD_TO_CONCEPT.get(word)
+        if concept:
+            features += (("concept:" + concept, 1.0),)
+        for feature, weight in features:
+            digest = hmac.digest(secret, feature.encode("utf-8"), "sha256")
+            index = int.from_bytes(digest[:4], "big") % EMBEDDING_DIM
+            vector[index] += weight
+    magnitude = math.sqrt(sum(value * value for value in vector))
+    return [value / magnitude for value in vector]
 
 
-def hash_safe_input(text: str) -> str:
+def hash_safe_input(text: str, *, key: bytes | None = None) -> str:
 
 
     if not text:
         return ""
+    if key:
+        secret = hmac.digest(key, b"svaultai-local-input-hash-v1", "sha256")
+        return hmac.new(secret, str(text).encode("utf-8"), "sha256").hexdigest()
     return hashlib.sha256(str(text).encode("utf-8")).hexdigest()
 
 

@@ -31,26 +31,12 @@ def drain_file_embedding(
 
     if max_jobs <= 0:
         return _empty_report()
-    from vault_ai_analysis_consent import trusted_file_cloud_analysis_turn
-    cloud_engine = ve.uses_default_cloud_embedding_engine()
-    if cloud_engine:
-        # No exact, one-use embedding packet approval is issued by the UI.
-        # Leave queued jobs unclaimed instead of repeatedly failing them or
-        # sending an approximate redaction to the provider. Injected local
-        # engines continue through the normal worker path.
-        return {**_empty_report(),
-                "deferred_reason": "exact_embedding_approval_required"}
-
     succeeded = 0
     failed = 0
 
     for _ in range(max_jobs):
         try:
-            claim_args = {"vault_id": vault_id}
-            if cloud_engine:
-                claim_args["require_file_cloud_consent"] = True
-                claim_args["stage"] = _HANDLED_STAGE
-            job = va.claim_next_analysis_job(**claim_args)
+            job = va.claim_next_analysis_job(vault_id=vault_id)
         except Exception:
             logger.exception(
                 "[embedding-drain] claim failed vault=%s",
@@ -63,20 +49,9 @@ def drain_file_embedding(
             _release_unhandled_job(job)
             continue
 
-        if cloud_engine:
-            with trusted_file_cloud_analysis_turn(
-                vault_id, job["file_id"], "file",
-            ) as allowed:
-                if not allowed:
-                    _release_unhandled_job(job)
-                    break
-                ok = _process_one_embedding_job(
-                    job=job, vault_id=vault_id, key=key,
-                )
-        else:
-            ok = _process_one_embedding_job(
-                job=job, vault_id=vault_id, key=key,
-            )
+        ok = _process_one_embedding_job(
+            job=job, vault_id=vault_id, key=key,
+        )
         if ok:
             succeeded += 1
         else:
@@ -251,7 +226,7 @@ def _process_one_embedding_job(
         return True
 
                                                      
-    safe_input_hash = ve.hash_safe_input(input_text)
+    safe_input_hash = ve.hash_safe_input(input_text, key=key)
     understanding_id = (
         understanding.get("understanding_id")
         if understanding else None
@@ -307,7 +282,7 @@ def _process_one_embedding_job(
 
                                               
     try:
-        vector = ve.generate_embedding(input_text)
+        vector = ve.generate_embedding(input_text, key=key)
     except ve.EmbeddingError as exc:
         _mark_embedding_failed(
             vault_id=vault_id, file_id=file_id,

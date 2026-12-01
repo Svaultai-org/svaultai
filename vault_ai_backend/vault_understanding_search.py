@@ -7,6 +7,7 @@ import re
 from typing import Optional
 
 import vault_document_purpose as vp
+import vault_embedding as ve
 
 logger = logging.getLogger(__name__)
 
@@ -114,14 +115,16 @@ _TOPIC_QUERY_HINTS: tuple[str, ...] = (
 _DECRYPT_BYTE_CAP = 200_000
 
 
-def _maybe_query_embedding(query: str) -> Optional[list[float]]:
+def _maybe_query_embedding(
+    query: str, key: Optional[bytes] = None,
+) -> Optional[list[float]]:
 
 
     if not query or not query.strip():
         return None
     try:
         import vault_embedding as ve
-        return ve.generate_embedding(query)
+        return ve.generate_embedding(query, key=key)
     except Exception:
                                                                    
                                                              
@@ -155,18 +158,21 @@ def search_vault_understanding(
     rows = _fetch_search_rows(vault_id)
 
                                                                 
-    query_vector = _maybe_query_embedding(query_str) if rows else None
+    query_vector = _maybe_query_embedding(query_str, key) if rows else None
                                                            
                                                               
     embedded_count = sum(
         1 for r in rows
         if r.get("embedding_status") == "ready"
         and r.get("embedding_vector_decoded")
+        and r.get("embedding_model") == ve.EMBEDDING_MODEL_DEFAULT
     )
     pending_embedding_count = sum(
         1 for r in rows
         if r.get("embedding_status") in ("pending", "processing",
                                           "stale")
+        or (r.get("embedding_status") == "ready" and
+            r.get("embedding_model") != ve.EMBEDDING_MODEL_DEFAULT)
     )
 
     pending_count = sum(
@@ -495,6 +501,7 @@ def _score_row(
                                                               
                                                                 
         and row.get("embedding_status") in ("ready", "stale")
+        and row.get("embedding_model") == ve.EMBEDDING_MODEL_DEFAULT
         and row.get("embedding_vector_decoded")
     ):
         from vault_embedding import (
