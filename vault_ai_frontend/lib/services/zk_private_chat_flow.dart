@@ -57,6 +57,35 @@ class ZkPrivateChatFlow {
     _generalHistory.clear();
   }
 
+  /// Keep a proof-bound filename lookup in the same private conversation so
+  /// "show it" and "related files" can resolve the selected file locally.
+  void rememberLocalSelection(ZkLocalChatRecord record) {
+    _checkAccess();
+    if (record.kind != ZkLocalChatKind.file || record.id.isEmpty) {
+      throw ArgumentError('Private file selection is unavailable');
+    }
+    _selection = record;
+    _previousMatches = const [];
+    _lastTurnWasPrivate = true;
+  }
+
+  void rememberLocalMatches(List<ZkLocalChatRecord> records) {
+    _checkAccess();
+    if (records.length < 2 ||
+        records.any((record) =>
+            record.kind != ZkLocalChatKind.file || record.id.isEmpty) ||
+        records.map((record) => record.id).toSet().length != records.length) {
+      throw ArgumentError('Private file choices are unavailable');
+    }
+    _selection = null;
+    _previousMatches = List<ZkLocalChatRecord>.unmodifiable(records);
+    _lastTurnWasPrivate = true;
+  }
+
+  bool shouldUsePreviousPrivateResult(String prompt) =>
+      _lastTurnWasPrivate &&
+      ZkLocalChatRouter.referencesPreviousPrivateResult(prompt);
+
   void _checkAccess() {
     if (!accessIsCurrent()) {
       throw StateError('Vault access changed during private chat');
@@ -68,8 +97,7 @@ class ZkPrivateChatFlow {
     bool forcePrivate = false,
   }) async {
     _checkAccess();
-    final keepPrivateContext =
-        _lastTurnWasPrivate &&
+    final keepPrivateContext = _lastTurnWasPrivate &&
         ZkLocalChatRouter.referencesPreviousPrivateResult(prompt);
     final effectiveForcePrivate = forcePrivate || keepPrivateContext;
     final preliminary = ZkLocalChatRouter.resolve(
@@ -111,8 +139,7 @@ class ZkPrivateChatFlow {
       forcePrivate: effectiveForcePrivate,
     );
     _lastTurnWasPrivate = true;
-    _selection =
-        result.disposition == ZkLocalChatDisposition.found ||
+    _selection = result.disposition == ZkLocalChatDisposition.found ||
             result.disposition == ZkLocalChatDisposition.related
         ? result.selection
         : null;

@@ -285,6 +285,65 @@ void main() {
     await expectLater(loader.load(), throwsStateError);
   });
 
+  test('proof-readable legacy metadata joins V2 index without a general call',
+      () async {
+    final ready = await _fileManifest(
+      id: 'ready-v2',
+      name: 'passport front.jpg',
+      mime: 'image/jpeg',
+      size: 0,
+    );
+    final requested = <String>[];
+    final loader = ZkPrivateChatIndexLoader(
+      mvk: _mvk,
+      includeSavedItems: false,
+      accessIsCurrent: () => true,
+      loadAdditionalFiles: () async => const [
+        ZkLocalChatRecord(
+          kind: ZkLocalChatKind.file,
+          id: 'ready-v2',
+          title: 'stale duplicate name',
+        ),
+        ZkLocalChatRecord(
+          kind: ZkLocalChatKind.file,
+          id: 'legacy-back',
+          title: 'passport back.jpg',
+          mimeType: 'image/jpeg',
+          mediaKind: ZkLocalMediaKind.photo,
+          requiresLegacyProof: true,
+        ),
+      ],
+      get: (path) async {
+        requested.add(path);
+        if (path == '/vault/file-v2') {
+          return {
+            'files': [
+              {
+                'file_id': 'ready-v2',
+                'verification_state': 'client_verified',
+                'lifecycle_state': 'client_v2_ready',
+              },
+            ],
+          };
+        }
+        if (path == '/vault/file-v2/ready-v2/manifest') return ready;
+        fail('Unexpected private GET: $path');
+      },
+    );
+    final index = await loader.load();
+    expect(index.files, hasLength(2));
+    expect(index.files.first.title, 'passport front.jpg');
+    expect(index.files.last.requiresLegacyProof, isTrue);
+    expect(requested.any((path) => path.contains('legacy-back')), isFalse);
+    final found = ZkLocalChatRouter.resolve(
+      prompt: 'Find my passport back photo',
+      savedItems: index.savedItems,
+      files: index.files,
+    );
+    expect(found.selection?.id, 'legacy-back');
+    expect(found.maySendToGeneralAi, isFalse);
+  });
+
   test('description not present in encrypted metadata is not invented', () {
     const photo = ZkLocalChatRecord(
       kind: ZkLocalChatKind.file,

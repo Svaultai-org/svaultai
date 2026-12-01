@@ -29,6 +29,9 @@ class ZkLocalChatRecord {
   final String? mimeType;
   final ZkLocalMediaKind mediaKind;
 
+  /// Older files open with a fresh local proof and must never use the V2 card.
+  final bool requiresLegacyProof;
+
   const ZkLocalChatRecord({
     required this.kind,
     required this.id,
@@ -36,6 +39,7 @@ class ZkLocalChatRecord {
     this.searchText = '',
     this.mimeType,
     this.mediaKind = ZkLocalMediaKind.other,
+    this.requiresLegacyProof = false,
   });
 }
 
@@ -258,8 +262,7 @@ class ZkLocalChatRouter {
     if (_mutationCue.hasMatch(query) && !isHowTo) {
       return const ZkLocalChatResult(ZkLocalChatDisposition.unsupportedAction);
     }
-    final isPrivate =
-        forcePrivate ||
+    final isPrivate = forcePrivate ||
         _privateCue.hasMatch(query) ||
         (hasLookup && (hasMy || hasAsset)) ||
         (hasMy && !isHowTo);
@@ -394,7 +397,10 @@ class ZkLocalFileRelations {
               'file_id': file.id,
               'file_name': file.title,
               'mime_type': file.mimeType ?? '',
-              'zk_private_chat_v2': true,
+              if (file.requiresLegacyProof)
+                'pin_free_chat_file': true
+              else
+                'zk_private_chat_v2': true,
             },
             'relationship_type': 'similar_saved_name',
             'confidence_label': 'weak',

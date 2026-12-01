@@ -19493,6 +19493,16 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
       final index = await zk_chat_index.ZkPrivateChatIndexLoader(
         mvk: mvk!,
         accessIsCurrent: currentAccess,
+        allowPartialFileListing: true,
+        loadAdditionalFiles:
+            ZkPinFreeFileSession.instance.listOfferedForToken(token) &&
+            ZkPinFreeFileSession.instance.downloadOfferedForToken(token)
+                ? () => _pinFreePrivateChatFileRecords(
+                    client: client,
+                    token: token,
+                    accessIsCurrent: currentAccess,
+                  )
+                : null,
         get: (path) => client.zkPrivateChatCiphertextGet(
           authToken: token,
           path: path,
@@ -19716,6 +19726,15 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
         extractedTextByteLimit: 256 * 1024,
         totalTextByteLimit: 4 * 1024 * 1024,
         allowPartialFileListing: true,
+        loadAdditionalFiles:
+            ZkPinFreeFileSession.instance.listOfferedForToken(token) &&
+            ZkPinFreeFileSession.instance.downloadOfferedForToken(token)
+                ? () => _pinFreePrivateChatFileRecords(
+                    client: client,
+                    token: token,
+                    accessIsCurrent: currentAccess,
+                  )
+                : null,
         get: (path) => client.zkPrivateChatCiphertextGet(
           authToken: token,
           path: path,
@@ -19740,7 +19759,9 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
                 fileId: file.id,
                 fileName: file.title,
                 mimeType: file.mimeType,
-                payload: const {'zk_private_chat_v2': true},
+                payload: file.requiresLegacyProof
+                    ? const {'pin_free_chat_file': true}
+                    : const {'zk_private_chat_v2': true},
               ),
             );
           }
@@ -21779,6 +21800,68 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
     return true;
   }
 
+  Future<List<_VaultStoredFile>> _listPinFreePrivateChatFiles({
+    required VaultAIClient client,
+    required String token,
+    required bool Function() accessIsCurrent,
+  }) async {
+    if (!accessIsCurrent() ||
+        !ZkPinFreeFileSession.instance.listOfferedForToken(token) ||
+        !ZkPinFreeFileSession.instance.downloadOfferedForToken(token)) {
+      throw StateError('Private file access changed');
+    }
+    final inventory = await client.listZkVaultFilesWithRetiredV2(
+      authToken: token, requireLegacyComplete: true,
+    );
+    if (!accessIsCurrent()) throw StateError('Vault session changed');
+    final raw = inventory['files'];
+    if (raw is! List || raw.length > 500) {
+      throw const FormatException('Private file inventory is unavailable');
+    }
+    final files = <_VaultStoredFile>[];
+    final ids = <String>{};
+    for (final entry in raw) {
+      if (entry is! Map) {
+        throw const FormatException('Private file inventory is incomplete');
+      }
+      final file = _VaultStoredFile.fromJson(Map<String, dynamic>.from(entry));
+      if (file.id.isEmpty || !ids.add(file.id)) {
+        throw const FormatException('Private file inventory is invalid');
+      }
+      files.add(file);
+    }
+    if (!accessIsCurrent()) throw StateError('Vault session changed');
+    return files;
+  }
+
+  zk_private_chat.ZkLocalChatRecord _privateChatFileRecord(
+      _VaultStoredFile file) =>
+      zk_private_chat.ZkLocalChatRecord(
+        kind: zk_private_chat.ZkLocalChatKind.file,
+        id: file.id,
+        title: (file.savedName ?? '').trim().isNotEmpty
+            ? file.savedName!.trim() : file.fileName,
+        searchText: '${file.fileName} ${file.assetType ?? ''} '
+            '${file.relativePath ?? ''}',
+        mimeType: file.contentType,
+        mediaKind: zk_chat_index.ZkPrivateChatIndexLoader.mediaKindFor(
+          file.contentType, file.fileName,
+        ),
+        requiresLegacyProof: !file.v2Available,
+      );
+
+  Future<List<zk_private_chat.ZkLocalChatRecord>>
+      _pinFreePrivateChatFileRecords({
+    required VaultAIClient client,
+    required String token,
+    required bool Function() accessIsCurrent,
+  }) async {
+    final files = await _listPinFreePrivateChatFiles(
+      client: client, token: token, accessIsCurrent: accessIsCurrent,
+    );
+    return [for (final file in files) _privateChatFileRecord(file)];
+  }
+
   /// A private chat filename lookup reads only session-scoped metadata. An
   /// older match becomes a card only when the same session has the proof-only
   /// download offer; opening that card derives its key on this device.
@@ -21788,6 +21871,9 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
     required String text,
     required bool Function() accessIsCurrent,
   }) async {
+    if (_zkPrivateChatFlow?.shouldUsePreviousPrivateResult(text) == true) {
+      return false;
+    }
     final query = extractLocalFileLookupQuery(text);
     if (query == null) return false;
     final listOffered = ZkPinFreeFileSession.instance.listOfferedForToken(token);
@@ -21799,21 +21885,9 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
           'Private file access changed. Sign in again to search your files.');
       return true;
     }
-    if (!accessIsCurrent()) throw StateError('Vault session changed');
-    final inventory = await client.listVaultFiles(
-      vaultName: '', pin: '', authToken: token,
+    final files = await _listPinFreePrivateChatFiles(
+      client: client, token: token, accessIsCurrent: accessIsCurrent,
     );
-    if (!accessIsCurrent()) throw StateError('Vault session changed');
-    final raw = inventory['files'];
-    if (raw is! List || raw.length > 500) {
-      throw const FormatException('Private file inventory is unavailable');
-    }
-    final files = raw.whereType<Map<String, dynamic>>()
-        .map(_VaultStoredFile.fromJson)
-        .toList(growable: false);
-    if (files.length != raw.length) {
-      throw const FormatException('Private file inventory is incomplete');
-    }
     final lookup = resolveLocalVaultFileLookupResult(
       query: query,
       files: files.map((file) => VaultLocalFileLookupEntry(
@@ -21823,8 +21897,16 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
       )),
     );
     if (lookup.isAmbiguous) {
+      final byId = {for (final file in files) file.id: file};
+      final choices = [
+        for (final candidate in lookup.candidates.take(5))
+          _privateChatFileRecord(byId[candidate.entry.id]!),
+      ];
+      _zkPrivateChatFlow?.rememberLocalMatches(choices);
+      final labels = choices.map((file) => '“${file.title}”').join(', ');
       _appendLocalVaultReply(text,
-          'Several saved files match "$query". Open Files and choose one.');
+          'Several saved files match "$query": $labels. '
+          'Say "show the first one" or "show the second one" to choose.');
       return true;
     }
     final match = lookup.match;
@@ -21835,7 +21917,7 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
     }
     final file = selected.single;
     final label = match.entry.displayName;
-    _zkPrivateChatFlow?.clear();
+    _zkPrivateChatFlow?.rememberLocalSelection(_privateChatFileRecord(file));
     setState(() {
       selectedSection = _DashboardSection.chat;
       _nextSelectionHint = {'kind': 'file', 'id': file.id};
@@ -22062,6 +22144,43 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
       );
       return;
     }
+    if (_zkPrivateChatFlow == null ||
+        _zkPrivateChatToken != token ||
+        _zkPrivateChatVaultId != vaultId ||
+        !identical(_zkPrivateChatMvk, mvk)) {
+      _zkPrivateChatToken = token;
+      _zkPrivateChatVaultId = vaultId;
+      _zkPrivateChatMvk = mvk;
+      _zkPrivateChatFlow = zk_chat_flow.ZkPrivateChatFlow(
+        accessIsCurrent: currentAccess,
+        loadIndex: () => zk_chat_index.ZkPrivateChatIndexLoader(
+          mvk: mvk,
+          accessIsCurrent: currentAccess,
+          allowPartialFileListing: true,
+          loadAdditionalFiles:
+              ZkPinFreeFileSession.instance.listOfferedForToken(token) &&
+              ZkPinFreeFileSession.instance.downloadOfferedForToken(token)
+                  ? () => _pinFreePrivateChatFileRecords(
+                      client: client,
+                      token: token,
+                      accessIsCurrent: currentAccess,
+                    )
+                  : null,
+          get: (path) => client.zkPrivateChatCiphertextGet(
+            authToken: token,
+            path: path,
+            accessGuard: () {
+              if (!currentAccess()) throw StateError('Vault access changed');
+            },
+          ),
+        ).load(),
+        sendGeneral: (prompt, history) => client.zkGeneralChat(
+          authToken: token,
+          message: prompt,
+          history: history,
+        ),
+      );
+    }
     try {
       if (await _tryPinFreeChatFileLookup(
         client: client,
@@ -22077,33 +22196,6 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
         'Private file search is unavailable. Please try again later.',
       );
       return;
-    }
-    if (_zkPrivateChatFlow == null ||
-        _zkPrivateChatToken != token ||
-        _zkPrivateChatVaultId != vaultId ||
-        !identical(_zkPrivateChatMvk, mvk)) {
-      _zkPrivateChatToken = token;
-      _zkPrivateChatVaultId = vaultId;
-      _zkPrivateChatMvk = mvk;
-      _zkPrivateChatFlow = zk_chat_flow.ZkPrivateChatFlow(
-        accessIsCurrent: currentAccess,
-        loadIndex: () => zk_chat_index.ZkPrivateChatIndexLoader(
-          mvk: mvk,
-          accessIsCurrent: currentAccess,
-          get: (path) => client.zkPrivateChatCiphertextGet(
-            authToken: token,
-            path: path,
-            accessGuard: () {
-              if (!currentAccess()) throw StateError('Vault access changed');
-            },
-          ),
-        ).load(),
-        sendGeneral: (prompt, history) => client.zkGeneralChat(
-          authToken: token,
-          message: prompt,
-          history: history,
-        ),
-      );
     }
     setState(() {
       selectedSection = _DashboardSection.chat;
@@ -22142,7 +22234,9 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
               fileId: selected.id,
               fileName: selected.title,
               mimeType: selected.mimeType,
-              payload: const {'zk_private_chat_v2': true},
+              payload: selected.requiresLegacyProof
+                  ? const {'pin_free_chat_file': true}
+                  : const {'zk_private_chat_v2': true},
             );
           } else {
             answer = _Msg(

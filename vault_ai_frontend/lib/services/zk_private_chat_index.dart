@@ -50,6 +50,10 @@ class ZkPrivateChatIndexLoader {
   final int totalTextByteLimit;
   final bool allowPartialFileListing;
 
+  /// Locally decrypted, proof-readable file metadata from this same session.
+  /// It is never sent to a general AI request.
+  final Future<List<ZkLocalChatRecord>> Function()? loadAdditionalFiles;
+
   const ZkPrivateChatIndexLoader({
     required this.mvk,
     required this.get,
@@ -61,6 +65,7 @@ class ZkPrivateChatIndexLoader {
     this.extractedTextByteLimit = maxTotalTextBytes,
     this.totalTextByteLimit = maxTotalTextBytes,
     this.allowPartialFileListing = false,
+    this.loadAdditionalFiles,
   });
 
   void _checkAccess() {
@@ -244,11 +249,28 @@ class ZkPrivateChatIndexLoader {
             title: manifest.displayName,
             searchText: content,
             mimeType: manifest.contentType,
-            mediaKind: _mediaKind(manifest.contentType, manifest.displayName),
+            mediaKind: mediaKindFor(manifest.contentType, manifest.displayName),
           ),
         );
       } catch (_) {
         incomplete = true;
+      }
+    }
+    if (loadAdditionalFiles != null) {
+      final additional = await loadAdditionalFiles!();
+      _checkAccess();
+      if (additional.length > 500) {
+        throw const FormatException('Private file metadata exceeds safe limit');
+      }
+      final knownIds = files.map((file) => file.id).toSet();
+      final additionalIds = <String>{};
+      for (final file in additional) {
+        if (file.kind != ZkLocalChatKind.file ||
+            file.id.isEmpty ||
+            !additionalIds.add(file.id)) {
+          throw const FormatException('Private file metadata is invalid');
+        }
+        if (knownIds.add(file.id)) files.add(file);
       }
     }
     _checkAccess();
@@ -256,7 +278,8 @@ class ZkPrivateChatIndexLoader {
       savedItems: savedItems,
       files: files,
       incomplete: incomplete,
-      totalListedFiles: fileRows.length,
+      totalListedFiles:
+          fileRows.length > files.length ? fileRows.length : files.length,
       contentIndexedFiles: contentIndexedFiles,
     );
   }
@@ -271,7 +294,7 @@ class ZkPrivateChatIndexLoader {
         lowerName.endsWith('.json');
   }
 
-  static ZkLocalMediaKind _mediaKind(String? mime, String name) {
+  static ZkLocalMediaKind mediaKindFor(String? mime, String name) {
     final lowerMime = (mime ?? '').toLowerCase();
     final lowerName = name.toLowerCase();
     if (lowerMime.startsWith('image/') ||

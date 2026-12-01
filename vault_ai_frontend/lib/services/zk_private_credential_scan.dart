@@ -26,7 +26,7 @@ class ZkPrivateCredentialScanResult {
         ? 'I did not find likely credential-related files.'
         : 'I found $found possible credential-related '
             '${found == 1 ? 'file' : 'files'}.';
-    final coverage = 'I checked saved names for $readyFilesChecked ready '
+    final coverage = 'I checked saved names for $readyFilesChecked accessible '
         'private ${readyFilesChecked == 1 ? 'file' : 'files'} and locally '
         'searchable text for $textFilesChecked.';
     final omitted = listedFiles - readyFilesChecked;

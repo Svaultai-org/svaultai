@@ -372,6 +372,7 @@ class VaultFileListCard extends StatefulWidget {
     final size = raw['size_bytes'];
     final payload = <String, dynamic>{
       if (raw['zk_private_chat_v2'] == true) 'zk_private_chat_v2': true,
+      if (raw['pin_free_chat_file'] == true) 'pin_free_chat_file': true,
       if (relativePath != null && relativePath.isNotEmpty)
         'relative_path': relativePath,
       if (savedName != null && savedName.isNotEmpty) 'saved_name': savedName,
