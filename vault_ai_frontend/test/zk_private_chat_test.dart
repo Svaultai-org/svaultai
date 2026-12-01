@@ -127,10 +127,15 @@ void main() {
     final mock = MockClient((request) async {
       requests++;
       expect(request.method, 'POST');
-      expect(request.url.path, '/chat/zk/general');
       expect(request.headers['Authorization'], 'Bearer synthetic-token');
       final body = jsonDecode(request.body) as Map<String, dynamic>;
-      expect(body.keys.toSet(), {'message', 'history'});
+      if (request.url.path == '/chat/zk/general/authorize') {
+        expect(body.keys.toSet(), {'digest'});
+        return http.Response('{"code":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}', 200);
+      }
+      expect(request.url.path, '/chat/zk/general');
+      expect(body.keys.toSet(), {'message', 'history', 'approval_code'});
+      expect(body['approval_code'], 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa');
       expect(request.body, isNot(contains('synthetic-file-1')));
       expect(request.body, isNot(contains('synthetic-item-1')));
       expect(request.body, isNot(contains('"pin"')));
@@ -141,12 +146,17 @@ void main() {
       baseUrl: 'https://example.invalid',
       httpClient: mock,
     );
+    final code = await client.authorizeZkGeneralChat(
+      authToken: 'synthetic-token',
+      digest: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+    );
     final reply = await client.zkGeneralChat(
       authToken: 'synthetic-token',
       message: 'How does two-factor authentication work?',
+      approvalCode: code,
     );
     expect(reply, 'A general answer');
-    expect(requests, 1);
+    expect(requests, 2);
   });
 
   test('private index transport sends only bearer-scoped ciphertext GETs',

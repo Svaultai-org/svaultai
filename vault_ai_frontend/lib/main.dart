@@ -69,6 +69,7 @@ import 'services/zk_active_mvk.dart' as zk_mvk_store;
 import 'services/private_content_pin_guard.dart' as private_content_guard;
 import 'services/zk_private_chat.dart' as zk_private_chat;
 import 'services/zk_general_chat_bridge.dart' as zk_general_bridge;
+import 'services/zk_general_chat_consent.dart' as zk_general_consent;
 import 'services/zk_private_chat_flow.dart' as zk_chat_flow;
 import 'services/zk_private_chat_index.dart' as zk_chat_index;
 import 'services/zk_private_provider_evidence.dart' as zk_provider_evidence;
@@ -22366,6 +22367,92 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
     }
   }
 
+  Future<bool> _reviewZkGeneralChatPacket(
+    zk_general_consent.ZkGeneralChatPacket packet,
+  ) async {
+    if (!mounted) return false;
+    final approved = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Send general chat to OpenAI?'),
+        content: SizedBox(
+          width: 560,
+          height: 420,
+          child: SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'OpenAI will receive the current message and every '
+                  'previous general-chat turn shown below. Review all of '
+                  'it before sending.',
+                ),
+                const SizedBox(height: 16),
+                const Text('Current message',
+                    style: TextStyle(fontWeight: FontWeight.bold)),
+                SelectableText(packet.message),
+                const SizedBox(height: 16),
+                Text('Previous general messages (${packet.history.length})',
+                    style: const TextStyle(fontWeight: FontWeight.bold)),
+                if (packet.history.isEmpty)
+                  const Text('None')
+                else
+                  for (final turn in packet.history) ...[
+                    const SizedBox(height: 12),
+                    Text(turn.role == 'user' ? 'You' : 'SVaultAI',
+                        style: const TextStyle(fontWeight: FontWeight.bold)),
+                    SelectableText(turn.content),
+                  ],
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Keep on this device'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('Send to OpenAI'),
+          ),
+        ],
+      ),
+    );
+    return approved == true;
+  }
+
+  Future<String> _sendApprovedZkGeneralChat({
+    required VaultAIClient client,
+    required String token,
+    required String prompt,
+    required List<zk_private_chat.ZkGeneralChatTurn> history,
+    required bool Function() currentAccess,
+  }) => zk_general_consent.sendApprovedGeneralChat(
+    packet: zk_general_consent.ZkGeneralChatPacket(
+      message: prompt, history: history,
+    ),
+    review: _reviewZkGeneralChatPacket,
+    accessGuard: () {
+      if (!currentAccess()) throw StateError('Vault access changed');
+    },
+    authorize: (digest) => client.authorizeZkGeneralChat(
+      authToken: token, digest: digest,
+      accessGuard: () {
+        if (!currentAccess()) throw StateError('Vault access changed');
+      },
+    ),
+    transmit: (message, approvedHistory, code) => client.zkGeneralChat(
+      authToken: token,
+      message: message,
+      history: approvedHistory,
+      approvalCode: code,
+      accessGuard: () {
+        if (!currentAccess()) throw StateError('Vault access changed');
+      },
+    ),
+  );
+
   Future<void> _sendZkGeneralBridgeChat({
     required AppState app,
     required String token,
@@ -22408,13 +22495,9 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
       _zkGeneralChatBridge = zk_general_bridge.ZkGeneralChatBridge(
         accessIsCurrent: currentAccess,
         vaultName: vaultName,
-        sendGeneral: (prompt, history) => client.zkGeneralChat(
-          authToken: token,
-          message: prompt,
-          history: history,
-          accessGuard: () {
-            if (!currentAccess()) throw StateError('Vault access changed');
-          },
+        sendGeneral: (prompt, history) => _sendApprovedZkGeneralChat(
+          client: client, token: token, prompt: prompt, history: history,
+          currentAccess: currentAccess,
         ),
       );
     }
@@ -22435,6 +22518,10 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
         thinking = false;
       });
       _scrollToBottom();
+    } on zk_general_consent.GeneralChatApprovalDeclined {
+      if (currentAccess()) {
+        _appendAssistantMessage('Kept on this device. Nothing was sent to OpenAI.');
+      }
     } catch (_) {
       if (currentAccess()) {
         _appendAssistantMessage(
@@ -22601,10 +22688,9 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
             },
           ),
         ).load(),
-        sendGeneral: (prompt, history) => client.zkGeneralChat(
-          authToken: token,
-          message: prompt,
-          history: history,
+        sendGeneral: (prompt, history) => _sendApprovedZkGeneralChat(
+          client: client, token: token, prompt: prompt, history: history,
+          currentAccess: memoryAccessIsCurrent,
         ),
         vaultName: app.vaultName,
       );
@@ -22738,6 +22824,10 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
         }
       });
       _scrollToBottom();
+    } on zk_general_consent.GeneralChatApprovalDeclined {
+      if (currentAccess()) {
+        _appendAssistantMessage('Kept on this device. Nothing was sent to OpenAI.');
+      }
     } catch (_) {
       if (currentAccess()) {
         _appendAssistantMessage(

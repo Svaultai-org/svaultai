@@ -185,7 +185,7 @@ void main() {
         expect(request.url.path, '/chat/zk/general');
         expect(request.headers['Authorization'], 'Bearer synthetic-token');
         final body = jsonDecode(request.body) as Map<String, dynamic>;
-        expect(body.keys.toSet(), {'message', 'history'});
+        expect(body.keys.toSet(), {'message', 'history', 'approval_code'});
         expect(request.body, isNot(contains('"pin"')));
         expect(request.body, isNot(contains('vault_name')));
         expect(request.body, isNot(contains('synthetic-private-file')));
@@ -200,6 +200,7 @@ void main() {
         authToken: 'synthetic-token',
         message: prompt,
         history: history,
+        approvalCode: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
         accessGuard: () {},
       ),
     );

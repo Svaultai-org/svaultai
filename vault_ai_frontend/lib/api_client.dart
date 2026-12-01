@@ -2071,9 +2071,42 @@ class VaultAIClient {
 
   /// Separate PIN-free general chat. Call only after the local ZK router
   /// returns `general`; vault records and private lookup results stay local.
+  Future<String> authorizeZkGeneralChat({
+    required String authToken,
+    required String digest,
+    void Function()? accessGuard,
+  }) async {
+    accessGuard?.call();
+    if (!RegExp(r'^[a-f0-9]{64}$').hasMatch(digest)) {
+      throw ArgumentError('Invalid general chat digest');
+    }
+    final response = await _sessionHttp.post(
+      Uri.parse('$baseUrl/chat/zk/general/authorize'),
+      headers: _defaultHeaders(authToken: authToken, json: true),
+      body: jsonEncode({'digest': digest}),
+    );
+    accessGuard?.call();
+    if (response.statusCode != 200) {
+      _throwIfAuthExpired(response.statusCode, response.body);
+      _throwIfDeviceNotTrusted(response.statusCode, response.body);
+      throw Exception(_formatBackendError(
+        prefix: 'General chat approval failed',
+        statusCode: response.statusCode,
+        responseBody: response.body,
+      ));
+    }
+    final decoded = jsonDecode(response.body);
+    final code = decoded is Map ? decoded['code'] : null;
+    if (code is! String || !RegExp(r'^[a-f0-9]{32}$').hasMatch(code)) {
+      throw const FormatException('Invalid general chat approval response');
+    }
+    return code;
+  }
+
   Future<String> zkGeneralChat({
     required String authToken,
     required String message,
+    required String approvalCode,
     List<zk_private_chat.ZkGeneralChatTurn> history = const [],
     void Function()? accessGuard,
   }) async {
@@ -2083,6 +2116,10 @@ class VaultAIClient {
       message: message,
       history: history,
     );
+    if (!RegExp(r'^[a-f0-9]{32}$').hasMatch(approvalCode)) {
+      throw ArgumentError('Invalid general chat approval');
+    }
+    body['approval_code'] = approvalCode;
     final response = await _sessionHttp.post(
       uri,
       headers: _defaultHeaders(authToken: authToken, json: true),
