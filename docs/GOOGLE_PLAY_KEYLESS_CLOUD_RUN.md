@@ -14,7 +14,8 @@ SERVICE=svaultai-google-play-billing
 RUNTIME_SERVICE_ACCOUNT=svaultai-play-billing@svaultai-production.iam.gserviceaccount.com
 BUILD_SERVICE_ACCOUNT=svaultai-cloud-run-builder@svaultai-production.iam.gserviceaccount.com
 PACKAGE_NAME=com.svaultai.app
-PRODUCT_ID=svaultai_storage_50gb
+CATALOG_VERSION=2026-12-01
+PRODUCT_IDS=svaultai_storage_50gb,svaultai_storage_100gb,svaultai_storage_150gb,svaultai_storage_200gb,svaultai_storage_250gb,svaultai_storage_300gb,svaultai_storage_500gb,svaultai_storage_1tb
 BASE_PLAN_ID=monthly-auto
 BASE_PLAN_TYPE=AUTO_RENEWING
 BILLING_PERIOD=P1M
@@ -142,7 +143,7 @@ Do not set `GOOGLE_APPLICATION_CREDENTIALS` and do not mount a JSON credential.
 Deploy the reviewed Hostinger backend image, then run:
 
 ```bash
-docker exec vaultai-backend python scripts/verify_google_play_bridge.py
+docker exec vaultai-backend python scripts/verify_google_play_bridge.py --all-products
 curl --fail --silent --show-error https://api.svaultai.com/health
 ```
 
@@ -156,6 +157,7 @@ GOOGLE_PLAY_PRODUCT_ID=svaultai_storage_50gb
 GOOGLE_PLAY_BASE_PLAN_ID=monthly-auto
 GOOGLE_PLAY_BASE_PLAN_TYPE=AUTO_RENEWING
 GOOGLE_PLAY_BILLING_PERIOD=P1M
+GOOGLE_PLAY_CATALOG_PRODUCTS_VERIFIED=8
 ```
 
 ## RTDN: direct authenticated delivery to Hostinger
@@ -183,8 +185,8 @@ disabled because Hostinger requires the standard signed Pub/Sub envelope.
 - `iam.disableServiceAccountKeyCreation` stays enabled.
 - No service-account key exists in source, images, Hostinger, Cloud Run, or the
   Android app.
-- The bridge sends Google only the fixed package/product and opaque Play
-  purchase token required by Android Publisher.
+- The bridge sends Google only the fixed package, an allowlisted catalog
+  product, and opaque Play purchase token required by Android Publisher.
 - Vault plaintext, PINs, MVKs, credentials, files, memories, wallet keys, and
   seed phrases never enter the bridge.
 - Hostinger verifies the signed bridge response and independently validates

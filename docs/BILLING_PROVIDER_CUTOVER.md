@@ -73,7 +73,7 @@ metadata server. The bridge rejects any configured
 account after credential refresh, and exposes only three fixed operations:
 
 - authoritative SubscriptionsV2 lookup;
-- acknowledgement for the one fixed product;
+- acknowledgement for the verified product in the eight-tier fixed catalog;
 - a read-only fixed-catalog/ADC production probe.
 
 It has no database, account authentication, vault code, or entitlement-writing
@@ -96,7 +96,7 @@ Deploy the bridge and configure Hostinger exactly as documented in
 Hostinger backend container; it makes no purchase and writes no entitlement:
 
 ```bash
-python scripts/verify_google_play_bridge.py
+python scripts/verify_google_play_bridge.py --all-products
 ```
 
 ## Exact RTDN Pub/Sub configuration
