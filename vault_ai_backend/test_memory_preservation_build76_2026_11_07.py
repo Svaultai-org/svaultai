@@ -96,6 +96,18 @@ class MemoryMigrationPreservationTests(unittest.TestCase):
                 detected_type_ciphertext BLOB, detected_service_ciphertext BLOB,
                 asset_type_ciphertext BLOB, unknown_custom TEXT
             );
+            CREATE TABLE vault_items (
+                id INTEGER PRIMARY KEY, vault_id TEXT,
+                item_type TEXT, service TEXT,
+                item_type_ciphertext BLOB, service_ciphertext BLOB,
+                encrypted_data TEXT, payload_ciphertext BLOB
+            );
+            CREATE TABLE notifications (
+                id INTEGER PRIMARY KEY, vault_id TEXT,
+                title TEXT, body TEXT, metadata TEXT,
+                title_ciphertext BLOB, body_ciphertext BLOB,
+                metadata_ciphertext BLOB
+            );
             CREATE TABLE vault_metadata_migration_state (
                 vault_id TEXT PRIMARY KEY, uploaded_files_done_upto TEXT,
                 vault_items_done_upto TEXT, notifications_done_upto TEXT,

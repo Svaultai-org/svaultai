@@ -399,14 +399,15 @@ def next_batch(
         )
         state = cur.fetchone() or {}
 
-        completed: list[str] = [
-            name
-            for name, spec in _TABLES.items()
-            if state.get(spec.cursor_column) is not None
-        ]
+        completed: list[str] = []
 
         for name, spec in _TABLES.items():
-            if state.get(spec.cursor_column) is not None:
+            # Earlier builds treated this timestamp as a permanent finish
+            # marker. Legacy writes made after it were never revisited. The
+            # dedicated file repair path handles already-completed file
+            # tables with per-file CAS; recheck the other tables on unlock.
+            if name == "uploaded_files" and state.get(spec.cursor_column) is not None:
+                completed.append(name)
                 continue
 
             plaintext_filter = " OR ".join(
@@ -435,18 +436,27 @@ def next_batch(
             rows_raw = cur.fetchall() or []
 
             if not rows_raw:
-                cur.execute(
-                    f"""
-                    UPDATE vault_metadata_migration_state
-                       SET {spec.cursor_column} = NOW(),
-                           updated_at = NOW()
-                     WHERE vault_id = %s
-                    """,
-                    (principal["vault_id"],),
-                )
-                conn.commit()
+                if state.get(spec.cursor_column) is None:
+                    cur.execute(
+                        f"""
+                        UPDATE vault_metadata_migration_state
+                           SET {spec.cursor_column} = NOW(),
+                               updated_at = NOW()
+                         WHERE vault_id = %s
+                        """,
+                        (principal["vault_id"],),
+                    )
+                    conn.commit()
                 completed.append(name)
                 continue
+
+            if state.get("completed_at") is not None:
+                cur.execute(
+                    """UPDATE vault_metadata_migration_state
+                          SET completed_at = NULL, updated_at = NOW()
+                        WHERE vault_id = %s""",
+                    (principal["vault_id"],),
+                )
 
             cur.execute(
                 f"""
@@ -707,17 +717,35 @@ def status(
             (principal["vault_id"],),
         )
         state = cur.fetchone() or {}
+        completed: list[str] = []
+        pending: list[str] = []
+        # A cursor can predate later legacy writes. Report the current data
+        # state so clients never mistake stale completed_at for coverage.
+        for name, spec in _TABLES.items():
+            plaintext_filter = " OR ".join(
+                f"{col} IS NOT NULL" for col in spec.plaintext_columns
+            )
+            needs_copy = (
+                "AND payload_ciphertext IS NULL"
+                if name == "vault_ai_memory" else ""
+            )
+            cur.execute(
+                f"""SELECT EXISTS (SELECT 1 FROM {spec.table}
+                      WHERE vault_id = %s AND ({plaintext_filter})
+                      {needs_copy}) AS needs_copy""",
+                (principal["vault_id"],),
+            )
+            if cur.fetchone()["needs_copy"]:
+                pending.append(name)
+            elif state.get(spec.cursor_column) is not None:
+                completed.append(name)
+            else:
+                pending.append(name)
         conn.commit()
     finally:
         conn.close()
 
-    completed = [
-        name for name, spec in _TABLES.items()
-        if state.get(spec.cursor_column) is not None
-    ]
-    pending = [name for name in _TABLES if name not in completed]
-
-    completed_at = state.get("completed_at")
+    completed_at = state.get("completed_at") if not pending else None
     completed_at_iso = completed_at.isoformat() if completed_at else None
 
     return MigrationStatusResponse(
