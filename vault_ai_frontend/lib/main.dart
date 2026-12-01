@@ -1053,6 +1053,19 @@ const bool kEnableLinkedOldInheritanceKeyCheck = bool.fromEnvironment(
 ) && kEnableZkBeneficiaryProof && kEnableZkBeneficiaryV2Pairing &&
     kSignedBeneficiaryClientEnabled;
 
+const bool kEnableLinkedOldInheritanceItemImport = bool.fromEnvironment(
+  'VAULTAI_ENABLE_LINKED_INHERITANCE_MIXED_ITEM_IMPORT',
+  defaultValue: false,
+) && kEnableLinkedOldInheritanceKeyCheck &&
+    bool.fromEnvironment(
+      'VAULTAI_ENABLE_LINKED_INHERITANCE_RELEASE_READBACK',
+      defaultValue: false,
+    ) &&
+    bool.fromEnvironment(
+      'VAULTAI_ENABLE_LINKED_INHERITANCE_READBACK_PROOF',
+      defaultValue: false,
+    );
+
 const bool kEnableZkLegacyFileDeleteProof = bool.fromEnvironment(
   'VAULTAI_ENABLE_ZK_LEGACY_FILE_DELETE_PROOF',
   defaultValue: false,
@@ -13080,6 +13093,93 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
     }
   }
 
+  Future<void> _beneficiaryCopyLinkedOldItems({
+    required int linkId,
+    required String passerLabel,
+  }) async {
+    if (!kEnableLinkedOldInheritanceItemImport) return;
+    final app = context.read<AppState>();
+    final token = app.sessionToken;
+    final vaultId = app.vaultId;
+    final sk = zk_sk_store.ZkActiveSkVault.current();
+    final mvk = zk_mvk_store.ZkActiveMvk.current();
+    if (token == null || vaultId == null || sk == null || mvk == null ||
+        !_privateBeneficiarySession(app, token) ||
+        zk_sk_store.ZkActiveSkVault.currentVaultId() != vaultId ||
+        zk_mvk_store.ZkActiveMvk.currentVaultId() != vaultId) {
+      _showSnack('Unlock your private vault before copying saved items.');
+      return;
+    }
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogCtx) => AlertDialog(
+        backgroundColor: VaultColors.surfaceElevated,
+        title: Text('Copy saved items from $passerLabel?'),
+        content: const Text('This copies the released saved items into your '
+            'vault. The owner’s originals and older inheritance link stay '
+            'saved. Files and wallet accounts are separate.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogCtx, false),
+              child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(dialogCtx, true),
+              child: const Text('Copy saved items')),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    final epoch = app._sessionEpoch;
+    bool current() => mounted && app.unlocked && app._sessionForeground &&
+        !app.sessionVerificationBlocked &&
+        app._isCurrentSession(token, epoch) && app.vaultId == vaultId &&
+        identical(zk_sk_store.ZkActiveSkVault.current(), sk) &&
+        zk_sk_store.ZkActiveSkVault.currentVaultId() == vaultId &&
+        identical(zk_mvk_store.ZkActiveMvk.current(), mvk) &&
+        zk_mvk_store.ZkActiveMvk.currentVaultId() == vaultId;
+    if (!current()) return;
+    final client = VaultAIClient(baseUrl: backendBaseUrl);
+    try {
+      final entered = await _promptForActionPin(
+          context, 'Verify private inheritance copy');
+      if (entered == null || !current()) return;
+      final proof = rejectPinShapedZkProof(
+          await _zkActionProof(app, token, entered));
+      if (!current()) throw StateError('Beneficiary access changed');
+      final receipt = await client.proveReleasedLinkedOldInheritanceReadback(
+        authToken: token,
+        linkId: linkId,
+        beneficiaryVaultId: vaultId,
+        beneficiaryPrivateKey: sk,
+        zkProofToken: proof,
+        responseIsCurrent: current,
+      );
+      if (!current()) throw StateError('Beneficiary access changed');
+      final released = await client.readReleasedLinkedOldInheritanceV2(
+        authToken: token,
+        linkId: linkId,
+        beneficiaryVaultId: vaultId,
+        beneficiaryPrivateKey: sk,
+        responseIsCurrent: current,
+      );
+      if (!current()) throw StateError('Beneficiary access changed');
+      final result = await client.importLinkedOldInheritanceV2MixedSavedItems(
+        authToken: token,
+        beneficiaryVaultId: vaultId,
+        beneficiaryMvk: mvk,
+        released: released,
+        readbackReceipt: receipt,
+        responseIsCurrent: current,
+      );
+      if (!current()) return;
+      _showSnack(result.newItems == 0
+          ? 'Inherited saved items are already in your vault.'
+          : '${result.newItems} saved item${result.newItems == 1 ? '' : 's'} copied.');
+      await _loadInheritances();
+    } catch (e) {
+      if (app.handleApiException(e)) return;
+      if (mounted) _showSnack('Private saved-item copy paused. Try again later.');
+    }
+  }
+
   Future<void> _beneficiaryRequestAccess({
     required int linkId,
     required String passerLabel,
@@ -14654,6 +14754,23 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
                                           Icons.verified_user_outlined,
                                           size: 18),
                                       label: const Text('Check private key'),
+                                    ),
+                                  if (kEnableLinkedOldInheritanceItemImport &&
+                                      !isZkV2 && credentialsSaved &&
+                                      (pairingState == 'claimable' ||
+                                          showReveal) &&
+                                      _privateBeneficiarySession(
+                                          app, app.sessionToken ?? ''))
+                                    FilledButton.icon(
+                                      key: Key('inheritance_linked_items_$id'),
+                                      onPressed: () =>
+                                          _beneficiaryCopyLinkedOldItems(
+                                        linkId: id,
+                                        passerLabel: label,
+                                      ),
+                                      icon: const Icon(Icons.copy_outlined,
+                                          size: 18),
+                                      label: const Text('Copy saved items'),
                                     ),
                                   if (showRequest)
                                     FilledButton.icon(
