@@ -88,6 +88,27 @@ def test_register_cannot_undo_manual_revocation_with_bound_bearer():
     assert device_check.endswith("FOR UPDATE")
 
 
+def test_stolen_bound_bearer_can_only_refresh_its_existing_device():
+    conn = mock.MagicMock()
+    cursor = conn.cursor.return_value
+    cursor.fetchone.side_effect = [
+        {"vault_id": VAULT}, current_session(), {"status": "trusted"},
+    ]
+    cursor.rowcount = 1
+    with mock.patch.object(device_monitor, "get_db", return_value=conn), \
+         mock.patch.object(device_monitor, "apply_login_device_takeover") as takeover:
+        result = register()
+    assert result == {"status": "trusted", "created": False,
+                      "is_first_device": False}
+    takeover.assert_not_called()
+    sql = [call.args[0].lower() for call in cursor.execute.call_args_list]
+    assert len(sql) == 4
+    assert "set last_seen_at" in sql[-1]
+    assert "set status" not in sql[-1]
+    assert all("insert into trusted_devices" not in statement for statement in sql)
+    conn.commit.assert_called_once()
+
+
 def test_stolen_unbound_session_cannot_bind_device_under_lock():
     conn = mock.MagicMock()
     conn.cursor.return_value.fetchone.side_effect = [
@@ -257,7 +278,7 @@ def test_late_revoke_revalidates_old_session_before_touching_winning_device(sess
          mock.patch.object(device_routes, "_notify") as notify:
         with pytest.raises(HTTPException) as err:
             asyncio.run(device_routes.revoke_device_endpoint(
-                device_routes.TargetDeviceRequest(device_id=OTHER), request(),
+                device_routes.TargetDeviceRequest(device_id=OTHER, zk_proof_token="synthetic-proof"), request(),
                 {"vault_id": VAULT, "token_id": TOKEN, "device_id": DEVICE},
             ))
     assert err.value.status_code == status and err.value.detail["code"] == code
@@ -280,7 +301,7 @@ def test_revoke_cannot_pivot_header_or_adopt_an_unbound_session(header, bound):
     with mock.patch.object(device_routes, "get_db", return_value=conn):
         with pytest.raises(HTTPException) as err:
             asyncio.run(device_routes.revoke_device_endpoint(
-                device_routes.TargetDeviceRequest(device_id=OTHER), request(header),
+                device_routes.TargetDeviceRequest(device_id=OTHER, zk_proof_token="synthetic-proof"), request(header),
                 {"vault_id": VAULT, "token_id": TOKEN, "device_id": DEVICE},
             ))
     assert err.value.status_code == 403
@@ -300,7 +321,7 @@ def test_revoke_rechecks_caller_trust_under_lock_before_target(caller, code):
     with mock.patch.object(device_routes, "get_db", return_value=conn):
         with pytest.raises(HTTPException) as err:
             asyncio.run(device_routes.revoke_device_endpoint(
-                device_routes.TargetDeviceRequest(device_id=OTHER), request(),
+                device_routes.TargetDeviceRequest(device_id=OTHER, zk_proof_token="synthetic-proof"), request(),
                 {"vault_id": VAULT, "token_id": TOKEN, "device_id": DEVICE},
             ))
     assert err.value.status_code == 403 and err.value.detail["code"] == code
@@ -317,9 +338,10 @@ def test_current_trusted_device_can_still_revoke_self_or_other(target_id):
         {"device_id": target_id, "status": "trusted", "label": "Synthetic phone", "user_agent_brand": None},
     ]
     with mock.patch.object(device_routes, "get_db", return_value=conn), \
+         mock.patch.object(auth_zk_routes, "consume_recent_zk_proof_on_cursor") as proof, \
          mock.patch.object(device_routes, "_notify") as notify:
         result = asyncio.run(device_routes.revoke_device_endpoint(
-            device_routes.TargetDeviceRequest(device_id=target_id), request(),
+            device_routes.TargetDeviceRequest(device_id=target_id, zk_proof_token="synthetic-proof"), request(),
             {"vault_id": VAULT, "token_id": TOKEN, "device_id": DEVICE},
         ))
     assert result == {"status": "revoked", "device_id": target_id,
@@ -331,6 +353,56 @@ def test_current_trusted_device_can_still_revoke_self_or_other(target_id):
     assert "SET status = 'revoked'" in calls[4].args[0]
     conn.commit.assert_called_once()
     conn.rollback.assert_not_called()
+    proof.assert_called_once()
+    notify.assert_called_once()
+
+
+@pytest.mark.parametrize("action", ["approve_device_endpoint", "revoke_device_endpoint"])
+def test_stolen_trusted_bearer_cannot_manage_devices_without_fresh_pin_proof(action):
+    conn = mock.MagicMock()
+    conn.cursor.return_value.fetchone.side_effect = [
+        {"vault_id": VAULT}, current_session(), {"status": "trusted"},
+    ]
+    with mock.patch.object(device_routes, "get_db", return_value=conn), \
+         mock.patch.object(auth_zk_routes, "consume_recent_zk_proof_on_cursor",
+                           side_effect=HTTPException(status_code=401, detail="invalid proof")), \
+         mock.patch.object(device_routes, "_notify") as notify:
+        with pytest.raises(HTTPException) as error:
+            asyncio.run(getattr(device_routes, action)(
+                device_routes.TargetDeviceRequest(
+                    device_id=OTHER, zk_proof_token="forged-proof",
+                ), request(),
+                {"vault_id": VAULT, "token_id": TOKEN, "device_id": DEVICE},
+            ))
+    assert error.value.status_code == 401
+    assert conn.cursor.return_value.execute.call_count == 3
+    conn.commit.assert_not_called()
+    conn.rollback.assert_called_once()
+    notify.assert_not_called()
+
+
+def test_fresh_proof_can_approve_pending_device_in_same_transaction():
+    conn = mock.MagicMock()
+    conn.cursor.return_value.fetchone.side_effect = [
+        {"vault_id": VAULT}, current_session(), {"status": "trusted"},
+        {"device_id": OTHER, "status": "pending", "label": "Synthetic phone",
+         "user_agent_brand": None},
+    ]
+    with mock.patch.object(device_routes, "get_db", return_value=conn), \
+         mock.patch.object(auth_zk_routes, "consume_recent_zk_proof_on_cursor") as proof, \
+         mock.patch.object(device_routes, "_notify") as notify:
+        result = asyncio.run(device_routes.approve_device_endpoint(
+            device_routes.TargetDeviceRequest(
+                device_id=OTHER, zk_proof_token="synthetic-proof",
+            ), request(),
+            {"vault_id": VAULT, "token_id": TOKEN, "device_id": DEVICE},
+        ))
+    assert result["status"] == "trusted"
+    proof.assert_called_once_with("synthetic-proof", {
+        "vault_id": VAULT, "token_id": TOKEN, "device_id": DEVICE,
+    }, conn.cursor.return_value)
+    assert "SET status = 'trusted'" in conn.cursor.return_value.execute.call_args.args[0]
+    conn.commit.assert_called_once()
     notify.assert_called_once()
 
 
@@ -342,10 +414,11 @@ def test_revoke_commit_error_rolls_back_and_never_notifies_success():
     ]
     conn.commit.side_effect = RuntimeError("fixture commit failure")
     with mock.patch.object(device_routes, "get_db", return_value=conn), \
+         mock.patch.object(auth_zk_routes, "consume_recent_zk_proof_on_cursor"), \
          mock.patch.object(device_routes, "_notify") as notify:
         with pytest.raises(RuntimeError, match="fixture commit failure"):
             asyncio.run(device_routes.revoke_device_endpoint(
-                device_routes.TargetDeviceRequest(device_id=OTHER), request(),
+                device_routes.TargetDeviceRequest(device_id=OTHER, zk_proof_token="synthetic-proof"), request(),
                 {"vault_id": VAULT, "token_id": TOKEN, "device_id": DEVICE},
             ))
     conn.rollback.assert_called_once()

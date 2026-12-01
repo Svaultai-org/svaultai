@@ -1872,12 +1872,13 @@ class VaultAIClient {
   Future<Map<String, dynamic>> approveDevice({
     required String authToken,
     required String deviceId,
+    required String zkProofToken,
   }) async {
     final uri = Uri.parse('$baseUrl/devices/approve');
     final response = await _sessionHttp.post(
       uri,
       headers: _defaultHeaders(authToken: authToken, json: true),
-      body: jsonEncode({'device_id': deviceId}),
+      body: jsonEncode({'device_id': deviceId, 'zk_proof_token': zkProofToken}),
     );
     if (response.statusCode != 200) {
       _throwIfAuthExpired(response.statusCode, response.body);
@@ -1898,12 +1899,13 @@ class VaultAIClient {
   Future<Map<String, dynamic>> revokeDevice({
     required String authToken,
     required String deviceId,
+    required String zkProofToken,
   }) async {
     final uri = Uri.parse('$baseUrl/devices/revoke');
     final response = await _sessionHttp.post(
       uri,
       headers: _defaultHeaders(authToken: authToken, json: true),
-      body: jsonEncode({'device_id': deviceId}),
+      body: jsonEncode({'device_id': deviceId, 'zk_proof_token': zkProofToken}),
     );
     if (response.statusCode != 200) {
       _throwIfAuthExpired(response.statusCode, response.body);

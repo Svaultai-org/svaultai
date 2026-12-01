@@ -334,10 +334,11 @@ def test_real_late_old_revoke_cannot_touch_winning_device_but_current_can_revoke
     before = _state(vault)
     # Resume an endpoint that already passed entry-time authentication before
     # the winning login. It must now revalidate under the same vault lock.
-    with mock.patch.object(device_routes, "_notify") as notify:
+    with mock.patch.object(device_routes, "_notify") as notify, \
+         mock.patch.object(auth_zk_routes, "consume_recent_zk_proof_on_cursor"):
         with pytest.raises(HTTPException) as err:
             asyncio.run(device_routes.revoke_device_endpoint(
-                device_routes.TargetDeviceRequest(device_id=DEVICE_B),
+                device_routes.TargetDeviceRequest(device_id=DEVICE_B, zk_proof_token="synthetic-proof"),
                 _request(old["token"], DEVICE_A, "/devices/revoke"), captured_principal,
             ))
         assert err.value.status_code == 401 and err.value.detail["code"] == "session_superseded"
@@ -345,7 +346,7 @@ def test_real_late_old_revoke_cannot_touch_winning_device_but_current_can_revoke
         notify.assert_not_called()
         current_principal = asyncio.run(auth_local.verify_session_token(_request(winner["token"], DEVICE_B)))
         result = asyncio.run(device_routes.revoke_device_endpoint(
-            device_routes.TargetDeviceRequest(device_id=DEVICE_B),
+            device_routes.TargetDeviceRequest(device_id=DEVICE_B, zk_proof_token="synthetic-proof"),
             _request(winner["token"], DEVICE_B, "/devices/revoke"), current_principal,
         ))
         assert result["status"] == "revoked" and result["caller_revoked"] is True

@@ -182,12 +182,11 @@ def register_or_refresh(
     ip_prefix: Optional[str],
     session_token_id: str,
 ) -> dict:
-    """Refresh only the still-current session's device, never pivot a bearer.
+    """Refresh only a device already trusted by credential-verified login.
 
-    Registration refreshes only the device bound by a credential-verified
-    login. An unbound bearer cannot name a new trusted device. Revalidation
-    under the issuer's vault lock prevents an old request from undoing a
-    newer login's takeover.
+    Session possession never creates trust or revokes another device. Login
+    issuance performs the single-device takeover while verifying the actual
+    credential, under the issuer's vault lock.
     """
     conn = get_db()
     try:
@@ -204,19 +203,27 @@ def register_or_refresh(
             (vault_id, device_id),
         )
         device = cur.fetchone()
-        if device and device["status"] == "revoked":
-            # Explicit revocation requires a fresh credential-verified
-            # login; possession of the old bearer cannot undo it.
-            raise HTTPException(status_code=403, detail={"code": "device_revoked"})
-        outcome = apply_login_device_takeover(
-            cur, vault_id=vault_id, device_id=device_id, label=label,
-            user_agent_brand=user_agent_brand, ip_prefix=ip_prefix,
+        if not device or device["status"] != "trusted":
+            code = "device_revoked" if device and device["status"] == "revoked" else "device_reauth_required"
+            raise HTTPException(status_code=403, detail={"code": code})
+        cur.execute(
+            """
+            UPDATE trusted_devices
+               SET last_seen_at = NOW(),
+                   label = COALESCE(NULLIF(%s, ''), label),
+                   user_agent_brand = COALESCE(%s, user_agent_brand),
+                   last_ip_prefix = COALESCE(%s, last_ip_prefix)
+             WHERE vault_id = %s AND device_id = %s AND status = 'trusted'
+            """,
+            (label, user_agent_brand, ip_prefix, vault_id, device_id),
         )
+        if cur.rowcount != 1:
+            raise HTTPException(status_code=403, detail={"code": "device_reauth_required"})
         conn.commit()
         return {
             "status": "trusted",
-            "is_first_device": outcome["revoked_other_count"] == 0 and outcome["created"],
-            "created": outcome["created"],
+            "is_first_device": False,
+            "created": False,
         }
     except Exception:
         conn.rollback()

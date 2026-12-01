@@ -1,11 +1,8 @@
 # Single-active-device idempotency contract (2026-07-20).
 #
-# The pre-2026-07-20 behavior of ``register_or_refresh`` — refresh
-# leaves an existing 'pending' row 'pending', refresh never touches
-# the ``status`` column — is retired. Under the new model any call
-# to /devices/register (or to the underlying primitive) trusts the
-# authenticated current session's device and revokes prior devices in
-# the same vault-lock transaction; an arbitrary header is not proof.
+# Credential-verified login alone trusts a device and revokes prior devices.
+# /devices/register refreshes metadata only for an already trusted device;
+# a stolen session and device identifier cannot cause a second takeover.
 # The tests below lock in the new contract at the
 # unit level; the DB-shape end-to-end assertions live in
 # ``test_single_active_device_2026_07_20.py``.
@@ -32,6 +29,7 @@ class _FakeCursor:
         self._prior_row = prior_row
         self._session_device_id = session_device_id
         self._pending: list = []
+        self.rowcount = 0
 
     def execute(self, sql, _params=None):
         self.sql_log.append(sql)
@@ -51,6 +49,13 @@ class _FakeCursor:
             }]
         else:
             self._pending = []
+        self.rowcount = (
+            1 if stripped.startswith("UPDATE TRUSTED_DEVICES")
+            and "SET LAST_SEEN_AT" in stripped
+            and self._prior_row is not None
+            and self._prior_row.get("status") == "trusted"
+            else 0
+        )
 
     def fetchall(self):
         rows = list(self._pending)
@@ -200,32 +205,30 @@ class TrustCurrentAndRevokeOthersTests(unittest.TestCase):
 
 
 class RegisterOrRefreshDelegatesToPrimitiveTests(unittest.TestCase):
-    # The public /devices/register path now flows through the atomic
-    # primitive. Its legacy return shape stays compatible so existing
-    # front-end code that reads ``result['status']`` keeps working.
+    # /devices/register may refresh an existing trusted device, but it must
+    # never call the credential-verified login takeover primitive.
 
-    def test_new_device_returns_trusted(self):
+    def test_missing_device_cannot_become_trusted(self):
         conn = FakeConnection(revoked_ids=[], prior_row=None,
                               session_device_id="dev-new")
         original = _swap_get_db(conn)
         try:
-            result = device_monitor.register_or_refresh(
-                session_token_id="fixture-current-session",
-                vault_id="00000000-0000-4000-8000-0000000000b1",
-                device_id="dev-new",
-                label="fresh",
-                user_agent_brand="Chrome",
-                ip_prefix="203.0.113",
-            )
+            with self.assertRaisesRegex(Exception, "device_reauth_required"):
+                device_monitor.register_or_refresh(
+                    session_token_id="fixture-current-session",
+                    vault_id="00000000-0000-4000-8000-0000000000b1",
+                    device_id="dev-new",
+                    label="fresh",
+                    user_agent_brand="Chrome",
+                    ip_prefix="203.0.113",
+                )
         finally:
             device_monitor.get_db = original
 
-        # New model: register_or_refresh always ends with the caller
-        # holding trusted status — 'pending' is retired for this
-        # code path.
-        self.assertEqual(result["status"], "trusted")
-        self.assertTrue(result["created"])
-        self.assertTrue(result["is_first_device"])
+        self.assertFalse(conn.committed)
+        self.assertTrue(conn.rolled_back)
+        self.assertFalse(any("INSERT INTO TRUSTED_DEVICES" in s.upper()
+                             for s in conn.sql_log))
 
     def test_existing_device_still_returns_trusted(self):
         conn = FakeConnection(revoked_ids=[], prior_row={"status": "trusted"},
@@ -245,20 +248,21 @@ class RegisterOrRefreshDelegatesToPrimitiveTests(unittest.TestCase):
 
         self.assertEqual(result["status"], "trusted")
         self.assertFalse(result["created"])
+        self.assertFalse(result["is_first_device"])
+        self.assertFalse(any("SET STATUS" in s.upper() for s in conn.sql_log))
+        self.assertFalse(any("INSERT INTO TRUSTED_DEVICES" in s.upper()
+                             for s in conn.sql_log))
 
     def test_no_row_ever_returned_as_pending(self):
-        # Regression guard: under any input shape, the public
-        # register_or_refresh path must NEVER return 'pending'.
-        # That eliminates the ed825aa-and-earlier signup dead end
-        # where the client held a session but got 403'd on every
-        # protected endpoint pending an approval from another device.
+        # A missing or pending row requires a fresh login; it cannot be
+        # promoted through a bearer-only request.
         for prior in (None, {"status": "pending"}, {"status": "trusted"}):
             with self.subTest(prior=prior):
                 conn = FakeConnection(revoked_ids=[], prior_row=prior,
                                       session_device_id="dev-any")
                 original = _swap_get_db(conn)
                 try:
-                    result = device_monitor.register_or_refresh(
+                    call = lambda: device_monitor.register_or_refresh(
                         session_token_id="fixture-current-session",
                         vault_id="00000000-0000-4000-8000-0000000000b3",
                         device_id="dev-any",
@@ -266,10 +270,14 @@ class RegisterOrRefreshDelegatesToPrimitiveTests(unittest.TestCase):
                         user_agent_brand=None,
                         ip_prefix=None,
                     )
+                    if prior is None or prior["status"] == "pending":
+                        with self.assertRaises(Exception):
+                            call()
+                    else:
+                        result = call()
+                        self.assertEqual(result["status"], "trusted")
                 finally:
                     device_monitor.get_db = original
-                self.assertNotEqual(result["status"], "pending")
-                self.assertEqual(result["status"], "trusted")
 
 
 if __name__ == "__main__":

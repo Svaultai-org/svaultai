@@ -53,6 +53,10 @@ class InMemoryTrustedDevicesDb:
             "vault_id": vault_id, "device_id": device_id,
             "revoked_at": None, "revoked_reason": None, "unexpired": True,
         }
+        import device_monitor
+        device_monitor.apply_login_device_takeover(
+            self.connect().cursor(), vault_id=vault_id, device_id=device_id,
+        )
         return token_id
 
     def now(self) -> datetime:
@@ -101,10 +105,12 @@ class _FakeCursor:
     def __init__(self, db: InMemoryTrustedDevicesDb) -> None:
         self.db = db
         self._pending: list[dict[str, Any]] = []
+        self.rowcount = 0
 
     def execute(self, sql: str, params: Optional[tuple] = None) -> None:
         norm = re.sub(r"\s+", " ", sql).strip().lower()
         params = params or ()
+        self.rowcount = 0
 
         if norm.startswith("select vault_id from vaults"):
             self._pending = [{"vault_id": params[0]}]
@@ -186,13 +192,20 @@ class _FakeCursor:
             self._pending = revoked
             return
 
-        # ---- UPDATE last_seen_at metadata refresh (legacy path) ---------
+        # ---- UPDATE last_seen_at metadata refresh (bearer-only path) ----
         if (
             norm.startswith("update trusted_devices")
             and "last_seen_at = now()" in norm
             and "set status" not in norm
         ):
-            # Older code path; not exercised by the new primitive.
+            label, ua_brand, ip_prefix, vault_id, device_id = params
+            row = self.db.rows.get((vault_id, device_id))
+            if row and row["status"] == "trusted":
+                row["last_seen_at"] = self.db.now()
+                row["label"] = label or row["label"]
+                row["user_agent_brand"] = ua_brand or row["user_agent_brand"]
+                row["last_ip_prefix"] = ip_prefix or row["last_ip_prefix"]
+                self.rowcount = 1
             self._pending = []
             return
 
@@ -359,7 +372,7 @@ class DevicesRegisterNeverPendingTests(unittest.TestCase):
         )
         self.assertEqual(result["status"], "trusted")
 
-    def test_second_register_revokes_first(self):
+    def test_second_credential_login_revokes_first_before_register(self):
         self.device_monitor.register_or_refresh(
             vault_id=self.vault_id,
             device_id="device-A_paddingpaddingpaddingpaddingpad",
@@ -369,16 +382,22 @@ class DevicesRegisterNeverPendingTests(unittest.TestCase):
             user_agent_brand=None,
             ip_prefix=None,
         )
+        second_token = self.db.authenticated_session(
+            self.vault_id, "device-B_paddingpaddingpaddingpaddingpad")
+        self.assertEqual(
+            self.db.status(self.vault_id, "device-A_paddingpaddingpaddingpaddingpad"),
+            "revoked",
+        )
         result = self.device_monitor.register_or_refresh(
             vault_id=self.vault_id,
             device_id="device-B_paddingpaddingpaddingpaddingpad",
-            session_token_id=self.db.authenticated_session(
-                self.vault_id, "device-B_paddingpaddingpaddingpaddingpad"),
+            session_token_id=second_token,
             label=None,
             user_agent_brand=None,
             ip_prefix=None,
         )
         self.assertEqual(result["status"], "trusted")
+        self.assertFalse(result["created"])
         self.assertEqual(
             self.db.status(self.vault_id, "device-A_paddingpaddingpaddingpaddingpad"),
             "revoked",

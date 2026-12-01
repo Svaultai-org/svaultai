@@ -426,6 +426,7 @@ async def list_devices_endpoint(
 
 class TargetDeviceRequest(BaseModel):
     device_id: str
+    zk_proof_token: str = Field(..., min_length=1, max_length=128)
 
 
 class SelfApprovalRequest(BaseModel):
@@ -495,6 +496,26 @@ def _label_for(row) -> str:
     return f"device {str(row.get('device_id', '?'))[:8]}"
 
 
+def _lock_device_action_caller(cur, request: Request, principal) -> str:
+    """Recheck the current trusted device under the action's vault lock."""
+    vault_id = principal["vault_id"]
+    session = lock_and_validate_current_session(
+        cur, vault_id=vault_id, session_token_id=principal["token_id"],
+    )
+    caller_device_id = (request.headers.get("x-device-id") or "").strip()
+    if not caller_device_id or session["device_id"] != caller_device_id:
+        raise HTTPException(status_code=403, detail={"code": "device_session_mismatch"})
+    cur.execute(
+        "SELECT status FROM trusted_devices WHERE vault_id = %s AND device_id = %s FOR UPDATE",
+        (vault_id, caller_device_id),
+    )
+    caller = cur.fetchone()
+    if caller is None or caller["status"] != "trusted":
+        code = "device_revoked" if caller and caller["status"] == "revoked" else "device_not_trusted"
+        raise HTTPException(status_code=403, detail={"code": code})
+    return caller_device_id
+
+
 @router.post("/devices/approve",
              dependencies=[Depends(verify_caller_is_trusted_device)])
 async def approve_device_endpoint(
@@ -510,6 +531,9 @@ async def approve_device_endpoint(
     conn = get_db()
     try:
         cur = conn.cursor(cursor_factory=RealDictCursor)
+        _lock_device_action_caller(cur, request, principal)
+        from routes.auth_zk_routes import consume_recent_zk_proof_on_cursor
+        consume_recent_zk_proof_on_cursor(payload.zk_proof_token, principal, cur)
         cur.execute(
             """
             SELECT device_id, status, label, user_agent_brand
@@ -557,6 +581,9 @@ async def approve_device_endpoint(
             (vault_id, target_id),
         )
         conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
     finally:
         conn.close()
 
@@ -581,27 +608,12 @@ async def revoke_device_endpoint(
 
     vault_id = principal["vault_id"]
     target_id = _validate_device_id(payload.device_id)
-    caller_device_id = (request.headers.get("x-device-id") or "").strip()
-
     conn = get_db()
     try:
         cur = conn.cursor(cursor_factory=RealDictCursor)
-        session = lock_and_validate_current_session(
-            cur, vault_id=vault_id, session_token_id=principal["token_id"],
-        )
-        if not caller_device_id or session["device_id"] != caller_device_id:
-            raise HTTPException(status_code=403, detail={"code": "device_session_mismatch"})
-        # The dependency checked this at request entry. Recheck under the
-        # issuer's vault lock so a delayed old request cannot revoke the
-        # newer login's device after that login has committed.
-        cur.execute(
-            "SELECT status FROM trusted_devices WHERE vault_id = %s AND device_id = %s FOR UPDATE",
-            (vault_id, caller_device_id),
-        )
-        caller = cur.fetchone()
-        if caller is None or caller["status"] != "trusted":
-            code = "device_revoked" if caller and caller["status"] == "revoked" else "device_not_trusted"
-            raise HTTPException(status_code=403, detail={"code": code})
+        caller_device_id = _lock_device_action_caller(cur, request, principal)
+        from routes.auth_zk_routes import consume_recent_zk_proof_on_cursor
+        consume_recent_zk_proof_on_cursor(payload.zk_proof_token, principal, cur)
         cur.execute(
             """
             SELECT device_id, status, label, user_agent_brand
