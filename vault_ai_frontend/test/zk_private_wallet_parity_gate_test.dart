@@ -10,7 +10,7 @@ void main() {
     expect(app.kPrivateWalletFeatureParityReady, expectReady);
   });
 
-  test('backup source cannot retire before the V2 reader has a UI', () {
+  test('backup source cannot retire before owner cutover is validated', () {
     expect(app.kWalletBackupV2UiReaderWired, isFalse);
     expect(app.kEnableSensitiveWalletBackupItemRetire, isFalse);
     expect(app.kPrivateWalletFeatureParityReady, isFalse);

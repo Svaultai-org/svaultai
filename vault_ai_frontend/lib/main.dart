@@ -1432,9 +1432,9 @@ const bool kEnableWalletBackupV2Read = bool.fromEnvironment(
   'VAULTAI_ENABLE_WALLET_BACKUP_V2_READ',
   defaultValue: false,
 );
-// The authenticated V2 reader exists, but no user-facing wallet-backup
-// reveal flow calls it yet. A build flag alone must not claim that an owner
-// can recover a retired seed phrase, private key, or recovery phrase.
+// A read-only Security-page reveal now calls the authenticated V2 reader.
+// Keep retirement off until actual owner migration, reveal, and recovery have
+// been checked end-to-end on every supported platform.
 const bool kWalletBackupV2UiReaderWired = false;
 // Generic saved-item retirement also reaches old seed phrases and keys.
 // Keep that conversion separately off until the dedicated V2 backup copy and
@@ -25667,6 +25667,11 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
             return verifyCurrentVaultPinForWallet(app, pin);
           },
           walletV2: walletV2,
+          walletBackupReader: walletBackupV2ReaderFor(
+            app,
+            promptPin: () => _promptForActionPin(
+              engineCtx, 'Reveal wallet backup'),
+          ),
           walletAccessChanges: app,
           walletV2SendEnabled: kEnableWalletV2UiSend,
           upgradeLegacyWallets: walletV2Migration != null

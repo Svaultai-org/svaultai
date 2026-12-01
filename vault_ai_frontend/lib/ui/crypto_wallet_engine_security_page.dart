@@ -1,9 +1,11 @@
 
 
 import 'package:flutter/material.dart';
+import '../services/wallet_backup_v2_preparation.dart';
 import 'tokens.dart';
 
 import 'crypto_wallet_engine_design.dart';
+import 'wallet_backup_v2_reveal_panel.dart';
 
 const String kCryptoWalletSecurityPageTitle = 'Security';
 
@@ -47,7 +49,14 @@ const String kCryptoWalletSecurityRemindBody =
     'surface exists in this product.';
 
 class CryptoWalletEngineSecurityPage extends StatelessWidget {
-  const CryptoWalletEngineSecurityPage({super.key});
+  final WalletBackupV2Reader? walletBackupReader;
+  final Listenable? walletAccessChanges;
+
+  const CryptoWalletEngineSecurityPage({
+    super.key,
+    this.walletBackupReader,
+    this.walletAccessChanges,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -92,6 +101,14 @@ class CryptoWalletEngineSecurityPage extends StatelessWidget {
                         heading: kCryptoWalletSecurityBackupHeading,
                         body: kCryptoWalletSecurityBackupBody,
                       ),
+                      if (walletBackupReader != null &&
+                          walletAccessChanges != null) ...[
+                        const SizedBox(height: 12),
+                        WalletBackupV2RevealPanel(
+                          reader: walletBackupReader!,
+                          accessChanges: walletAccessChanges!,
+                        ),
+                      ],
                       const SizedBox(height: 12),
                       _buildSection(
                         keyName:

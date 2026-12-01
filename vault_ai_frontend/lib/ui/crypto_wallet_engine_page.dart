@@ -12,6 +12,7 @@ import '../services/crypto_wallet_dashboard_reason.dart';
 import '../services/crypto_wallet_features.dart';
 import '../services/evm_networks.dart';
 import '../services/wallet_v2_active_client.dart';
+import '../services/wallet_backup_v2_preparation.dart';
 import '../services/monero_scanner.dart';
 import '../services/monero_wallet.dart';
 import 'crypto_wallet_engine_asset_detail_page.dart';
@@ -288,6 +289,7 @@ class CryptoWalletEnginePage extends StatefulWidget {
   final Future<bool> Function(String pin)? verifyPin;
   /// Optional, default-off private wallet receive client.
   final WalletV2ActiveClient? walletV2;
+  final WalletBackupV2Reader? walletBackupReader;
   final Listenable? walletAccessChanges;
   final bool walletV2SendEnabled;
   final Future<int> Function()? upgradeLegacyWallets;
@@ -319,6 +321,7 @@ class CryptoWalletEnginePage extends StatefulWidget {
     this.decryptForVault,
     this.verifyPin,
     this.walletV2,
+    this.walletBackupReader,
     this.walletAccessChanges,
     this.walletV2SendEnabled = false,
     this.upgradeLegacyWallets,
@@ -699,6 +702,8 @@ class _CryptoWalletEnginePageState extends State<CryptoWalletEnginePage> {
       decryptForVault: widget.decryptForVault,
       verifyPin: widget.verifyPin,
       walletV2: widget.walletV2,
+      walletBackupReader: widget.walletBackupReader,
+      walletAccessChanges: widget.walletAccessChanges,
       walletV2SendEnabled: widget.walletV2SendEnabled,
       onUpgradeLegacyWallets: widget.upgradeLegacyWallets == null
           ? null : _runWalletUpgrade,
@@ -737,6 +742,8 @@ class _CryptoWalletEnginePageBody extends StatelessWidget {
   final Future<String> Function(String ciphertext)? decryptForVault;
   final Future<bool> Function(String pin)? verifyPin;
   final WalletV2ActiveClient? walletV2;
+  final WalletBackupV2Reader? walletBackupReader;
+  final Listenable? walletAccessChanges;
   final bool walletV2SendEnabled;
   final VoidCallback? onUpgradeLegacyWallets;
   final VoidCallback? onFinishLegacyWallets;
@@ -770,6 +777,8 @@ class _CryptoWalletEnginePageBody extends StatelessWidget {
     this.decryptForVault,
     this.verifyPin,
     this.walletV2,
+    this.walletBackupReader,
+    this.walletAccessChanges,
     this.walletV2SendEnabled = false,
     this.onUpgradeLegacyWallets,
     this.onFinishLegacyWallets,
@@ -1998,7 +2007,10 @@ class _CryptoWalletEnginePageBody extends StatelessWidget {
         settings: const RouteSettings(
           name: 'crypto_wallet_engine_security_page',
         ),
-        builder: (_) => const CryptoWalletEngineSecurityPage(),
+        builder: (_) => CryptoWalletEngineSecurityPage(
+          walletBackupReader: walletBackupReader,
+          walletAccessChanges: walletAccessChanges,
+        ),
       ),
     );
   }
