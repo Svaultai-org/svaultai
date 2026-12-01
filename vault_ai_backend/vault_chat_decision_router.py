@@ -182,18 +182,41 @@ def _confirm_save_credential_draft(
     memory: Any,
 ) -> RouterResult:
     try:
-        from vault_credential_draft import consume_draft
+        from vault_credential_draft import consume_draft, get_draft
     except Exception:
         logger.exception("[ROUTER] cred_consume_import_failed")
         return FALLTHROUGH
     try:
-        draft = consume_draft(vault_id=snapshot.vault_id)
+        draft = get_draft(vault_id=snapshot.vault_id)
     except Exception:
         logger.exception(
-            "[ROUTER] cred_consume_failed vault=%s",
+            "[ROUTER] cred_read_failed vault=%s",
             (snapshot.vault_id or "")[:8] + "…",
         )
         draft = None
+    if draft is None:
+        return FALLTHROUGH
+    if draft.opaque_server_storage:
+        # The generated values were returned once to the unlocked client and
+        # are deliberately absent from Redis. Text confirmation must not
+        # consume the marker or write an empty legacy login.
+        return RouterResult(
+            handled=True,
+            reply_text=(
+                "Tap Save on the login draft card to encrypt and store it "
+                "in your vault."
+            ),
+            tool=TOOL_CONFIRM_PENDING_SAVE,
+            metadata={"kind": KIND_SAVE_CREDENTIAL,
+                      "action": "client_finalize_required"},
+        )
+    try:
+        draft = consume_draft(
+            vault_id=snapshot.vault_id, draft_id=draft.draft_id,
+        )
+    except Exception:
+        logger.exception("[ROUTER] cred_consume_failed")
+        return FALLTHROUGH
     if draft is None:
         return FALLTHROUGH
     service = str(draft.service_name or "")
