@@ -8,8 +8,8 @@ inheritance packages are never modified by this schema change.
 from alembic import op
 
 
-revision = "0079_linked_inheritance_item_restart"
-down_revision = "0078_linked_inheritance_item_copies"
+revision = "0080_linked_inheritance_item_restart"
+down_revision = "0079_vault_auth_protocol"
 branch_labels = None
 depends_on = None
 

@@ -251,13 +251,23 @@ def _legacy_item_inventory(
     envelope may contain that key, but only their device can open it.
     """
     owner_id = str(link["passer_vault_id"])
+    # FK inserts take a key-share lock on the owner vault. This lock blocks
+    # new items while the complete source inventory is checked and a copy or
+    # readback is committed; row locks below block edits and deletes.
+    cur.execute(
+        "SELECT vault_id FROM vaults WHERE vault_id=%s FOR UPDATE",
+        (owner_id,),
+    )
+    if not cur.fetchone():
+        raise HTTPException(status_code=409, detail="owner_vault_changed")
     cur.execute(
         """SELECT id,item_type,service,
+                  encrypted_data IS NULL AS has_private,
                   octet_length(encrypted_data) AS ciphertext_bytes,
                   CASE WHEN octet_length(encrypted_data) <= %s
                        THEN encrypted_data ELSE NULL END AS encrypted_data
              FROM vault_items
-            WHERE vault_id=%s AND encrypted_data IS NOT NULL
+            WHERE vault_id=%s
             ORDER BY id ASC LIMIT %s FOR SHARE""",
         (_MAX_SOURCE_BYTES, owner_id, _MAX_ITEMS + 1),
     )
@@ -274,6 +284,10 @@ def _legacy_item_inventory(
     total = 0
     previous_id = 0
     for row in source:
+        if row.get("has_private"):
+            raise HTTPException(
+                status_code=409, detail="mixed_saved_item_modes_unsupported",
+            )
         item_id = row.get("id")
         item_type = row.get("item_type")
         service = row.get("service")
