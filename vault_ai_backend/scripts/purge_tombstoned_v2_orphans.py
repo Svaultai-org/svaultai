@@ -71,6 +71,26 @@ def _require_user_delete_tombstones(cur, rows) -> None:
         raise RuntimeError("orphan records without user-deletion tombstones")
 
 
+def _require_parent_write_guards(cur) -> None:
+    """Check the installed guards, independent of later Alembic revisions."""
+    cur.execute(
+        """SELECT COUNT(*)
+             FROM pg_trigger t
+             JOIN pg_class c ON c.oid = t.tgrelid
+             JOIN pg_namespace n ON n.oid = c.relnamespace
+             JOIN pg_proc p ON p.oid = t.tgfoid
+            WHERE n.nspname = 'public'
+              AND c.relname = ANY(%s)
+              AND t.tgname = 'v2_vault_parent_write_guard'
+              AND p.proname = 'v2_vault_require_parent'
+              AND NOT t.tgisinternal
+              AND t.tgenabled <> 'D'""",
+        (list(TABLES),),
+    )
+    if int(cur.fetchone()[0]) != len(TABLES):
+        raise RuntimeError("V2 parent-write guard migration is required")
+
+
 def run(*, apply: bool, expected_records: int | None,
         expected_vaults: int | None, expected_digest: str | None) -> dict:
     conn = get_db()
@@ -93,9 +113,7 @@ def run(*, apply: bool, expected_records: int | None,
         if not apply:
             conn.rollback()
             return result
-        if version != GUARD_REVISION and not version.startswith("0064_") \
-                and not version.startswith("0065_"):
-            raise RuntimeError("V2 parent-write guard migration is required")
+        _require_parent_write_guards(cur)
         if (expected_records != records or expected_vaults != vaults
                 or expected_digest != digest):
             raise RuntimeError("orphan inventory changed since dry run")

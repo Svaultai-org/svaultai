@@ -8,8 +8,10 @@ from scripts import purge_tombstoned_v2_orphans as cleanup
 
 
 class _Db:
-    def __init__(self, *, tombstone=True, version=cleanup.GUARD_REVISION):
+    def __init__(self, *, tombstone=True, guard=True,
+                 version="0066_extracted_text_quota"):
         self.version = version
+        self.guard = guard
         self.rows = {name: [] for name in cleanup.TABLES}
         self.rows["file_v2_records"] = [("synthetic-deleted-vault", 2)]
         self.tombstone = tombstone
@@ -26,6 +28,8 @@ class _Db:
         self.rowcount = 0
         if "FROM alembic_version" in sql:
             self.result = [(self.version,)]
+        elif "FROM pg_trigger" in sql:
+            self.result = [(len(cleanup.TABLES) if self.guard else 0,)]
         elif "FROM vault_deletion_tombstones" in sql:
             digest = hashlib.sha256(b"synthetic-deleted-vault").hexdigest()
             self.result = [(digest,)] if self.tombstone else []
@@ -90,6 +94,7 @@ def test_unmatched_orphan_and_missing_guard_never_delete(monkeypatch):
     assert db.deletes == 0
 
     db.tombstone = True
+    db.guard = False
     db.version = "0062_beneficiary_pending_upgrade_binding"
     observed = cleanup.run(apply=False, expected_records=None,
                            expected_vaults=None, expected_digest=None)
