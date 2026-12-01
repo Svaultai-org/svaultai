@@ -93,8 +93,7 @@ void main() {
       final paths = <String>[];
       var retiredState = true;
       final mock = MockClient((request) async {
-        expect(request.url.host, '127.0.0.1');
-        expect(request.url.port, 1);
+        expect(request.url.origin, Uri.parse(backendBaseUrl).origin);
         paths.add('${request.method} ${request.url.path}');
         if (request.url.path == '/vault/files/metadata') {
           return http.Response(
