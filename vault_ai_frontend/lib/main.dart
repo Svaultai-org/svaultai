@@ -23551,6 +23551,7 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
             return verifyCurrentVaultPinForWallet(app, pin);
           },
           walletV2: walletV2,
+          walletAccessChanges: app,
           walletV2SendEnabled: kEnableWalletV2UiSend,
           upgradeLegacyWallets: kEnableWalletV2UiMigration && walletV2 != null
               ? () async {

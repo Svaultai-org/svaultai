@@ -288,8 +288,10 @@ class CryptoWalletEnginePage extends StatefulWidget {
   final Future<bool> Function(String pin)? verifyPin;
   /// Optional, default-off private wallet receive client.
   final WalletV2ActiveClient? walletV2;
+  final Listenable? walletAccessChanges;
   final bool walletV2SendEnabled;
   final Future<int> Function()? upgradeLegacyWallets;
+  final bool Function()? walletUpgradeAccessIsCurrent;
   final Future<int> Function()? finishLegacyWallets;
 
   // 2026-07-13 network-scoped: production bug was that the ETH Send
@@ -316,8 +318,10 @@ class CryptoWalletEnginePage extends StatefulWidget {
     this.decryptForVault,
     this.verifyPin,
     this.walletV2,
+    this.walletAccessChanges,
     this.walletV2SendEnabled = false,
     this.upgradeLegacyWallets,
+    this.walletUpgradeAccessIsCurrent,
     this.finishLegacyWallets,
     this.loadFromAddress,
     this.moneroWalletAdapter = const NullMoneroWalletAdapter(),
@@ -335,8 +339,10 @@ class _CryptoWalletEnginePageState extends State<CryptoWalletEnginePage> {
 
   Future<void> _runWalletUpgrade() async {
     final action = widget.upgradeLegacyWallets;
+    final accessIsCurrent = widget.walletUpgradeAccessIsCurrent ??
+        widget.walletV2?.accessIsCurrent;
     if (_upgradingWallets || action == null ||
-        widget.walletV2?.accessIsCurrent() != true) return;
+        accessIsCurrent?.call() != true) return;
     setState(() {
       _upgradingWallets = true;
       _walletUpgradeStatus = null;
@@ -1080,30 +1086,34 @@ class _CryptoWalletEnginePageBody extends StatelessWidget {
       return;
     }
     try {
-      final body = await apiClient!.getCryptoWalletReceiveNetwork(
-        network: network,
-        asset: asset,
-        authToken: authToken!,
-      );
-      if (!ctx.mounted || accessCurrent?.call() != true) return;
-      final address = body['publicAddress'];
-      if (body['wallet_engine'] != 'receive_ready' ||
-          address is! String || address.isEmpty) {
-        _showNotReadyBanner(ctx, 'Create this wallet before sending.');
-        return;
-      }
+      String address;
       if (walletV2Client != null) {
         final slot = solana
             ? const WalletV2AccountSlot('solana', 'solana_mainnet', 'SOL')
             : const WalletV2AccountSlot('tron', 'tron_mainnet', 'USDT_TRC20');
         final identity = await walletV2Client.findVerified(slot);
-        if (!ctx.mounted || !walletV2Client.accessIsCurrent()) return;
-        final recordId = body['walletRecordId'];
-        if (identity == null || identity.publicAddress != address ||
-            (recordId != null && recordId != identity.recordId)) {
+        if (!ctx.mounted) return;
+        if (identity == null || !walletV2Client.accessIsCurrent()) {
           _showNotReadyBanner(ctx, kCryptoWalletEngineSendNotReadyBanner);
           return;
         }
+        await walletV2Client.readSigningSecret(identity);
+        if (!ctx.mounted || !walletV2Client.accessIsCurrent()) return;
+        address = identity.publicAddress;
+      } else {
+        final body = await apiClient!.getCryptoWalletReceiveNetwork(
+          network: network,
+          asset: asset,
+          authToken: authToken!,
+        );
+        if (!ctx.mounted || accessCurrent?.call() != true) return;
+        final legacyAddress = body['publicAddress'];
+        if (body['wallet_engine'] != 'receive_ready' ||
+            legacyAddress is! String || legacyAddress.isEmpty) {
+          _showNotReadyBanner(ctx, 'Create this wallet before sending.');
+          return;
+        }
+        address = legacyAddress;
       }
       if (!ctx.mounted || accessCurrent?.call() != true) return;
       showCryptoWalletSheet<void>(
@@ -1678,7 +1688,7 @@ class _CryptoWalletEnginePageBody extends StatelessWidget {
       spacing: 10,
       runSpacing: 10,
       children: [
-        if (walletV2 != null && onUpgradeLegacyWallets != null)
+        if (onUpgradeLegacyWallets != null)
           OutlinedButton.icon(
             key: const Key('crypto_wallet_engine_upgrade_wallets_btn'),
             onPressed: upgradingWallets ? null : onUpgradeLegacyWallets,

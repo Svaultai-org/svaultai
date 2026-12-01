@@ -90,13 +90,20 @@ class _ChainApi extends VaultAIClient {
     required String address,
   }) async {
     balanceCalls.add('$network/$asset');
+    balanceAddresses.add(address);
     if (asset == this.asset && failChainBalance) {
       throw StateError('Synthetic RPC failure');
     }
     final body = <String, dynamic>{
       'balanceStatus': 'available',
       'asset': asset,
-      'network': network,
+      'network': network == 'ethereum_mainnet'
+          ? 'Ethereum Mainnet'
+          : network == 'ethereum_sepolia'
+              ? 'Ethereum Sepolia'
+              : network,
+      if (network == 'ethereum_mainnet') 'networkId': network,
+      if (network == 'ethereum_mainnet') 'chainId': 1,
       'publicAddress': address,
       'availableAmount': amountByAddress[address] ?? '10',
       'availableBaseUnits': '10000000000',
@@ -198,6 +205,7 @@ Future<void> _pumpDashboard(
   bool walletV2SendEnabled = true,
   bool clearSharedStore = true,
   Future<int> Function()? upgradeLegacyWallets,
+  bool Function()? walletUpgradeAccessIsCurrent,
   Future<int> Function()? finishLegacyWallets,
 }) async {
   tester.view.physicalSize = const Size(1200, 2400);
@@ -217,6 +225,7 @@ Future<void> _pumpDashboard(
           walletV2: walletV2,
           walletV2SendEnabled: walletV2SendEnabled,
           upgradeLegacyWallets: upgradeLegacyWallets,
+          walletUpgradeAccessIsCurrent: walletUpgradeAccessIsCurrent,
           finishLegacyWallets: finishLegacyWallets,
           decryptForVault: (_) async => throw StateError('Legacy secret used'),
           isVaultKeyAvailable: () => true,
