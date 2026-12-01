@@ -1349,12 +1349,8 @@ const bool kZkPrivateOnlyClientReady = kEnableZkPrivateChat &&
     kEnableZkLegacyFileDeleteProof &&
     kEnableZkImportSessionActions;
 
-// Wallet receive/send still uses the older PIN-derived key for some assets.
-// A private-only release must not start until every offered wallet action has
-// a verified client-held-key path and existing records have been read back.
-const bool kPrivateWalletFeatureParityReady = false;
-
-// Staged, opt-in Wallet V2 UI. No production build enables these flags yet.
+// Wallet V2 remains opt-in until its client-held-key receive, creation,
+// signing, owner migration, and backup paths are enabled together.
 const bool kEnableWalletV2UiRead = bool.fromEnvironment(
   'VAULTAI_ENABLE_WALLET_V2_UI_READ',
   defaultValue: false,
@@ -1396,6 +1392,23 @@ const bool kEnableSensitiveWalletBackupItemRetire = bool.fromEnvironment(
   'VAULTAI_ENABLE_SENSITIVE_WALLET_BACKUP_ITEM_RETIRE',
   defaultValue: false,
 ) && kEnableWalletBackupV2Preparation && kEnableWalletBackupV2Read;
+
+// A strict build must never fall back to a PIN-derived wallet callback. Keep
+// this gate tied to the actual wallet and backup capabilities rather than a
+// manual switch; the separate backend flags must be enabled for these routes.
+const bool kPrivateWalletFeatureParityReady =
+    kCryptoWalletEngineEnabled &&
+    kEnableWalletV2UiRead &&
+    kEnableWalletV2UiCreate &&
+    kEnableWalletV2UiSend &&
+    kEnableWalletV2UiMigration &&
+    kEnableWalletV2UiRetirement &&
+    kEnableWalletBackupV2Preparation &&
+    kEnableWalletBackupV2Read &&
+    kEnableSensitiveWalletBackupItemRetire &&
+    kEnablePrivateLegacyStageOnDemand &&
+    kEnableLegacyStageRecovery &&
+    kEnablePrivateLegacyRetireOnDemand;
 
 bool legacyAuthFallbackPermitted({
   required bool opaqueLookupMissed,
@@ -10606,7 +10619,12 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
       return;
     }
     try {
-      final pin = await _VaultCrypto.currentPinOrThrow();
+      final privateZk = _privateZkSavedItemSession(app);
+      final pin = privateZk ? '' : await _VaultCrypto.currentPinOrThrow();
+      if (!mounted || !app.unlocked || app.sessionToken != token ||
+          app.vaultName != vaultName) {
+        return;
+      }
       final client = _savedItemClient(app);
       final fetched = await client.getVaultSecureItem(
         vaultName: vaultName,
@@ -10615,6 +10633,10 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
         pin: pin,
         authToken: token,
       );
+      if (!mounted || !app.unlocked || app.sessionToken != token ||
+          app.vaultName != vaultName) {
+        return;
+      }
       final raw = fetched['fields'];
       String? value;
       if (raw is Map && raw[fieldKey] is String) {
@@ -10645,7 +10667,12 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
       return;
     }
     try {
-      final pin = await _VaultCrypto.currentPinOrThrow();
+      final privateZk = _privateZkSavedItemSession(app);
+      final pin = privateZk ? '' : await _VaultCrypto.currentPinOrThrow();
+      if (!mounted || !app.unlocked || app.sessionToken != token ||
+          app.vaultName != vaultName) {
+        return;
+      }
       final client = _savedItemClient(app);
       final fetched = await client.getVaultSecureItem(
         vaultName: vaultName,
@@ -10654,6 +10681,10 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
         pin: pin,
         authToken: token,
       );
+      if (!mounted || !app.unlocked || app.sessionToken != token ||
+          app.vaultName != vaultName) {
+        return;
+      }
       final raw = fetched['fields'];
       String? address;
       String? network;
@@ -24814,9 +24845,12 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
           },
           authToken: authToken,
           apiClient: _assetsApiClient,
-          encryptForVault: (plaintext) => _VaultCrypto.encrypt(plaintext),
-          isVaultKeyAvailable: () => hasVaultKey,
-          decryptForVault: (ciphertext) => _VaultCrypto.decrypt(ciphertext),
+          encryptForVault: kPrivateOnlyUnlockEnabled
+              ? null : (plaintext) => _VaultCrypto.encrypt(plaintext),
+          isVaultKeyAvailable: () =>
+              !kPrivateOnlyUnlockEnabled && hasVaultKey,
+          decryptForVault: kPrivateOnlyUnlockEnabled
+              ? null : (ciphertext) => _VaultCrypto.decrypt(ciphertext),
           verifyPin: (pin) async {
             return verifyCurrentVaultPinForWallet(app, pin);
           },
@@ -24906,7 +24940,8 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
       final sessionContext = VaultCryptoRegistry.current;
       final assetVaultId = app.vaultId;
       final assetDeviceId = apiClientDeviceId();
-      bool keyAvailable() => mounted && sessionContext != null &&
+      bool keyAvailable() => !kPrivateOnlyUnlockEnabled &&
+          mounted && sessionContext != null &&
           app.authed && app.unlocked &&
           app.sessionToken == authToken &&
           app.vaultId == assetVaultId &&
@@ -24929,14 +24964,14 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
         registeredAssetApiClient: registeredAssetClient,
         authToken: authToken,
         apiClient: _assetsApiClient,
-        encryptForVault: (plaintext) async {
+        encryptForVault: kPrivateOnlyUnlockEnabled ? null : (plaintext) async {
           if (!keyAvailable()) throw StateError('Vault access changed.');
           final ciphertext = await _VaultCrypto.encrypt(plaintext);
           if (!keyAvailable()) throw StateError('Vault access changed.');
           return ciphertext;
         },
         isVaultKeyAvailable: keyAvailable,
-        decryptForVault: (ciphertext) async {
+        decryptForVault: kPrivateOnlyUnlockEnabled ? null : (ciphertext) async {
           if (!keyAvailable()) throw StateError('Vault access changed.');
           final plaintext = await _VaultCrypto.decrypt(ciphertext);
           if (!keyAvailable()) throw StateError('Vault access changed.');

@@ -249,6 +249,25 @@ void main() {
         (path) => path == '/vault/wallet-v2/migrate/stage'), hasLength(1));
   });
 
+  test('finishing a prepared wallet reuses its exact encrypted copy', () async {
+    final fixture = await _setup();
+    final prepared = await fixture.upgrade.run(prepareOnly: true);
+    expect(prepared.prepared, 1);
+    final stagedCiphertext = fixture.server.stage!['payload_ciphertext'];
+    expect(fixture.server.sourcePresent, isTrue);
+
+    final finished = await fixture.upgrade.run();
+    expect(finished.migrated, 1);
+    expect(fixture.server.stage!['payload_ciphertext'], stagedCiphertext);
+    expect(fixture.server.calls.where(
+        (path) => path == '/vault/wallet-v2/migrate/stage'), hasLength(1));
+    expect(fixture.server.calls.where(
+        (path) => path == '/vault/wallet-v2/migrate/retire'), hasLength(1));
+    expect(fixture.server.proofCalls, 1);
+    expect(fixture.server.sourcePresent, isFalse);
+    expect(fixture.server.verified, isTrue);
+  });
+
   test('failed prepare readback leaves the old wallet untouched', () async {
     final fixture = await _setup(corruptReadback: true);
     await expectLater(
