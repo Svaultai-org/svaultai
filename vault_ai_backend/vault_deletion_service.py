@@ -58,6 +58,15 @@ _ALLOWED_REASONS = frozenset({REASON_USER_REQUESTED})
 
 CONFIRMATION_PHRASE: str = "DELETE MY VAULT"
 
+# These V2 tables have a TEXT vault_id and no FK to vaults. Their child
+# file_v2_chunks rows cascade from file_v2_records. Keep this list in sync
+# with the parent-write guard in migration 0063.
+_V2_TABLES_WITHOUT_VAULT_FK = (
+    "file_v2_records",
+    "wallet_backup_v2_records",
+    "wallet_v2_records",
+)
+
 
 class VaultDeletionError(Exception):
     """Raised when a deletion refuses to proceed."""
@@ -107,7 +116,7 @@ def _insert_tombstone(vault_id: str, reason: str) -> None:
 
 
 def _delete_vault_row(vault_id: str) -> bool:
-    """Delete the vaults row; PostgreSQL cascades everything else.
+    """Delete the vault and V2 rows in one transaction.
     Returns True if a row was deleted, False if the vault was
     already gone."""
     conn = get_db()
@@ -118,6 +127,12 @@ def _delete_vault_row(vault_id: str) -> bool:
             (vault_id,),
         )
         deleted = cur.rowcount > 0
+        if deleted:
+            for table in _V2_TABLES_WITHOUT_VAULT_FK:
+                cur.execute(
+                    f"DELETE FROM {table} WHERE vault_id = %s",
+                    (vault_id,),
+                )
         conn.commit()
         return deleted
     except Exception:
