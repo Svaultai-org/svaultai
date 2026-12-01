@@ -719,8 +719,8 @@ class _LoginCard extends StatelessWidget {
           card: card,
           login: loginMap,
           pendingAction: (data['pending_action'] as String?)?.trim(),
-          onEdit: onLoginEdit,
-          onDelete: onLoginDelete,
+          onEdit: loginMap['allow_edit'] == false ? null : onLoginEdit,
+          onDelete: loginMap['allow_delete'] == false ? null : onLoginDelete,
           onOpenWebsite: onLoginOpenWebsite,
         );
       }

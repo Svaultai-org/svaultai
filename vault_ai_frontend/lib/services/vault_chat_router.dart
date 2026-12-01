@@ -425,6 +425,11 @@ Map<String, dynamic> _sanitizeLoginDetail(Map<String, dynamic> raw) {
       for (final le in loginMap.entries) {
         if (le.key == 'fields') {
           safeLogin[le.key] = _sanitizeLoginDetailFields(le.value);
+        } else if ((le.key == 'allow_edit' || le.key == 'allow_delete') &&
+            le.value is bool) {
+          // Local private-item cards can disable an action whose proof-bound
+          // legacy route is not present in this build.
+          safeLogin[le.key] = le.value;
         } else if (_kLoginDetailLoginKeys.contains(le.key)) {
           safeLogin[le.key] = le.value;
         }

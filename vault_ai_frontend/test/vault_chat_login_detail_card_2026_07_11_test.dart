@@ -23,6 +23,8 @@ Map<String, dynamic> _detailEnv({
   String notes = '',
   List<Map<String, String>>? fields,
   String? pendingAction,
+  bool? allowEdit,
+  bool? allowDelete,
 }) {
   return <String, dynamic>{
     'intent': 'vault_login_search',
@@ -46,6 +48,8 @@ Map<String, dynamic> _detailEnv({
           'website':  website,
           'notes':    notes,
           if (fields != null) 'fields': fields,
+          if (allowEdit != null) 'allow_edit': allowEdit,
+          if (allowDelete != null) 'allow_delete': allowDelete,
         },
         if (pendingAction != null) 'pending_action': pendingAction,
       },
@@ -385,6 +389,31 @@ void main() {
           const Key('vault_chat_card_login_detail_delete')));
       await t.pump();
       expect(deletedService, 'American First Credit Union');
+    });
+
+    testWidgets('readable legacy detail does not offer unavailable mutations',
+        (t) async {
+      String? editedService;
+      String? deletedService;
+      final env = _detailEnv(
+        allowEdit: false,
+        allowDelete: false,
+        pendingAction: 'delete',
+      );
+      await t.pumpWidget(_wrap(VaultChatCardView(
+        response: vcr.VaultChatResponse.fromJson(env),
+        onLoginEdit: (s) => editedService = s,
+        onLoginDelete: (s) => deletedService = s,
+      )));
+      await t.pumpAndSettle();
+
+      expect(find.text('Correct-Horse-Battery-Staple-2026!'), findsWidgets);
+      expect(t.widget<OutlinedButton>(find.byKey(
+          const Key('vault_chat_card_login_detail_edit'))).onPressed, isNull);
+      expect(t.widget<OutlinedButton>(find.byKey(
+          const Key('vault_chat_card_login_detail_delete'))).onPressed, isNull);
+      expect(editedService, isNull);
+      expect(deletedService, isNull);
     });
 
     testWidgets('(11) open-website button calls onLoginOpenWebsite '

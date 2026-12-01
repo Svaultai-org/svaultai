@@ -10089,23 +10089,18 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
           !app.unlocked) {
         return;
       }
-      final client = privateZk
-          ? VaultAIClient(baseUrl: backendBaseUrl) : _savedItemClient(app);
-      final fetched = privateZk
-          ? await client.getZkVaultSecureItemOnly(
-              authToken: token,
-              service: safeTitle,
-              itemType: itemType,
-              itemId: itemId,
-            )
-          : await client.getVaultSecureItem(
-              vaultName: vaultName,
-              service: safeTitle,
-              itemId: itemId,
-              itemType: itemType,
-              pin: pin!,
-              authToken: token,
-            );
+      final client = _savedItemClient(app);
+      // The selected reader accepts V2 items and proof-gated legacy items.
+      // A private unlock has no cached PIN: the legacy reader prompts for a
+      // one-time local proof and never uses the raw-PIN detail endpoint.
+      final fetched = await client.getVaultSecureItem(
+        vaultName: vaultName,
+        service: safeTitle,
+        itemId: itemId,
+        itemType: itemType,
+        pin: privateZk ? '' : pin!,
+        authToken: token,
+      );
       final rawFields = fetched['fields'];
       final fields = <String, String>{
         if (rawFields is Map)
@@ -10119,6 +10114,8 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
       }
 
       final readableValue = secureItemViewTextFor(itemType, fields);
+      final legacyPrivate =
+          privateZk && fetched['storage_engine'] == 'legacy_compatibility';
       await showSecureItemDetailSheet(
         context,
         title: safeTitle,
@@ -10133,20 +10130,24 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
           Clipboard.setData(ClipboardData(text: value));
           _showSnack('Value copied');
         },
-        onEdit: (title, type) {
-          Navigator.of(context).pop();
-          _openSecureItemEditDialog(
-            title,
-            type,
-            initialFields: fields,
-            itemId: fetched['id']?.toString() ?? itemId,
-          );
-        },
-        onDelete: (title, type) {
-          Navigator.of(context).pop();
-          _startSecureItemDeleteConfirmation(title, type,
-              itemId: fetched['id']?.toString() ?? itemId);
-        },
+        onEdit: legacyPrivate && !kEnableKeylessLegacySavedItemEdit
+            ? null
+            : (title, type) {
+                Navigator.of(context).pop();
+                _openSecureItemEditDialog(
+                  title,
+                  type,
+                  initialFields: fields,
+                  itemId: fetched['id']?.toString() ?? itemId,
+                );
+              },
+        onDelete: legacyPrivate && !kEnableKeylessLegacySavedItemDelete
+            ? null
+            : (title, type) {
+                Navigator.of(context).pop();
+                _startSecureItemDeleteConfirmation(title, type,
+                    itemId: fetched['id']?.toString() ?? itemId);
+              },
       );
     } catch (e) {
       if (app.handleApiException(e)) return;
@@ -21138,9 +21139,13 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
           final row = rows[matchIndex];
           final service = '${row['service'] ?? ''}'.trim();
           final itemType = '${row['item_type'] ?? 'login'}'.trim();
-          if (privateZk && row['storage_engine'] != 'ciphertext') {
+          final legacyPrivate =
+              privateZk && row['storage_engine'] != 'ciphertext';
+          if (legacyPrivate &&
+              command.action == VaultLocalContentAction.delete &&
+              !kEnableKeylessLegacySavedItemDelete) {
             _appendLocalVaultReply(text,
-                'This login needs a private upgrade before it can be opened or deleted.');
+                'This login needs a private upgrade before it can be deleted.');
             return true;
           }
           if (command.action == VaultLocalContentAction.delete) {
@@ -21161,20 +21166,14 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
           // both ids and credential fields. Fetch the one exact selected
           // service after matching so the detail card contains its real
           // client-decrypted fields instead of an empty shell.
-          final detail = privateZk
-              ? await client.getZkVaultSecureItemOnly(
-                  authToken: token,
-                  service: service,
-                  itemType: itemType,
-                  itemId: '${row['id']}',
-                )
-              : await client.getVaultSecureItem(
-                  vaultName: vaultName,
-                  service: service,
-                  itemType: itemType,
-                  pin: pin,
-                  authToken: token,
-                );
+          final detail = await client.getVaultSecureItem(
+            vaultName: vaultName,
+            service: service,
+            itemType: itemType,
+            itemId: '${row['id']}',
+            pin: pin,
+            authToken: token,
+          );
           final rawFields = detail['fields'];
           final fields = <String, String>{
             if (rawFields is Map)
@@ -21195,6 +21194,9 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
             if ('${detail['notes'] ?? fields['note'] ?? ''}'.isNotEmpty)
               'notes': '${detail['notes'] ?? fields['note']}',
             'fields': fields,
+            'allow_edit': !legacyPrivate || kEnableKeylessLegacySavedItemEdit,
+            'allow_delete':
+                !legacyPrivate || kEnableKeylessLegacySavedItemDelete,
             'generated': true,
           };
           final structured = _Msg(
@@ -23987,6 +23989,7 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
             context.read<AppState>().displayName?.trim().isNotEmpty == true
                 ? context.read<AppState>().displayName!.trim()
                 : 'Vault';
+        final privateZk = _privateZkSavedItemSession(context.read<AppState>());
 
         if (!hasLoadedSecureItems &&
             !loadingLogins &&
@@ -24003,6 +24006,10 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
           logins: vaultLogins,
           vaultLabel: vaultDisplayName,
           onRefresh: _loadVaultLogins,
+          privateLegacyEditEnabled:
+              !privateZk || kEnableKeylessLegacySavedItemEdit,
+          privateLegacyDeleteEnabled:
+              !privateZk || kEnableKeylessLegacySavedItemDelete,
           onAskVault: (service) async {
             await _sendQuickPrompt('Show my $service login');
           },

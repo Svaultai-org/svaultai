@@ -8,12 +8,14 @@ class VaultLoginItem {
   final String service;
   final String itemType;
   final DateTime? createdAt;
+  final String? storageEngine;
 
   const VaultLoginItem({
     required this.service,
     this.itemType = 'login',
     this.createdAt,
     this.itemId,
+    this.storageEngine,
   });
 
   factory VaultLoginItem.fromJson(Map<String, dynamic> json) {
@@ -27,6 +29,7 @@ class VaultLoginItem {
       itemType: (json['item_type'] ?? 'login').toString(),
       createdAt: created,
       itemId: json['id']?.toString(),
+      storageEngine: json['storage_engine']?.toString(),
     );
   }
 }
@@ -277,6 +280,8 @@ class LoginsPage extends StatefulWidget {
   final void Function(VaultLoginItem item)? onViewItem;
   final void Function(VaultLoginItem item)? onEditItem;
   final void Function(VaultLoginItem item)? onDeleteItem;
+  final bool privateLegacyEditEnabled;
+  final bool privateLegacyDeleteEnabled;
   final String vaultLabel;
 
   const LoginsPage({
@@ -294,6 +299,8 @@ class LoginsPage extends StatefulWidget {
     this.onViewItem,
     this.onEditItem,
     this.onDeleteItem,
+    this.privateLegacyEditEnabled = true,
+    this.privateLegacyDeleteEnabled = true,
   });
 
   @override
@@ -448,6 +455,12 @@ class _LoginsPageState extends State<LoginsPage> {
                   final label = kSecureItemTypeLabels[itemType] ?? 'Saved item';
                   final icon = kSecureItemTypeIcons[itemType] ??
                       Icons.inventory_2_outlined;
+                  final legacyPrivate =
+                      login.storageEngine == 'legacy_compatibility';
+                  final canEdit =
+                      !legacyPrivate || widget.privateLegacyEditEnabled;
+                  final canDelete =
+                      !legacyPrivate || widget.privateLegacyDeleteEnabled;
                   return _SecureItemCard(
                     key: Key(login.itemId == null
                         ? 'secure_item_card_$itemType-$cleanService'
@@ -461,10 +474,16 @@ class _LoginsPageState extends State<LoginsPage> {
                     onAskVault: widget.onAskVault,
                     onView: widget.onViewItem == null ? widget.onView
                         : (_, __) => widget.onViewItem!(login),
-                    onEdit: widget.onEditItem == null ? widget.onEdit
-                        : (_, __) => widget.onEditItem!(login),
-                    onDelete: widget.onDeleteItem == null ? widget.onDelete
-                        : (_, __) => widget.onDeleteItem!(login),
+                    onEdit: !canEdit
+                        ? null
+                        : widget.onEditItem == null
+                            ? widget.onEdit
+                            : (_, __) => widget.onEditItem!(login),
+                    onDelete: !canDelete
+                        ? null
+                        : widget.onDeleteItem == null
+                            ? widget.onDelete
+                            : (_, __) => widget.onDeleteItem!(login),
                   );
                 }),
             ],

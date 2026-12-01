@@ -144,6 +144,7 @@ void main() {
         await tester.pumpWidget(ChangeNotifierProvider<AppState>.value(
           value: app,
           child: MaterialApp(
+            navigatorKey: rootNavigatorKey,
             theme: ThemeData.dark(useMaterial3: true),
             locale: const Locale('en'),
             localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -164,12 +165,23 @@ void main() {
 
         final legacyCard = find.byKey(const ValueKey('secure_item_card_id_77'));
         expect(legacyCard, findsOneWidget);
+        expect(tester.widget<OutlinedButton>(find.descendant(
+          of: legacyCard,
+          matching: find.widgetWithText(OutlinedButton, 'Edit'),
+        )).onPressed, isNull);
+        expect(tester.widget<OutlinedButton>(find.descendant(
+          of: legacyCard,
+          matching: find.widgetWithText(OutlinedButton, 'Delete'),
+        )).onPressed, isNull);
         await tester.tap(find.descendant(
           of: legacyCard,
           matching: find.widgetWithText(OutlinedButton, 'View'),
         ));
         await tester.pumpAndSettle();
-        expect(find.textContaining('needs migration'), findsWidgets);
+        expect(find.text('Verify saved-item view'), findsOneWidget);
+        expect(find.byKey(const Key('zk_action_pin_field')), findsOneWidget);
+        await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
+        await tester.pumpAndSettle();
         expect(find.byKey(const Key('secure_item_detail_copy_username')),
             findsNothing);
 
@@ -226,6 +238,10 @@ void main() {
         expect(secondExists, isFalse);
         expect(requests.where((request) => request.method == 'DELETE'),
             hasLength(2));
+        await sendChat('Show my Older account login');
+        expect(find.text('Verify saved-item view'), findsOneWidget);
+        await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
+        await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
       }, () => mock);
       for (final request in requests) {
@@ -254,5 +270,8 @@ void main() {
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(SystemChannels.platform, null);
     }
-  }, skip: !(kPrivateOnlyUnlockEnabled && kEnableKeylessSavedItemRead));
+  }, skip: !(kPrivateOnlyUnlockEnabled &&
+      kEnableKeylessSavedItemRead &&
+      kEnableFileV2UiRead &&
+      kEnableZkPrivateChat));
 }
