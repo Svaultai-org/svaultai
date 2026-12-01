@@ -114,8 +114,8 @@ def _b64url_no_pad(data: bytes) -> str:
 
 class _StoreCursor:
     """Cursor that accepts INSERT INTO accounts / INSERT INTO vaults
-    and enforces a UNIQUE constraint on vault_handle across all
-    prior vaults inserts. On a violation raises psycopg2's
+    and enforces UNIQUE constraints on vault_handle and username_lookup_v1
+    across all prior vault inserts. On a violation raises psycopg2's
     ``UniqueViolation``.
     """
 
@@ -134,15 +134,13 @@ class _StoreCursor:
             self._last_row = {"account_id": aid}
             return
         if s.startswith("INSERT INTO VAULTS"):
-            # positional params (see finalize INSERT):
-            #   0: pin_salt, 1: pin_verifier, 2: kdf_iterations,
-            #   3: handle_bytes, 4: opaque_registration_record,
-            #   5: wrapped_mvk, 6: wrapped_sk_vault, 7: pk_vault_public,
-            #   8: display_name_ciphertext, 9: account_id,
-            #   10: acknowledged_irrecoverable
-            handle_bytes = params[3]
-            account_id = params[9]
-            if handle_bytes in self._store["vault_handles"]:
+            # Current finalize INSERT includes vault_id at index 0 and the
+            # private-name lookup at index 13.
+            handle_bytes = params[4]
+            account_id = params[10]
+            username_lookup = params[13]
+            if (handle_bytes in self._store["vault_handles"]
+                    or username_lookup in self._store["username_lookups"]):
                 self._store["last_rollback_after_dup"] = True
                 # Raise the exact exception class the route catches.
                 exc = pg_errors.UniqueViolation(
@@ -151,14 +149,16 @@ class _StoreCursor:
                 )
                 raise exc
             self._store["vault_handles"].add(handle_bytes)
+            self._store["username_lookups"].add(username_lookup)
             vid = f"vault-{self._store['vault_seq']}"
             self._store["vault_seq"] += 1
             self._store["vaults"].append({
                 "vault_id": vid,
                 "vault_handle": handle_bytes,
                 "account_id": account_id,
-                "pin_salt": params[0],
-                "pin_verifier": params[1],
+                "pin_salt": params[1],
+                "pin_verifier": params[2],
+                "username_lookup_v1": username_lookup,
             })
             self._last_row = {"vault_id": vid, "vault_name": "randomhex"}
             return
@@ -205,7 +205,7 @@ def _fresh_store() -> dict:
         "acct_seq": 1, "vault_seq": 1,
         "accounts": [], "vaults": [],
         "account_members": [], "account_subscriptions": [],
-        "vault_handles": set(),
+        "vault_handles": set(), "username_lookups": set(),
         "commits": 0, "rollbacks": 0, "closed": False,
         "last_rollback_after_dup": False,
     }
@@ -262,10 +262,13 @@ def _run_register(payload: Dict[str, Any], store: dict):
 def _payload_for_username(username: str) -> Dict[str, Any]:
     """Payload where the vault_handle is derived from ``username``,
     matching what the fixed frontend now sends."""
-    from vault_handle import derive_from_username, to_display
+    from vault_handle import (
+        derive_from_username, derive_username_lookup_v1, to_display,
+    )
     handle_bytes = derive_from_username(username)
     return {
         "vault_handle":              to_display(handle_bytes),
+        "username_lookup": _b64url_no_pad(derive_username_lookup_v1(username)),
         "ke3":                       _b64url_no_pad(b"fake-ke3"),
         "wrapped_mvk":               _b64url_no_pad(b"fake-mvk"),
         "wrapped_sk_vault":          _b64url_no_pad(b"fake-sk"),
@@ -311,6 +314,17 @@ class RegistrationDuplicateTests(unittest.TestCase):
                 r = _run_register(_payload_for_username(variant), store)
                 self.assertEqual(r.status_code, 409,
                     f"variant {variant!r}: {r.text}")
+
+    def test_same_username_lookup_with_different_handle_still_409(self) -> None:
+        from vault_handle import to_display
+
+        store = _fresh_store()
+        first = _run_register(_payload_for_username("chosen"), store)
+        changed_handle = _payload_for_username("chosen")
+        changed_handle["vault_handle"] = to_display(b"z" * 15)
+        second = _run_register(changed_handle, store)
+        self.assertEqual((first.status_code, second.status_code), (200, 409))
+        self.assertEqual(len(store["vaults"]), 1)
 
     def test_6_different_username_can_register(self) -> None:
         store = _fresh_store()

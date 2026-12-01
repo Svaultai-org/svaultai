@@ -379,40 +379,10 @@ def _zk_register_init_sync(
     ke1 = _b64url_decode(payload.ke1, name="ke1",
                          max_bytes=MAX_OPAQUE_MESSAGE_BYTES)
 
-    # Preflight duplicate check on the derivation-version-independent
-    # username_lookup_v1 layer. If the client supplied one AND a row
-    # already carries it, refuse to start the OPAQUE exchange. This
-    # surfaces the collision BEFORE any server-side OPRF state is
-    # created, so nothing about the existing record leaks. The
-    # authoritative uniqueness gate is the partial UNIQUE index on
-    # vaults.username_lookup_v1 at INSERT time (atomic vs. concurrent
-    # registrations — the preflight is only an early hint).
-    lookup_bytes = _decode_lookup_v1_or_400(payload.username_lookup)
-    conn = get_db()
-    try:
-        cur = conn.cursor(cursor_factory=RealDictCursor)
-        cur.execute(
-            """
-            SELECT 1 FROM vaults
-            WHERE username_lookup_v1 = %s
-            LIMIT 1
-            """,
-            (lookup_bytes,),
-        )
-        if cur.fetchone() is not None:
-            logger.info(
-                "[ZK-REGISTER-INIT] duplicate username pid=%d "
-                "handle_fpr=%s lookup_fpr=%s",
-                os.getpid(),
-                _handle_fingerprint(handle_bytes),
-                _lookup_v1_fingerprint(lookup_bytes),
-            )
-            raise HTTPException(
-                status_code=409,
-                detail=DUPLICATE_USERNAME_ERROR,
-            )
-    finally:
-        conn.close()
+    # Registration-init must not look up account membership. Existing and
+    # unused identifiers take the same OPAQUE path and response shape. The
+    # atomic UNIQUE index at finalize remains the authority for collisions.
+    _decode_lookup_v1_or_400(payload.username_lookup)
 
     try:
         ke2 = opaque_registration_start(ke1, _opaque_credential_id(handle_bytes))
@@ -627,10 +597,8 @@ def _zk_register_finalize_sync(
             # fired (same canonical username as an existing row under
             # any derivation). Both cases surface as the same 409 to
             # the client — the difference is diagnostic only. This is
-            # the ATOMIC duplicate-registration gate: the preflight
-            # check at zk-register-init is only an early hint;
-            # concurrent registrations of the same username collide
-            # here.
+            # the ATOMIC duplicate-registration gate. Concurrent
+            # registrations of the same username also collide here.
             conn.rollback()
             logger.warning(
                 "[ZK-REGISTER] duplicate on finalize (handle_fpr=%s lookup_fpr=%s)",
