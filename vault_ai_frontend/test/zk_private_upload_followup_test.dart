@@ -12,6 +12,13 @@ void main() {
     mimeType: 'application/pdf',
     mediaKind: ZkLocalMediaKind.document,
   );
+  const secondUpload = ZkLocalChatRecord(
+    kind: ZkLocalChatKind.file,
+    id: 'synthetic-v2-photo',
+    title: 'synthetic beach.png',
+    mimeType: 'image/png',
+    mediaKind: ZkLocalMediaKind.photo,
+  );
 
   test(
     'first private follow-up resolves a freshly uploaded V2 file locally',
@@ -109,6 +116,113 @@ void main() {
         ),
       ),
       throwsArgumentError,
+    );
+  });
+
+  test('two recent uploads preserve local ordinal follow-up', () async {
+    final key = Object();
+    final pending = ZkPrivateUploadFollowup();
+    pending.rememberV2Files(
+      sessionEpoch: 7,
+      vaultId: 'synthetic-vault',
+      keyIdentity: key,
+      records: [uploaded, secondUpload],
+    );
+    var generalCalls = 0;
+    final flow = ZkPrivateChatFlow(
+      accessIsCurrent: () => true,
+      loadIndex: () async => const ZkPrivateChatIndex(
+        savedItems: [],
+        files: [uploaded, secondUpload],
+        incomplete: false,
+      ),
+      sendGeneral: (_, __) async {
+        generalCalls++;
+        return 'unexpected provider reply';
+      },
+    );
+    final records = pending.takeRecordsForPrompt(
+      sessionEpoch: 7,
+      vaultId: 'synthetic-vault',
+      keyIdentity: key,
+      prompt: 'show the second one',
+    );
+    expect(records?.map((record) => record.id).toList(), [
+      uploaded.id,
+      secondUpload.id,
+    ]);
+    flow.rememberLocalMatches(records!);
+    final turn = await flow.run('show the second one');
+    expect(turn.local.disposition, ZkLocalChatDisposition.found);
+    expect(turn.local.selection?.id, secondUpload.id);
+    expect(turn.local.maySendToGeneralAi, isFalse);
+    expect(generalCalls, 0);
+    expect(
+      pending.takeRecordsForPrompt(
+        sessionEpoch: 7,
+        vaultId: 'synthetic-vault',
+        keyIdentity: key,
+        prompt: 'show the first one',
+      ),
+      isNull,
+    );
+  });
+
+  test('missing first upload never shifts the second ordinal', () async {
+    final key = Object();
+    final pending = ZkPrivateUploadFollowup();
+    pending.rememberV2Files(
+      sessionEpoch: 7,
+      vaultId: 'synthetic-vault',
+      keyIdentity: key,
+      records: [uploaded, secondUpload],
+    );
+    final flow = ZkPrivateChatFlow(
+      accessIsCurrent: () => true,
+      loadIndex: () async => const ZkPrivateChatIndex(
+        savedItems: [],
+        files: [secondUpload],
+        incomplete: false,
+      ),
+      sendGeneral: (_, __) async => 'unexpected provider reply',
+    );
+    final records = pending.takeRecordsForPrompt(
+      sessionEpoch: 7,
+      vaultId: 'synthetic-vault',
+      keyIdentity: key,
+      prompt: 'show the second one',
+    );
+    flow.rememberLocalMatches(records!);
+    final turn = await flow.run('show the second one');
+    expect(turn.local.disposition, ZkLocalChatDisposition.notFound);
+    expect(turn.local.selection, isNull);
+  });
+
+  test('batch hint rejects duplicates, oversized lists and stale session', () {
+    final key = Object();
+    final pending = ZkPrivateUploadFollowup();
+    void remember(List<ZkLocalChatRecord> records) => pending.rememberV2Files(
+      sessionEpoch: 7,
+      vaultId: 'synthetic-vault',
+      keyIdentity: key,
+      records: records,
+    );
+    expect(() => remember([uploaded, uploaded]), throwsArgumentError);
+    expect(
+      () => remember(
+        List.filled(ZkPrivateUploadFollowup.maxRememberedFiles + 1, uploaded),
+      ),
+      throwsArgumentError,
+    );
+    remember([uploaded, secondUpload]);
+    expect(
+      pending.takeRecordsForPrompt(
+        sessionEpoch: 8,
+        vaultId: 'synthetic-vault',
+        keyIdentity: key,
+        prompt: 'show the first one',
+      ),
+      isNull,
     );
   });
 }

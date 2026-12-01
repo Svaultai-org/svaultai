@@ -23141,7 +23141,7 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
       );
       return;
     }
-    final uploadedFollowup = _zkPrivateUploadFollowup.takeForPrompt(
+    final uploadedFollowup = _zkPrivateUploadFollowup.takeRecordsForPrompt(
       sessionEpoch: app._sessionEpoch,
       vaultId: vaultId,
       keyIdentity: mvk,
@@ -23277,7 +23277,11 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
     }
     if (uploadedFollowup != null) {
       if (!memoryAccessIsCurrent()) return;
-      _zkPrivateChatFlow!.rememberLocalSelection(uploadedFollowup);
+      if (uploadedFollowup.length == 1) {
+        _zkPrivateChatFlow!.rememberLocalSelection(uploadedFollowup.single);
+      } else {
+        _zkPrivateChatFlow!.rememberLocalMatches(uploadedFollowup);
+      }
     }
     try {
       if (await _tryPinFreeChatFileLookup(
@@ -23537,28 +23541,39 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
         }
       }
       if (saved.isNotEmpty) {
-        // A new upload can precede the first private chat lookup. Keep only a
-        // one-shot, session-bound V2 card hint for an immediate "show it".
+        // New uploads can precede the first private chat lookup. Keep only
+        // one short, session-bound V2 card hint for an immediate follow-up.
         _zkPrivateUploadFollowup.clear();
-        if (saved.length == 1 && app.vaultId?.isNotEmpty == true) {
-          final savedFile = saved.single;
-          final prepared = pending[selected.indexOf(savedFile)];
-          final title = (prepared.displayName ?? prepared.name).trim();
-          final fileId = savedFile.uploadedFileId;
-          if (fileId != null && fileId.isNotEmpty && title.isNotEmpty) {
-            _zkPrivateUploadFollowup.rememberSingleV2File(
+        if (saved.length <=
+                zk_upload_followup.ZkPrivateUploadFollowup.maxRememberedFiles &&
+            app.vaultId?.isNotEmpty == true) {
+          final recentFiles = <zk_private_chat.ZkLocalChatRecord>[];
+          for (final savedFile in saved) {
+            final prepared = pending[selected.indexOf(savedFile)];
+            final title = (prepared.displayName ?? prepared.name).trim();
+            final fileId = savedFile.uploadedFileId;
+            if (fileId == null || fileId.isEmpty || title.isEmpty) {
+              recentFiles.clear();
+              break;
+            }
+            recentFiles.add(zk_private_chat.ZkLocalChatRecord(
+              kind: zk_private_chat.ZkLocalChatKind.file,
+              id: fileId,
+              title: title,
+              mimeType: savedFile.mimeType,
+              mediaKind: zk_chat_index.ZkPrivateChatIndexLoader.mediaKindFor(
+                savedFile.mimeType, prepared.name,
+              ),
+            ));
+          }
+          if (recentFiles.isNotEmpty &&
+              recentFiles.map((file) => file.id).toSet().length ==
+                  recentFiles.length) {
+            _zkPrivateUploadFollowup.rememberV2Files(
               sessionEpoch: app._sessionEpoch,
               vaultId: app.vaultId!,
               keyIdentity: mvk,
-              record: zk_private_chat.ZkLocalChatRecord(
-                kind: zk_private_chat.ZkLocalChatKind.file,
-                id: fileId,
-                title: title,
-                mimeType: savedFile.mimeType,
-                mediaKind: zk_chat_index.ZkPrivateChatIndexLoader.mediaKindFor(
-                  savedFile.mimeType, prepared.name,
-                ),
-              ),
+              records: recentFiles,
             );
           }
         }
