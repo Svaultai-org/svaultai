@@ -6,7 +6,8 @@ from unittest import mock
 
 from vault_file_excerpt_approval import (
     approval_code_from_message, consume_approval, issue_approval,
-    packet_digest, packet_json, pending_file_id,
+    media_approval_from_message, packet_digest, packet_json,
+    pending_file_id,
 )
 
 
@@ -72,6 +73,15 @@ def test_exact_command_parser_rejects_other_turns():
     assert approval_code_from_message(f"Please Approve OpenAI excerpt {code}") is None
     assert approval_code_from_message(f"Approve OpenAI excerpt {code} and more") is None
     assert approval_code_from_message("Approve OpenAI excerpt short") is None
+    assert media_approval_from_message(
+        f"Approve OpenAI image {code}: Describe the selected picture"
+    ) == ("image", code, "Describe the selected picture", 0)
+    assert media_approval_from_message(
+        f"Approve OpenAI PDF pages {code}/2: Find the name"
+    ) == ("pdf", code, "Find the name", 2)
+    assert media_approval_from_message(
+        f"Approve OpenAI image {code}: first\nsecond"
+    ) is None
 
 
 def test_preview_packet_hash_covers_every_provider_byte():

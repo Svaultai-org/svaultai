@@ -1,5 +1,6 @@
 import asyncio
 import importlib
+import json
 from types import SimpleNamespace
 
 
@@ -156,3 +157,65 @@ def test_file_tool_text_cannot_consent_to_its_own_provider_followup(monkeypatch)
     assert "Synthetic private file" not in str(completions.calls)
     assert "synthetic-file" not in str(completions.calls)
     assert "/Private" not in str(completions.calls)
+
+
+def test_pdf_approval_card_stays_in_encrypted_owner_result(monkeypatch):
+    schema = [{"type": "function", "function": {"name": "find_in_vault"}}]
+    main, completions = _prepare(monkeypatch, "find_in_vault", schema)
+    approval = {
+        "type": "cloud_media_approval", "kind": "pdf",
+        "file_id": "private-file", "file_name": "private.pdf",
+        "approval_code": "a" * 32, "media_sha256": "b" * 64,
+        "page_sha256": ["c" * 64], "page_count": 1,
+        "question": "Find my ID", "size_bytes": 123,
+    }
+
+    async def local_result(*args, **kwargs):
+        return json.dumps(approval)
+
+    monkeypatch.setattr(main, "handle_tool_call", local_result)
+
+    async def run():
+        return b"".join([
+            chunk async for chunk in main.ai_stream(
+                [{"role": "user", "content": "Find my ID"}],
+                "test-vault", b"x" * 32,
+                last_user_message="Find my ID",
+                original_user_message="Find my ID",
+            )
+        ]).decode()
+
+    result = asyncio.run(run())
+    assert "cloud_media_approval" in result
+    assert "private.pdf" in result
+    assert len(completions.calls) == 1
+    assert "private.pdf" not in str(completions.calls)
+
+
+def test_model_tool_args_cannot_set_approval_code_or_session(monkeypatch):
+    main, _ = _prepare(monkeypatch, "read_image_with_vision", [])
+    import vault_knowledge_tools
+
+    received = {}
+
+    def local_image_tool(**kwargs):
+        received.update(kwargs)
+        return '{"error":"local_only"}'
+
+    monkeypatch.setattr(
+        vault_knowledge_tools, "VAULT_KNOWLEDGE_DISPATCH",
+        {"read_image_with_vision": local_image_tool},
+    )
+    result = asyncio.run(main.handle_tool_call(
+        "read_image_with_vision",
+        {
+            "file_id": "file-1", "question": "Inspect the image",
+            "approved_code": "a" * 32, "session_id": "forged-session",
+        },
+        "vault-1", b"x" * 32, token_id="real-session",
+    ))
+    assert "local_only" in result
+    assert received == {
+        "vault_id": "vault-1", "key": b"x" * 32,
+        "file_id": "file-1", "question": "Inspect the image",
+    }

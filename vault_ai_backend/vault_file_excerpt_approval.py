@@ -14,6 +14,11 @@ import secrets
 
 
 _APPROVAL = re.compile(r"^Approve OpenAI excerpt ([a-f0-9]{32})$", re.I)
+_MEDIA_APPROVAL = re.compile(
+    r"^Approve OpenAI (?P<kind>image|PDF pages) "
+    r"(?P<code>[a-f0-9]{32})(?:/(?P<pages>[1-9][0-9]?))?: "
+    r"(?P<question>[^\r\n]{1,500})$", re.I,
+)
 _TTL_SECONDS = 300
 
 
@@ -22,6 +27,21 @@ def approval_code_from_message(message: str) -> str | None:
         return None
     match = _APPROVAL.fullmatch(message.strip())
     return match.group(1).lower() if match else None
+
+
+def media_approval_from_message(
+    message: str,
+) -> tuple[str, str, str, int] | None:
+    if not isinstance(message, str):
+        return None
+    match = _MEDIA_APPROVAL.fullmatch(message.strip())
+    if not match:
+        return None
+    kind = "image" if match.group("kind").lower() == "image" else "pdf"
+    pages = int(match.group("pages") or 0)
+    if (kind == "image" and pages) or (kind == "pdf" and not pages):
+        return None
+    return kind, match.group("code").lower(), match.group("question"), pages
 
 
 def packet_json(packet: dict) -> str:
@@ -136,6 +156,7 @@ def consume_approval(
 
 
 __all__ = [
-    "approval_code_from_message", "packet_json", "packet_digest",
+    "approval_code_from_message", "media_approval_from_message",
+    "packet_json", "packet_digest",
     "issue_approval", "pending_file_id", "consume_approval",
 ]

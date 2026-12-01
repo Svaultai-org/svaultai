@@ -7920,6 +7920,10 @@ async def handle_tool_call(
                                                              
                 safe_args.pop("vault_id", None)
                 safe_args.pop("key", None)
+                # Tickets and session bindings are owned by the authenticated
+                # chat route, never by model-supplied tool arguments.
+                safe_args.pop("approved_code", None)
+                safe_args.pop("session_id", None)
                 result = await asyncio.to_thread(
                     fn, vault_id=vault_id, key=key, **safe_args,
                 )
@@ -9723,7 +9727,9 @@ async def ai_stream(
             _tool_exception_class = ""
             try:
                 from vault_ai_analysis_consent import trusted_cloud_analysis_turn
-                with trusted_cloud_analysis_turn(original_user_message):
+                with trusted_cloud_analysis_turn(
+                    original_user_message, session_id=token_id,
+                ):
                     result = await handle_tool_call(
                         tool_name, args, vault_id, key,
                         token_id=token_id,
@@ -9775,7 +9781,9 @@ async def ai_stream(
                                                                         
             _envelope_shipped = False
             from vault_ai_analysis_consent import trusted_cloud_analysis_turn
-            with trusted_cloud_analysis_turn(original_user_message):
+            with trusted_cloud_analysis_turn(
+                original_user_message, session_id=token_id,
+            ):
                 _keep_tool_result_local = should_keep_tool_result_local(
                     tool_name, original_user_message,
                     vault_id=vault_id,
@@ -9854,7 +9862,14 @@ async def ai_stream(
                         build_find_in_vault_envelope,
                         build_system_error_envelope,
                     )
-                    if _result_has_hits_shape and not _result_is_error_band:
+                    if isinstance(_find_result_dict, dict) and (
+                        _find_result_dict.get("type")
+                        == "cloud_media_approval"
+                    ):
+                        _envelope_str = json.dumps(
+                            _find_result_dict, ensure_ascii=False,
+                        )
+                    elif _result_has_hits_shape and not _result_is_error_band:
                         _envelope_str = build_find_in_vault_envelope(
                             query=last_user_message or "",
                             find_result=_find_result_dict or {},
@@ -14420,8 +14435,95 @@ async def chat_endpoint(
         # session, or a replay must fail closed.
         from vault_file_excerpt_approval import (
             approval_code_from_message as _excerpt_approval_code,
+            media_approval_from_message as _media_approval,
             pending_file_id as _pending_excerpt_file_id,
         )
+        _media_approval_turn = _media_approval(decrypted_message or "")
+        if _media_approval_turn:
+            _media_kind, _media_code, _media_question, _media_render_limit = (
+                _media_approval_turn
+            )
+            if (
+                _media_kind not in {"image", "pdf"}
+                or req.uploaded_file_ids or req.selection_hint
+                or not _chat_session_id
+            ):
+                return encrypted_reply("That media approval is unavailable.")
+            if _media_kind == "pdf":
+                from vault_pdf_page_vision import MAX_PDF_PAGES_PER_DOC
+                if _media_render_limit > MAX_PDF_PAGES_PER_DOC:
+                    return encrypted_reply(
+                        "That PDF approval requested too many pages."
+                    )
+            _media_file_id = _pending_excerpt_file_id(
+                vault_id=vault_id, session_id=str(_chat_session_id),
+                code=_media_code,
+            )
+            if not _media_file_id:
+                return encrypted_reply(
+                    "That media approval expired or was already used. "
+                    "Ask me to inspect the image again."
+                )
+            if _media_kind == "image":
+                from vault_inspection_tools import read_image_with_vision
+                _media_result = await asyncio.to_thread(
+                    read_image_with_vision,
+                    vault_id=vault_id, key=key, file_id=_media_file_id,
+                    question=_media_question, approved_code=_media_code,
+                    session_id=str(_chat_session_id),
+                )
+                try:
+                    _media_payload = json.loads(_media_result)
+                except (TypeError, ValueError):
+                    _media_payload = {}
+                if isinstance(_media_payload, dict) and isinstance(
+                    _media_payload.get("analysis"), str,
+                ):
+                    return encrypted_reply(_media_payload["analysis"])
+            else:
+                from vault_inspection_tools import (
+                    _decrypt_file_bytes, _fetch_file_row,
+                )
+                _pdf_row = _fetch_file_row(vault_id, _media_file_id)
+                if _pdf_row and (
+                    str(_pdf_row.get("content_type") or "").lower()
+                    .startswith("application/pdf")
+                    or str(_pdf_row.get("file_name") or "").lower()
+                    .endswith(".pdf")
+                ):
+                    _pdf_bytes = _decrypt_file_bytes(_pdf_row, key)
+                    if _pdf_bytes:
+                        from vault_pdf_page_vision import (
+                            inspect_pdf_pages_with_vision,
+                        )
+                        _pdf_result = await asyncio.to_thread(
+                            inspect_pdf_pages_with_vision,
+                            file_id=_media_file_id,
+                            vault_id=vault_id,
+                            file_name=str(
+                                _pdf_row.get("saved_name")
+                                or _pdf_row.get("file_name") or ""
+                            ),
+                            pdf_bytes=_pdf_bytes,
+                            question=_media_question,
+                            max_pages=_media_render_limit,
+                            approved_code=_media_code,
+                            session_id=str(_chat_session_id),
+                        )
+                        _page_lines = [
+                            f"Page {int(page['page_index']) + 1}: "
+                            f"{page['analysis']}"
+                            for page in (_pdf_result.get("page_results") or [])
+                            if isinstance(page, dict)
+                            and isinstance(page.get("analysis"), str)
+                            and isinstance(page.get("page_index"), int)
+                        ]
+                        if _page_lines:
+                            return encrypted_reply("\n\n".join(_page_lines))
+            return encrypted_reply(
+                "That media approval expired, the file changed, or "
+                "analysis is unavailable. Ask me to inspect it again."
+            )
         _excerpt_code = _excerpt_approval_code(decrypted_message or "")
         if _excerpt_code:
             from vault_file_read_composer import (

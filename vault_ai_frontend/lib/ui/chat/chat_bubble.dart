@@ -5,6 +5,7 @@ import '../tokens.dart';
 import '../../services/vault_chat_router.dart' as vcr;
 import '../vault_chat_cards.dart' as vcr_ui;
 import 'chat_cards.dart';
+import 'cloud_media_approval_card.dart';
 import 'chat_models.dart';
 import 'crypto_wallet_action_card.dart';
 
@@ -410,6 +411,22 @@ class _CardBubble extends StatelessWidget {
   Widget build(BuildContext context) {
     Widget body;
     switch (msg.kind) {
+      case ChatMessage.kCloudMediaApproval:
+        body = CloudMediaApprovalCard(
+          message: msg,
+          onOpenFile: msg.fileId == null ? null : () =>
+              onOpenVaultFile?.call(ChatMessage(
+                'assistant', 'Selected file',
+                kind: ChatMessage.kVaultFile,
+                fileId: msg.fileId,
+                fileName: msg.fileName,
+                mimeType: msg.mimeType,
+              )),
+          onApprove: () => onCardAction?.call(
+            msg, 'approve_cloud_media', msg.payload,
+          ),
+        );
+        break;
       case ChatMessage.kVaultFile:
         body = VaultFileCard(
           msg: msg,

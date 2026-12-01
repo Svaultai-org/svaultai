@@ -3,13 +3,19 @@
 from __future__ import annotations
 
 import base64
+import hashlib
+import io
 import json
 import logging
 import os
+from contextvars import ContextVar
 from typing import Any, Optional
 
 
 logger = logging.getLogger(__name__)
+_APPROVED_PDF_VISION: ContextVar[bool] = ContextVar(
+    "svaultai_exact_pdf_vision_approved", default=False,
+)
 
 
 MAX_PDF_PAGES_PER_DOC: int = int(
@@ -101,8 +107,9 @@ def _inspect_one_png_with_vision(
 ) -> Optional[str]:
 
 
-    from vault_ai_analysis_consent import trusted_cloud_analysis_consented
-    if not trusted_cloud_analysis_consented("pdf", "file"):
+    # This helper may send page bytes only inside the inspector after an
+    # exact, one-use approval ticket has been spent for those page hashes.
+    if not _APPROVED_PDF_VISION.get():
         return None
     if not png_bytes or not question:
         return None
@@ -163,17 +170,30 @@ def inspect_pdf_pages_with_vision(
     pdf_bytes: bytes,
     question: str,
     vault_id: str = "",
+    file_name: str = "",
+    approved_code: str = "",
+    session_id: str = "",
     max_pages: int = MAX_PDF_PAGES_PER_DOC,
     dpi: int = DEFAULT_RENDER_DPI,
     vision_callable: Optional[Any] = None,
 ) -> dict:
-    if vision_callable is None:
+    if not isinstance(question, str) or not question.strip() or \
+            len(question) > 500 or "\n" in question or "\r" in question:
+        return {
+            "pages_inspected": 0, "total_pages": 0,
+            "budget_exceeded": False, "page_results": [],
+            "error": "invalid_question",
+        }
+    provider_vision = vision_callable is None
+    if provider_vision:
         from vault_ai_analysis_consent import (
             file_cloud_analysis_allowed,
             trusted_cloud_analysis_consented,
+            trusted_cloud_session_id,
         )
         if (
-            not trusted_cloud_analysis_consented("pdf", "file")
+            (not approved_code and
+             not trusted_cloud_analysis_consented("pdf", "file"))
             or not file_cloud_analysis_allowed(vault_id, file_id)
         ):
             return {
@@ -183,31 +203,128 @@ def inspect_pdf_pages_with_vision(
                 "page_results": [],
                 "error": "cloud_analysis_consent_required",
             }
+        if os.getenv("VAULTAI_MEDIA_EXACT_APPROVAL_ENABLED") != "1":
+            return {
+                "pages_inspected": 0, "total_pages": 0,
+                "budget_exceeded": False, "page_results": [],
+                "error": "exact_media_approval_unavailable",
+            }
+        exact_session = session_id or trusted_cloud_session_id()
+        if not exact_session:
+            return {
+                "pages_inspected": 0, "total_pages": 0,
+                "budget_exceeded": False, "page_results": [],
+                "error": "exact_media_approval_unavailable",
+            }
     if vision_callable is None:
         vision_callable = _inspect_one_png_with_vision
 
     rendered, total_pages = render_pdf_pages_to_png(
         pdf_bytes, max_pages=max_pages, dpi=dpi,
     )
+    if provider_vision and rendered:
+        from vault_file_excerpt_approval import (
+            consume_approval, issue_approval,
+        )
+        page_hashes = [hashlib.sha256(png).hexdigest() for png in rendered]
+        packet = {
+            "kind": "pdf",
+            "file_name": file_name,
+            "question": question,
+            "pdf_sha256": hashlib.sha256(pdf_bytes).hexdigest(),
+            "page_sha256": page_hashes,
+            "page_count": len(rendered),
+            "total_pages": total_pages,
+            "render_limit": max_pages,
+            "render_dpi": dpi,
+        }
+        if not approved_code:
+            code = issue_approval(
+                vault_id=vault_id, session_id=exact_session,
+                file_id=file_id, packet=packet,
+            )
+            if not code:
+                return {
+                    "pages_inspected": 0, "total_pages": total_pages,
+                    "budget_exceeded": total_pages > len(rendered),
+                    "page_results": [],
+                    "error": "exact_media_approval_unavailable",
+                }
+            thumbnails: list[str] = []
+            for png in rendered:
+                try:
+                    from PIL import Image
+                    with Image.open(io.BytesIO(png)) as page:
+                        page.thumbnail((320, 400))
+                        output = io.BytesIO()
+                        page.convert("RGB").save(
+                            output, format="JPEG", quality=65,
+                        )
+                        thumbnails.append(
+                            base64.b64encode(output.getvalue()).decode("ascii")
+                        )
+                except Exception:
+                    thumbnails.append("")
+            return {
+                "pages_inspected": 0,
+                "total_pages": total_pages,
+                "budget_exceeded": total_pages > len(rendered),
+                "page_results": [],
+                "error": "cloud_media_approval_required",
+                "approval": {
+                    "type": "cloud_media_approval",
+                    "kind": "pdf",
+                    "file_id": file_id,
+                    "file_name": file_name,
+                    "question": question,
+                    "mime_type": "application/pdf",
+                    "size_bytes": sum(len(png) for png in rendered),
+                    "media_sha256": packet["pdf_sha256"],
+                    "page_sha256": page_hashes,
+                    "page_count": len(rendered),
+                    "total_pages": total_pages,
+                    "render_limit": max_pages,
+                    "approval_code": code,
+                    "page_thumbnails_jpeg_base64": thumbnails,
+                    "message": (
+                        "Review these PDF pages. Approving sends the "
+                        "rendered page images and this question to OpenAI once."
+                    ),
+                },
+            }
+        if not consume_approval(
+            vault_id=vault_id, session_id=exact_session,
+            file_id=file_id, code=approved_code, packet=packet,
+        ):
+            return {
+                "pages_inspected": 0, "total_pages": total_pages,
+                "budget_exceeded": total_pages > len(rendered),
+                "page_results": [],
+                "error": "exact_media_approval_expired_or_changed",
+            }
     pages_inspected = 0
     page_results: list[dict] = []
-    for idx, png in enumerate(rendered):
-        try:
-            analysis = vision_callable(png, question)
-        except Exception:
-            logger.exception(
-                "[PDF-PAGE-VISION] vision_callable raised "
-                "file_id=%s idx=%d",
-                (file_id or "")[:8], idx,
-            )
-            analysis = None
-        pages_inspected += 1
-        if not analysis:
-            continue
-        page_results.append({
-            "page_index": idx,
-            "analysis":   analysis,
-        })
+    approval_context = _APPROVED_PDF_VISION.set(bool(provider_vision))
+    try:
+        for idx, png in enumerate(rendered):
+            try:
+                analysis = vision_callable(png, question)
+            except Exception:
+                logger.exception(
+                    "[PDF-PAGE-VISION] vision_callable raised "
+                    "file_id=%s idx=%d",
+                    (file_id or "")[:8], idx,
+                )
+                analysis = None
+            pages_inspected += 1
+            if not analysis:
+                continue
+            page_results.append({
+                "page_index": idx,
+                "analysis":   analysis,
+            })
+    finally:
+        _APPROVED_PDF_VISION.reset(approval_context)
 
     budget_exceeded = total_pages > max(1, int(max_pages))
 

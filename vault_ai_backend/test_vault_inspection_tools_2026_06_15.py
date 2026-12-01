@@ -180,6 +180,11 @@ class ReadFileTextTests(unittest.TestCase):
 class ReadImageWithVisionTests(unittest.TestCase):
     def setUp(self):
         from vault_ai_analysis_consent import trusted_cloud_analysis_turn
+        enabled = mock.patch.dict(
+            "os.environ", {"VAULTAI_MEDIA_EXACT_APPROVAL_ENABLED": "1"},
+        )
+        enabled.start()
+        self.addCleanup(enabled.stop)
         approved = mock.patch(
             "vault_ai_analysis_consent.file_cloud_analysis_allowed",
             return_value=True,
@@ -187,7 +192,7 @@ class ReadImageWithVisionTests(unittest.TestCase):
         approved.start()
         self.addCleanup(approved.stop)
         self._consent = trusted_cloud_analysis_turn(
-            "Send this image to OpenAI to inspect."
+            "Send this image to OpenAI to inspect.", session_id="test-session",
         )
         self._consent.__enter__()
         self.addCleanup(self._consent.__exit__, None, None, None)
@@ -247,10 +252,13 @@ class ReadImageWithVisionTests(unittest.TestCase):
             vit, "_fetch_file_row", return_value=row,
         ), mock.patch(
             "vault_core.decrypt_bytes", return_value=b"\x89PNG\r\n",
-        ), mock.patch.dict("os.environ", {"OPENAI_API_KEY": ""}):
+        ), mock.patch.dict("os.environ", {"OPENAI_API_KEY": ""}), mock.patch(
+            "vault_file_excerpt_approval.consume_approval", return_value=True,
+        ):
             out = vit.read_image_with_vision(
                 vault_id="v1", key=_KEY,
                 file_id="f1", question="Send this image to OpenAI to inspect.",
+                approved_code="a" * 32,
             )
         self.assertEqual(json.loads(out).get("error"), "unavailable")
 
@@ -280,11 +288,25 @@ class ReadImageWithVisionTests(unittest.TestCase):
             "os.environ", {"OPENAI_API_KEY": "test"},
         ), mock.patch(
             "openai.OpenAI", return_value=fake_client,
+        ), mock.patch(
+            "vault_file_excerpt_approval.issue_approval",
+            return_value="a" * 32,
+        ), mock.patch(
+            "vault_file_excerpt_approval.consume_approval",
+            return_value=True,
         ):
+            preview = vit.read_image_with_vision(
+                vault_id="v1", key=_KEY,
+                file_id="f1",
+                question="Send this image to OpenAI to inspect. Is this Louis Iodato's ID?",
+            )
+            self.assertEqual(json.loads(preview)["type"], "cloud_media_approval")
+            fake_client.chat.completions.create.assert_not_called()
             out = vit.read_image_with_vision(
                 vault_id="v1", key=_KEY,
                 file_id="f1",
                 question="Send this image to OpenAI to inspect. Is this Louis Iodato's ID?",
+                approved_code="a" * 32,
             )
         payload = json.loads(out)
         self.assertIn("Louis Iodato", payload["analysis"])

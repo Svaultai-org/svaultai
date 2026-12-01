@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import base64
+import hashlib
+import io
 import json
 import logging
 import os
@@ -965,18 +967,22 @@ def read_file_chunk(
 def read_image_with_vision(
     *, vault_id: str, key: bytes,
     file_id: str, question: str,
+    approved_code: str = "", session_id: str = "",
 ) -> str:
     if not _key_ok(key):
         return _err("vault_locked")
     q = (question or "").strip()
     if not q:
         return _err("empty_question")
+    if len(q) > 500 or "\n" in q or "\r" in q:
+        return _err("invalid_question")
     from vault_ai_analysis_consent import (
         file_cloud_analysis_allowed,
         trusted_cloud_analysis_consented,
+        trusted_cloud_session_id,
     )
     if (
-        not trusted_cloud_analysis_consented("image")
+        (not approved_code and not trusted_cloud_analysis_consented("image"))
         or not file_cloud_analysis_allowed(vault_id, file_id)
     ):
         return _err(
@@ -987,6 +993,8 @@ def read_image_with_vision(
                 "Its image bytes will be sent to OpenAI for this request."
             ),
         )
+    if os.getenv("VAULTAI_MEDIA_EXACT_APPROVAL_ENABLED") != "1":
+        return _err("exact_media_approval_unavailable")
     row = _fetch_file_row(vault_id, file_id)
     if row is None:
         return _err("not_found")
@@ -1087,6 +1095,58 @@ def read_image_with_vision(
         )
     if not mime:
         mime = "image/jpeg"
+    from vault_file_excerpt_approval import (
+        consume_approval, issue_approval,
+    )
+    exact_session = session_id or trusted_cloud_session_id()
+    if not exact_session:
+        return _err("exact_media_approval_unavailable")
+    packet = {
+        "kind": "image",
+        "file_name": saved,
+        "question": q,
+        "mime_type": mime,
+        "size_bytes": len(vision_bytes),
+        "media_sha256": hashlib.sha256(vision_bytes).hexdigest(),
+    }
+    if not approved_code:
+        code = issue_approval(
+            vault_id=vault_id, session_id=exact_session,
+            file_id=file_id, packet=packet,
+        )
+        if not code:
+            return _err("exact_media_approval_unavailable")
+        thumbnail = ""
+        try:
+            from PIL import Image
+            with Image.open(io.BytesIO(vision_bytes)) as source:
+                source.thumbnail((320, 320))
+                rendered = io.BytesIO()
+                source.convert("RGB").save(rendered, format="JPEG", quality=70)
+                thumbnail = base64.b64encode(rendered.getvalue()).decode("ascii")
+        except Exception:
+            pass
+        return json.dumps({
+            "type": "cloud_media_approval",
+            "kind": "image",
+            "file_id": file_id,
+            "file_name": saved,
+            "question": q,
+            "mime_type": mime,
+            "size_bytes": len(vision_bytes),
+            "media_sha256": packet["media_sha256"],
+            "approval_code": code,
+            "thumbnail_jpeg_base64": thumbnail,
+            "message": (
+                "Review this image and its digest. Approving sends the "
+                "normalized image bytes and this question to OpenAI once."
+            ),
+        }, ensure_ascii=False)
+    if not consume_approval(
+        vault_id=vault_id, session_id=exact_session,
+        file_id=file_id, code=approved_code, packet=packet,
+    ):
+        return _err("exact_media_approval_expired_or_changed")
     b64 = base64.b64encode(vision_bytes).decode("ascii")
     data_url = f"data:{mime};base64,{b64}"
 

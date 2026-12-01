@@ -1502,6 +1502,12 @@ def find_in_vault(
             parsed = json.loads(raw)
         except Exception:
             parsed = {}
+        if isinstance(parsed, dict) and (
+            parsed.get("type") == "cloud_media_approval"
+        ):
+            # The model has not seen this image. Return the exact target to
+            # the owner before any vision call.
+            return json.dumps(parsed, ensure_ascii=False)
         if "error" in parsed:
             continue
         analysis = str(parsed.get("analysis") or "")
@@ -1613,6 +1619,7 @@ def find_in_vault(
                     vault_id=vault_id,
                     pdf_bytes=pdf_bytes,
                     question=vision_question,
+                    file_name=_row_label(r),
                     max_pages=per_doc_cap,
                 )
             except Exception:
@@ -1621,6 +1628,13 @@ def find_in_vault(
                     "file_id=%s", fid[:8],
                 )
                 continue
+
+            if isinstance(pdf_result.get("approval"), dict):
+                # No page bytes have left the vault. Show the owner the
+                # exact rendered-page target before any provider call.
+                return json.dumps(
+                    pdf_result["approval"], ensure_ascii=False,
+                )
 
             pages_inspected = int(
                 pdf_result.get("pages_inspected") or 0

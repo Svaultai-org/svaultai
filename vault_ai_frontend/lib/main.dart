@@ -18473,6 +18473,66 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
               (k, v) => MapEntry(k.toString(), v),
             );
       final type = decoded['type']?.toString();
+      if (type == ChatMessage.kCloudMediaApproval) {
+        final kind = decoded['kind']?.toString() ?? '';
+        final fileId = decoded['file_id']?.toString() ?? '';
+        final code = decoded['approval_code']?.toString() ?? '';
+        final digest = decoded['media_sha256']?.toString() ?? '';
+        if (!{'image', 'pdf'}.contains(kind) || fileId.isEmpty ||
+            !RegExp(r'^[a-f0-9]{32}$').hasMatch(code) ||
+            !RegExp(r'^[a-f0-9]{64}$').hasMatch(digest)) {
+          return null;
+        }
+        final pageCount = decoded['page_count'];
+        final renderLimit = decoded['render_limit'];
+        if (kind == 'pdf' &&
+            (pageCount is! int || pageCount < 1 || pageCount > 99 ||
+             renderLimit is! int || renderLimit < pageCount ||
+             renderLimit > 99)) {
+          return null;
+        }
+        final pageDigestsRaw = decoded['page_sha256'];
+        final pageDigests = pageDigestsRaw is List
+            ? pageDigestsRaw.map((value) => value.toString()).toList()
+            : const <String>[];
+        if (kind == 'pdf' &&
+            (pageDigests.length != pageCount ||
+                pageDigests.any((value) =>
+                    !RegExp(r'^[a-f0-9]{64}$').hasMatch(value)))) {
+          return null;
+        }
+        final thumbnail = decoded['thumbnail_jpeg_base64']?.toString() ?? '';
+        final pageThumbnailsRaw = decoded['page_thumbnails_jpeg_base64'];
+        final pageThumbnails = pageThumbnailsRaw is List
+            ? pageThumbnailsRaw.map((value) => value.toString()).toList()
+            : const <String>[];
+        return _Msg(
+          'assistant',
+          decoded['message']?.toString() ??
+              'Review the image before sending it to OpenAI.',
+          kind: ChatMessage.kCloudMediaApproval,
+          fileId: fileId,
+          fileName: decoded['file_name']?.toString(),
+          mimeType: decoded['mime_type']?.toString(),
+          payload: {
+            'kind': kind,
+            'approval_code': code,
+            'question': decoded['question']?.toString() ?? '',
+            'media_sha256': digest,
+            'size_bytes': decoded['size_bytes'],
+            if (kind == 'pdf') 'page_count': pageCount,
+            if (kind == 'pdf') 'render_limit': renderLimit,
+            if (kind == 'pdf') 'total_pages': decoded['total_pages'],
+            if (kind == 'pdf') 'page_sha256': pageDigests,
+            if (thumbnail.length <= 200000)
+              'thumbnail_jpeg_base64': thumbnail,
+            if (kind == 'pdf' && pageThumbnails.length == pageCount)
+              'page_thumbnails_jpeg_base64': pageThumbnails.map(
+                (value) => value.length <= 200000 ? value : '',
+              ).toList(),
+          },
+        );
+      }
       if (type == 'vault_file' || type == 'vault_image') {
         final payload = <String, dynamic>{};
         final relativePath = decoded['relative_path']?.toString();
@@ -20769,6 +20829,25 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
     String action,
     Map<String, dynamic>? data,
   ) async {
+    if (action == 'approve_cloud_media') {
+      final kind = data?['kind']?.toString() ?? '';
+      final code = data?['approval_code']?.toString() ?? '';
+      final question = data?['question']?.toString() ?? '';
+      final pages = data?['render_limit'];
+      if (!{'image', 'pdf'}.contains(kind) ||
+          !RegExp(r'^[a-f0-9]{32}$').hasMatch(code) ||
+          question.isEmpty || question.length > 500 ||
+          question.contains('\n') || question.contains('\r') ||
+          (kind == 'pdf' &&
+              (pages is! int || pages < 1 || pages > 99))) {
+        _showSnack('This media approval is unavailable.');
+        return;
+      }
+      await _sendQuickPrompt(kind == 'pdf'
+          ? 'Approve OpenAI PDF pages $code/$pages: $question'
+          : 'Approve OpenAI image $code: $question');
+      return;
+    }
     if (action == 'select_login_by_id') {
       final id = (data?['id'] as String?)?.trim() ?? '';
       final title = (data?['title'] as String?)?.trim() ?? '';

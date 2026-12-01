@@ -114,6 +114,8 @@ def test_trusted_turn_context_does_not_accept_model_authored_question():
         with mock.patch(
             "vault_ai_analysis_consent.file_cloud_analysis_allowed",
             return_value=True,
+        ), mock.patch.dict(
+            "os.environ", {"VAULTAI_MEDIA_EXACT_APPROVAL_ENABLED": "1"},
         ), mock.patch(
             "vault_inspection_tools._fetch_file_row", return_value=None,
         ) as fetch:
@@ -149,10 +151,19 @@ def test_pdf_page_vision_requires_trusted_turn_before_rendering():
         )
     assert result["error"] == "cloud_analysis_consent_required"
     with trusted_cloud_analysis_turn(
-        "Send these PDF pages to OpenAI to inspect."
+        "Send these PDF pages to OpenAI to inspect.",
+        session_id="synthetic-session",
     ):
         with mock.patch(
             "vault_ai_analysis_consent.file_cloud_analysis_allowed",
+            return_value=True,
+        ), mock.patch.dict(
+            "os.environ", {"VAULTAI_MEDIA_EXACT_APPROVAL_ENABLED": "1"},
+        ), mock.patch(
+            "vault_file_excerpt_approval.issue_approval",
+            return_value="a" * 32,
+        ), mock.patch(
+            "vault_file_excerpt_approval.consume_approval",
             return_value=True,
         ), mock.patch(
             "vault_pdf_page_vision.render_pdf_pages_to_png",
@@ -161,9 +172,16 @@ def test_pdf_page_vision_requires_trusted_turn_before_rendering():
             "vault_pdf_page_vision._inspect_one_png_with_vision",
             return_value="A synthetic test page",
         ) as inspect:
+            preview = inspect_pdf_pages_with_vision(
+                file_id="synthetic-file", pdf_bytes=b"synthetic",
+                question="Is this a passport?", vault_id="synthetic-vault",
+            )
+            assert preview["error"] == "cloud_media_approval_required"
+            inspect.assert_not_called()
             result = inspect_pdf_pages_with_vision(
                 file_id="synthetic-file", pdf_bytes=b"synthetic",
                 question="Is this a passport?", vault_id="synthetic-vault",
+                approved_code="a" * 32,
             )
     assert inspect.call_count == 1
     assert result["page_results"][0]["analysis"] == "A synthetic test page"

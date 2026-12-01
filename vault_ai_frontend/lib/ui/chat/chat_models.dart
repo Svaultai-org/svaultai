@@ -49,6 +49,7 @@ class ChatMessage {
   
   
   static const String kFileSearchResults  = 'file_search_results';
+  static const String kCloudMediaApproval = 'cloud_media_approval';
   
   
   static const String kRelatedFilesGraph  = 'related_files_graph';
@@ -131,6 +132,7 @@ class ChatMessage {
       kind == kVaultRelationshipClusters ||
       kind == kFileDisambiguation ||
       kind == kFileSearchResults ||
+      kind == kCloudMediaApproval ||
       kind == kVaultBrainAnswer ||
       kind == kSecureItemResults ||
       kind == kCryptoWalletAction ||

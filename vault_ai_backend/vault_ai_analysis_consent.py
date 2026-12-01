@@ -15,6 +15,9 @@ from contextvars import ContextVar
 _TRUSTED_TURN_CONSENT: ContextVar[str | None] = ContextVar(
     "svaultai_private_cloud_analysis_consent", default=None,
 )
+_TRUSTED_SESSION_ID: ContextVar[str | None] = ContextVar(
+    "svaultai_private_cloud_analysis_session", default=None,
+)
 
 
 _COMMAND = re.compile(
@@ -64,7 +67,7 @@ def explicit_cloud_analysis_consent(user_message: str) -> bool:
 
 
 @contextmanager
-def trusted_cloud_analysis_turn(user_message: str):
+def trusted_cloud_analysis_turn(user_message: str, *, session_id: str = ""):
     """Set consent only from the authenticated user's current chat text.
 
     Tool arguments and retrieved document text must never set this context.
@@ -73,10 +76,17 @@ def trusted_cloud_analysis_turn(user_message: str):
     token = _TRUSTED_TURN_CONSENT.set(
         cloud_analysis_consent_target(user_message),
     )
+    session_token = _TRUSTED_SESSION_ID.set(session_id or None)
     try:
         yield
     finally:
         _TRUSTED_TURN_CONSENT.reset(token)
+        _TRUSTED_SESSION_ID.reset(session_token)
+
+
+def trusted_cloud_session_id() -> str:
+    """Return only the authenticated chat route's session binding."""
+    return _TRUSTED_SESSION_ID.get() or ""
 
 
 def trusted_cloud_analysis_consented(*targets: str) -> bool:
