@@ -770,10 +770,14 @@ async def verify_apple_transaction(
         raise HTTPException(
             status_code=409,
             detail={
-                "code": "subscription_bound_to_another_active_account",
+                # Use one response for an already-bound receipt and an older
+                # tokenless receipt with no trusted first binding. Revealing
+                # which case applies would make this an ownership oracle.
+                "code": "apple_purchase_account_binding_required",
                 "message": (
-                    "This App Store subscription is already linked to "
-                    "another SVaultAI account."
+                    "This App Store purchase cannot be linked to this vault "
+                    "automatically. Contact support with your Apple order ID. "
+                    "Never share your vault PIN."
                 ),
             },
         ) from exc
@@ -925,8 +929,10 @@ async def apple_notifications_v2(request: Request):
             # token may establish a first binding; never an unsigned account ID.
             account_id = find_live_account_for_apple_token(signed_account_token)
         if not account_id:
-            # A missing token can be resolved by an authenticated device restore.
-            # Do not acknowledge it permanently before that binding is available.
+            # A tokenless purchase cannot be first-bound by device restore:
+            # StoreKit and the Server API return the same bearer JWS, which
+            # does not identify a SVaultAI account. Retain it for a reviewed
+            # support recovery instead of silently assigning an owner.
             raise AppleAccountBindingPendingError(
                 "Apple purchase account binding is not available yet"
             )

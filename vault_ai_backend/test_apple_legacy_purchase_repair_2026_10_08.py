@@ -200,7 +200,22 @@ def test_both_routes_reject_another_account_token(monkeypatch, endpoint):
         endpoint, json={"signed_transaction": "synthetic-valid-jws"},
     )
     assert response.status_code == 409
-    assert response.json()["detail"]["code"] == "subscription_bound_to_another_active_account"
+    assert response.json()["detail"]["code"] == "apple_purchase_account_binding_required"
+
+
+@pytest.mark.parametrize("endpoint", ENDPOINTS)
+def test_tokenless_unbound_receipt_gets_same_non_claimable_support_result(monkeypatch, endpoint):
+    monkeypatch.setattr(apple, "find_account_for_purchase", lambda *_args: None)
+    monkeypatch.setattr(apple, "find_account_for_original_transaction", lambda *_args: None)
+    monkeypatch.setattr(apple, "upsert_verified_entitlement", lambda *_args:
+                        pytest.fail("unbound receipt must not write"))
+    response = api_client(monkeypatch, Verifier(transaction(None))).post(
+        endpoint, json={"signed_transaction": "synthetic-stolen-jws"},
+    )
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "apple_purchase_account_binding_required"
+    assert "order ID" in response.json()["detail"]["message"]
+    assert "PIN" in response.json()["detail"]["message"]
 
 
 @pytest.mark.parametrize("endpoint", ENDPOINTS)

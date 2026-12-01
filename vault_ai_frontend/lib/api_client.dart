@@ -648,6 +648,16 @@ class StorageLimitExceededException implements Exception {
       'projected: $projectedBytes)';
 }
 
+/// Apple verified the receipt, but the purchase has no trusted binding to
+/// this vault. The same result covers an unbound legacy receipt and a receipt
+/// already owned elsewhere, so the client cannot infer another vault's state.
+class ApplePurchaseAccountBindingRequiredException implements Exception {
+  const ApplePurchaseAccountBindingRequiredException();
+
+  @override
+  String toString() => 'App Store purchase needs an account binding review.';
+}
+
 class DuplicateFoundUploadException implements Exception {
   final Map<String, dynamic> detail;
   const DuplicateFoundUploadException(this.detail);
@@ -1721,6 +1731,18 @@ class VaultAIClient {
     if (response.statusCode != 200) {
       _throwIfAuthExpired(response.statusCode, response.body);
       _throwIfDeviceNotTrusted(response.statusCode, response.body);
+      if (response.statusCode == 409) {
+        try {
+          final decoded = jsonDecode(response.body);
+          final detail = decoded is Map ? decoded['detail'] : null;
+          if (detail is Map &&
+              detail['code'] == 'apple_purchase_account_binding_required') {
+            throw const ApplePurchaseAccountBindingRequiredException();
+          }
+        } on FormatException {
+          // Keep the normal error path for malformed or older server replies.
+        }
+      }
       throw Exception(_formatBackendError(
         prefix: 'App Store purchase verification failed',
         statusCode: response.statusCode,

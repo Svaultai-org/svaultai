@@ -97,6 +97,16 @@ class _StoragePageState extends State<StoragePage> {
           context: context,
           builder: (_) => _UpgradeSuccessDialog(newLimitGb: blocks * 50),
         );
+      } on ApplePurchaseAccountBindingRequiredException {
+        if (mounted) setState(() => _busyPurchase = false);
+        // A tokenless older receipt has no SVaultAI account identity in
+        // Apple's signed data. Retrying Restore Purchases cannot add one.
+        await _showApplePurchaseError(
+          'This App Store purchase cannot be linked to your vault '
+          'automatically. Find its order ID in your Apple purchase history '
+          'and email vaultai@svaultai.com for review. Never send your vault PIN.',
+          title: 'Purchase needs review',
+        );
       } catch (_) {
         if (mounted) setState(() => _busyPurchase = false);
         // Do not finish an unverified transaction. StoreKit can redeliver it
@@ -109,11 +119,14 @@ class _StoragePageState extends State<StoragePage> {
     }
   }
 
-  Future<void> _showApplePurchaseError(String message) async {
+  Future<void> _showApplePurchaseError(
+    String message, {
+    String title = "Upgrade couldn't start",
+  }) async {
     if (!mounted) return;
     await showDialog<void>(
       context: context,
-      builder: (_) => _UpgradeErrorDialog(message: message),
+      builder: (_) => _UpgradeErrorDialog(message: message, title: title),
     );
   }
 
@@ -1390,19 +1403,20 @@ class _UpgradeSuccessDialog extends StatelessWidget {
 
 class _UpgradeErrorDialog extends StatelessWidget {
   final String message;
-  const _UpgradeErrorDialog({required this.message});
+  final String title;
+  const _UpgradeErrorDialog({required this.message, required this.title});
 
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
       backgroundColor: VaultColors.surface,
       title: Row(
-        children: const [
-          Icon(Icons.error_outline, color: VaultColors.severityCrit),
-          SizedBox(width: VaultSpacing.sm),
+        children: [
+          const Icon(Icons.error_outline, color: VaultColors.severityCrit),
+          const SizedBox(width: VaultSpacing.sm),
           Expanded(
             child: Text(
-              "Upgrade couldn't start",
+              title,
               style: VaultText.title,
             ),
           ),
