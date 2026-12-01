@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import io
+import json
 import logging
 import os
 import re
@@ -21,6 +22,8 @@ from vault_ai_provider import (
     active_fallback_provider_name,
     active_provider_name,
     chat_complete_with_fallback,
+    chat_completion_compat_kwargs,
+    completion_token_limit_kwargs,
     get_chat_client,
     get_chat_client_sync,
     is_valid_provider,
@@ -152,6 +155,161 @@ class ChatCompleteTests(unittest.TestCase):
         self.assertEqual(result.content, "hi from the vault")
         self.assertEqual(result.finish_reason, "stop")
         self.assertFalse(result.used_fallback)
+
+    def test_luna_wrapper_uses_compatible_parameters_without_replay(self):
+        fake_response = mock.MagicMock()
+        fake_response.choices[0].message.content = "synthetic answer"
+        fake_response.choices[0].finish_reason = "stop"
+        client = mock.MagicMock()
+        client.chat.completions.create = mock.AsyncMock(
+            return_value=fake_response,
+        )
+        with mock.patch("vault_ai_provider.get_chat_client", return_value=client):
+            result = _run(chat_complete_with_fallback(
+                messages=[{"role": "user", "content": "synthetic prompt"}],
+                model="gpt-6-luna", temperature=0.3, max_tokens=900,
+            ))
+        sent = client.chat.completions.create.await_args.kwargs
+        self.assertEqual(sent["model"], "gpt-6-luna")
+        self.assertEqual(sent["max_completion_tokens"], 900)
+        self.assertEqual(sent["reasoning_effort"], "none")
+        self.assertNotIn("max_tokens", sent)
+        self.assertNotIn("temperature", sent)
+        self.assertEqual(client.chat.completions.create.await_count, 1)
+        self.assertEqual(result.content, "synthetic answer")
+
+    def test_gpt54_wrapper_preserves_tool_compatible_effort_and_cap(self):
+        fake_response = mock.MagicMock()
+        fake_response.choices[0].message.content = "synthetic answer"
+        fake_response.choices[0].finish_reason = "stop"
+        client = mock.MagicMock()
+        client.chat.completions.create = mock.AsyncMock(
+            return_value=fake_response,
+        )
+        with mock.patch("vault_ai_provider.get_chat_client", return_value=client):
+            result = _run(chat_complete_with_fallback(
+                messages=[{"role": "user", "content": "synthetic prompt"}],
+                model="gpt-5.4-mini", temperature=0.3, max_tokens=900,
+            ))
+        sent = client.chat.completions.create.await_args.kwargs
+        self.assertEqual(sent["model"], "gpt-5.4-mini")
+        self.assertEqual(sent["max_completion_tokens"], 900)
+        self.assertEqual(sent["reasoning_effort"], "none")
+        self.assertEqual(sent["temperature"], 0.3)
+        self.assertNotIn("max_tokens", sent)
+        self.assertEqual(client.chat.completions.create.await_count, 1)
+        self.assertEqual(result.content, "synthetic answer")
+
+
+class ModelFamilyCompatibilityTests(unittest.TestCase):
+    def test_sdk_serializes_new_model_parameters_without_network(self):
+        import httpx
+        from openai import AsyncOpenAI
+
+        async def request_for(model, *, tools=False):
+            recorded = []
+
+            def respond(request):
+                recorded.append(json.loads(request.content))
+                return httpx.Response(200, json={
+                    "id": "chatcmpl-synthetic", "object": "chat.completion",
+                    "created": 0, "model": model,
+                    "choices": [{"index": 0, "finish_reason": "stop",
+                                 "message": {"role": "assistant",
+                                             "content": "OK"}}],
+                })
+
+            async with httpx.AsyncClient(
+                transport=httpx.MockTransport(respond),
+            ) as http_client:
+                client = AsyncOpenAI(
+                    api_key="sk-test-synthetic", http_client=http_client,
+                    base_url="https://synthetic.invalid/v1",
+                )
+                options = chat_completion_compat_kwargs(
+                    model, max_tokens=120, tools=tools,
+                )
+                if tools:
+                    options["tools"] = [{
+                        "type": "function",
+                        "function": {
+                            "name": "synthetic_lookup",
+                            "description": "Synthetic local test function",
+                            "parameters": {"type": "object", "properties": {}},
+                        },
+                    }]
+                await client.chat.completions.create(
+                    model=model,
+                    messages=[{"role": "user", "content": "synthetic"}],
+                    **options,
+                )
+            return recorded
+
+        for model, with_tools in (
+            ("gpt-5.4-mini", True), ("gpt-6-luna", False),
+        ):
+            with self.subTest(model=model):
+                sent = asyncio.run(request_for(model, tools=with_tools))
+                self.assertEqual(len(sent), 1)
+                self.assertEqual(sent[0]["model"], model)
+                self.assertEqual(sent[0]["reasoning_effort"], "none")
+                self.assertEqual(sent[0]["max_completion_tokens"], 120)
+                self.assertNotIn("max_tokens", sent[0])
+                self.assertEqual(bool(sent[0].get("tools")), with_tools)
+
+    def test_gpt54_chat_tools_use_none_effort(self):
+        self.assertEqual(
+            chat_completion_compat_kwargs(
+                "gpt-5.4-mini", max_tokens=500,
+                temperature=0.2, tools=True,
+            ),
+            {"max_completion_tokens": 500, "reasoning_effort": "none",
+             "temperature": 0.2},
+        )
+
+    def test_luna_tool_calls_use_none_and_completion_tokens(self):
+        self.assertEqual(
+            chat_completion_compat_kwargs(
+                "gpt-6-luna", max_tokens=500,
+                temperature=0.2, tools=True,
+            ),
+            {"max_completion_tokens": 500, "reasoning_effort": "none"},
+        )
+
+    def test_legacy_model_keeps_existing_sampling_parameters(self):
+        self.assertEqual(
+            chat_completion_compat_kwargs(
+                "gpt-4o-mini", max_tokens=500, temperature=0.2,
+            ),
+            {"max_tokens": 500, "temperature": 0.2},
+        )
+
+    def test_unsupported_gpt6_tool_models_fail_before_request(self):
+        for model in ("gpt-6.1-terra", "gpt-6.1-sol", "gpt-6.2-sol"):
+            with self.subTest(model=model):
+                with self.assertRaises(ProviderConfigurationError):
+                    chat_completion_compat_kwargs(model, tools=True)
+
+    def test_newer_non_tool_families_do_not_send_temperature(self):
+        cases = (
+            ("gpt-6-luna", "none"),
+            ("gpt-6.1-terra", "none"),
+            ("gpt-6.2-sol", "low"),
+            ("gpt-6-astra", "low"),
+        )
+        for model, effort in cases:
+            with self.subTest(model=model):
+                self.assertEqual(
+                    chat_completion_compat_kwargs(
+                        model, max_tokens=400, temperature=0.0,
+                    ),
+                    {"max_completion_tokens": 400,
+                     "reasoning_effort": effort},
+                )
+        self.assertEqual(
+            completion_token_limit_kwargs("gpt-6-luna", 321),
+            {"max_completion_tokens": 321},
+        )
 
 
 class ProviderReadinessTests(unittest.TestCase):

@@ -94,8 +94,10 @@ class AIConfig:
     fallback_provider:           str = "openai"
 
                           
-    openai_chat_model:           str = "gpt-4o-mini"
-    openai_intent_model:         str = "gpt-4o-mini"
+    openai_chat_model:           str = "gpt-5.4-mini"
+    openai_intent_model:         str = "gpt-6-luna"
+    # Approved image/PDF analysis keeps its reviewed model until separate QA.
+    openai_vision_model:         str = "gpt-4o-mini"
 
                          
     embedding_model:             str = "text-embedding-3-small"
@@ -118,6 +120,11 @@ class AIConfig:
     def intent_model(self) -> str:
 
         return self.openai_intent_model
+
+    @property
+    def vision_model(self) -> str:
+
+        return self.openai_vision_model
 
 
 @dataclass(frozen=True)
@@ -243,10 +250,13 @@ def _load() -> VaultConfig:
 
     ai = AIConfig(
         openai_chat_model=_env_str(
-            "VAULTAI_CHAT_MODEL", default="gpt-4o-mini",
+            "VAULTAI_CHAT_MODEL", default="gpt-5.4-mini",
         ),
         openai_intent_model=_env_str(
-            "VAULTAI_INTENT_MODEL", default="gpt-4o-mini",
+            "VAULTAI_INTENT_MODEL", default="gpt-6-luna",
+        ),
+        openai_vision_model=_env_str(
+            "VAULTAI_VISION_MODEL", default="gpt-4o-mini",
         ),
         embedding_model=_env_str(
             "VAULTAI_EMBEDDING_MODEL", default="text-embedding-3-small",

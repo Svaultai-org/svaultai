@@ -32,10 +32,56 @@ def completion_token_limit_kwargs(model: str, limit: int) -> dict[str, int]:
     normalized = str(model or "").strip().lower()
     key = (
         "max_completion_tokens"
-        if normalized.startswith(("gpt-5", "o1", "o3", "o4"))
+        if normalized.startswith(("gpt-5", "gpt-6", "o1", "o3", "o4"))
         else "max_tokens"
     )
     return {key: int(limit)}
+
+
+def chat_completion_compat_kwargs(
+    model: str,
+    *,
+    max_tokens: Optional[int] = None,
+    temperature: Optional[float] = None,
+    tools: bool = False,
+) -> dict[str, Any]:
+    """Build Chat Completions sampling args for the selected model family.
+
+    GPT-5.4+ and GPT-6 Luna/Sol can call functions on Chat Completions only
+    at effort none. Other GPT-6 tool workflows require a separate Responses
+    implementation; fail before sending content instead of retrying it on a
+    different model. Reasoning tokens count toward the existing output caps.
+    """
+    normalized = str(model or "").strip().lower()
+    kwargs: dict[str, Any] = {}
+    if max_tokens is not None:
+        kwargs.update(completion_token_limit_kwargs(model, max_tokens))
+    if normalized.startswith("gpt-6"):
+        supports_chat_tools = any(
+            normalized == name or normalized.startswith(name + "-")
+            for name in ("gpt-6-luna", "gpt-6-sol")
+        )
+        if tools and not supports_chat_tools:
+            raise ProviderConfigurationError(
+                "Configured model needs Responses API for tool calling"
+            )
+        needs_reasoning = normalized.startswith((
+            "gpt-6.2-", "gpt-6.1-sol", "gpt-6-astra",
+        ))
+        kwargs["reasoning_effort"] = "low" if needs_reasoning else "none"
+        return kwargs
+    if normalized.startswith(("gpt-5.4", "gpt-5.5", "gpt-5.6")):
+        kwargs["reasoning_effort"] = "none"
+        if temperature is not None:
+            kwargs["temperature"] = temperature
+        return kwargs
+    if normalized.startswith(("gpt-5", "o1", "o3", "o4")):
+        # Older reasoning families may reject temperature and none effort.
+        # Keep their existing request shape until separately validated.
+        return kwargs
+    if temperature is not None:
+        kwargs["temperature"] = temperature
+    return kwargs
 
 
 def safe_provider_error_category(exc: BaseException) -> str:
@@ -136,9 +182,10 @@ async def check_provider_readiness(
             kwargs: dict[str, Any] = {
                 "model": resolved_model,
                 "messages": [{"role": "user", "content": "OK"}],
-                "temperature": 0,
             }
-            kwargs.update(completion_token_limit_kwargs(resolved_model, 1))
+            kwargs.update(chat_completion_compat_kwargs(
+                resolved_model, max_tokens=16, temperature=0,
+            ))
             await client.chat.completions.create(**kwargs)
         return ProviderReadinessResult(
             True, resolved_model, True, True, "authenticated", "ready",
@@ -289,10 +336,10 @@ async def _do_chat_complete(
     kwargs: dict = {
         "model":    model,
         "messages": messages,
-        "temperature": temperature,
     }
-    if max_tokens is not None:
-        kwargs.update(completion_token_limit_kwargs(model, max_tokens))
+    kwargs.update(chat_completion_compat_kwargs(
+        model, max_tokens=max_tokens, temperature=temperature,
+    ))
     if response_format is not None:
         kwargs["response_format"] = response_format
     response = await client.chat.completions.create(**kwargs)
@@ -337,6 +384,7 @@ __all__ = [
              
     "ProviderConfigurationError",
     "completion_token_limit_kwargs",
+    "chat_completion_compat_kwargs",
     "safe_provider_error_category",
     "safe_provider_request_id",
     "ProviderReadinessResult",

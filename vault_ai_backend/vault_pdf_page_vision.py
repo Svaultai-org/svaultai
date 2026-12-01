@@ -97,7 +97,7 @@ def render_pdf_pages_to_png(
 def _resolve_vision_model() -> str:
     try:
         from vault_config import ai as _ai_cfg
-        return _ai_cfg().chat_model
+        return _ai_cfg().vision_model
     except Exception:
         return os.getenv("VAULTAI_VISION_MODEL") or ""
 
@@ -130,6 +130,7 @@ def _inspect_one_png_with_vision(
         b64 = base64.b64encode(png_bytes).decode("ascii")
         data_url = f"data:image/png;base64,{b64}"
         client = OpenAI(api_key=api_key, timeout=_VISION_TIMEOUT_SECONDS)
+        from vault_ai_provider import chat_completion_compat_kwargs
         resp = client.chat.completions.create(
             model=model,
             messages=[{
@@ -155,8 +156,9 @@ def _inspect_one_png_with_vision(
                     },
                 ],
             }],
-            max_tokens=600,
-            temperature=0.0,
+            **chat_completion_compat_kwargs(
+                model, max_tokens=600, temperature=0.0,
+            ),
         )
         return (resp.choices[0].message.content or "").strip() or None
     except Exception:

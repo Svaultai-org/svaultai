@@ -117,6 +117,11 @@ async def test_tool_free_stream_preserves_unicode_model_output(monkeypatch, outp
     os.environ.setdefault("VAULTAI_ENV", "development")
     import main
     import vault_ai_provider
+    import vault_config
+    monkeypatch.setattr(
+        vault_config, "ai",
+        lambda: SimpleNamespace(chat_model="gpt-5.4-mini"),
+    )
 
     class _Stream:
         def __aiter__(self):
@@ -134,6 +139,10 @@ async def test_tool_free_stream_preserves_unicode_model_output(monkeypatch, outp
         async def create(self, **kwargs):
             assert "tools" not in kwargs
             assert "tool_choice" not in kwargs
+            assert kwargs["model"] == "gpt-5.4-mini"
+            assert kwargs["reasoning_effort"] == "none"
+            assert kwargs["max_completion_tokens"] > 0
+            assert "max_tokens" not in kwargs
             return _Stream()
 
     client = SimpleNamespace(

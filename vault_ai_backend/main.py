@@ -2149,6 +2149,7 @@ Return JSON with this shape:
             ],
             model_kind="intent",
             temperature=0,
+            max_tokens=800,
         )
 
         raw = (result.content or "").strip()
@@ -9614,14 +9615,17 @@ async def ai_stream(
                                                                 
         _chat_model = _ai_cfg().chat_model
         _chat_model_for_log = str(_chat_model)
-        from vault_ai_provider import completion_token_limit_kwargs
+        from vault_ai_provider import chat_completion_compat_kwargs
         _create_kwargs: dict = dict(
             model=_chat_model,
             messages=_stream_messages,
             stream=True,
         )
         _create_kwargs.update(
-            completion_token_limit_kwargs(_chat_model, _output_cap),
+            chat_completion_compat_kwargs(
+                _chat_model, max_tokens=_output_cap,
+                tools=bool(not _skip_tools and allowed_tools),
+            ),
         )
         if not _skip_tools and allowed_tools:
             _create_kwargs["tools"] = allowed_tools
@@ -10008,11 +10012,17 @@ async def ai_stream(
             ]
             if not _envelope_shipped:
                 try:
-                    followup = await stream_client.chat.completions.create(
-                        model=_ai_cfg().chat_model,
+                    _followup_model = _ai_cfg().chat_model
+                    _followup_kwargs = dict(
+                        model=_followup_model,
                         messages=followup_messages,
                         stream=True,
-                        max_tokens=_output_cap,
+                    )
+                    _followup_kwargs.update(chat_completion_compat_kwargs(
+                        _followup_model, max_tokens=_output_cap,
+                    ))
+                    followup = await stream_client.chat.completions.create(
+                        **_followup_kwargs,
                     )
                     async for fchunk in followup:
                         fdelta = fchunk.choices[0].delta

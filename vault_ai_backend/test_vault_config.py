@@ -183,6 +183,28 @@ class EnvOverrideTests(unittest.TestCase):
         vault_config.reset_for_tests()
         self.assertEqual(vault_config.ai().chat_model, "gpt-fake-model")
 
+    def test_new_chat_defaults_leave_approved_vision_model_stable(self) -> None:
+        for name in (
+            "VAULTAI_CHAT_MODEL", "VAULTAI_INTENT_MODEL",
+            "VAULTAI_VISION_MODEL",
+        ):
+            os.environ.pop(name, None)
+        vault_config.reset_for_tests()
+        ai = vault_config.ai()
+        self.assertEqual(ai.chat_model, "gpt-5.4-mini")
+        self.assertEqual(ai.intent_model, "gpt-6-luna")
+        self.assertEqual(ai.vision_model, "gpt-4o-mini")
+
+    def test_explicit_legacy_rollback_and_separate_vision_override(self) -> None:
+        os.environ["VAULTAI_CHAT_MODEL"] = "gpt-4o-mini"
+        os.environ["VAULTAI_INTENT_MODEL"] = "gpt-4o-mini"
+        os.environ["VAULTAI_VISION_MODEL"] = "gpt-6-luna"
+        vault_config.reset_for_tests()
+        ai = vault_config.ai()
+        self.assertEqual(ai.chat_model, "gpt-4o-mini")
+        self.assertEqual(ai.intent_model, "gpt-4o-mini")
+        self.assertEqual(ai.vision_model, "gpt-6-luna")
+
     def test_chunk_target_chars_override(self) -> None:
         os.environ["VAULTAI_CHUNK_TARGET_CHARS"] = "777"
         vault_config.reset_for_tests()

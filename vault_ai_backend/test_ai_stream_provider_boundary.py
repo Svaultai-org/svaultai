@@ -70,6 +70,11 @@ def test_unoffered_provider_tool_is_never_dispatched(monkeypatch):
 def test_retrieved_secret_is_returned_locally_without_followup(monkeypatch):
     schema = [{"type": "function", "function": {"name": "retrieve_secret"}}]
     main, completions = _prepare(monkeypatch, "retrieve_secret", schema)
+    import vault_config
+    monkeypatch.setattr(
+        vault_config, "ai",
+        lambda: SimpleNamespace(chat_model="gpt-5.4-mini"),
+    )
 
     async def local_result(*args, **kwargs):
         return "Password: local-only-canary"
@@ -86,6 +91,12 @@ def test_retrieved_secret_is_returned_locally_without_followup(monkeypatch):
 
     assert "local-only-canary" in asyncio.run(run())
     assert len(completions.calls) == 1
+    sent = completions.calls[0]
+    assert sent["model"] == "gpt-5.4-mini"
+    assert sent["tools"] == schema
+    assert sent["reasoning_effort"] == "none"
+    assert sent["max_completion_tokens"] > 0
+    assert "max_tokens" not in sent
     assert "local-only-canary" not in str(completions.calls)
 
 

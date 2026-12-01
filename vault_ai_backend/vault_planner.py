@@ -306,6 +306,7 @@ async def plan_user_message(
             api_key=api_key,
             timeout=float(os.getenv("VAULTAI_PLANNER_TIMEOUT_S", "8")),
         )
+        from vault_ai_provider import chat_completion_compat_kwargs
         resp = await client.chat.completions.create(
             model=_ai_cfg().intent_model,
             messages=convo,
@@ -317,8 +318,9 @@ async def plan_user_message(
                     "schema": PLANNER_JSON_SCHEMA,
                 },
             },
-            max_tokens=400,
-            temperature=0.0,
+            **chat_completion_compat_kwargs(
+                _ai_cfg().intent_model, max_tokens=400, temperature=0.0,
+            ),
         )
         raw = (resp.choices[0].message.content or "").strip()
     except Exception:

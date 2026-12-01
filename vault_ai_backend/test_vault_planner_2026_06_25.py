@@ -242,11 +242,20 @@ class PlanUserMessageTests(unittest.TestCase):
             os.environ, {"OPENAI_API_KEY": "sk-test"},
         ), mock.patch(
             "openai.AsyncOpenAI", return_value=fake_client,
+        ), mock.patch(
+            "vault_config.ai",
+            return_value=mock.Mock(intent_model="gpt-6-luna"),
         ):
             d = _run(vp.plan_user_message(message="what can you do?"))
         self.assertEqual(d.source, "planner")
         self.assertEqual(d.intent, "capability_question")
         self.assertTrue(d.can_skip_tools())
+        sent = fake_client.chat.completions.create.await_args.kwargs
+        self.assertEqual(sent["model"], "gpt-6-luna")
+        self.assertEqual(sent["max_completion_tokens"], 400)
+        self.assertEqual(sent["reasoning_effort"], "none")
+        self.assertNotIn("max_tokens", sent)
+        self.assertNotIn("temperature", sent)
 
     def test_prior_private_summary_never_enters_planner_request(self):
         fake_payload = {

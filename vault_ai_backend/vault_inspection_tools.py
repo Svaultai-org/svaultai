@@ -34,7 +34,7 @@ def _resolve_vision_model() -> str:
 
     try:
         from vault_config import ai as _ai_cfg
-        return _ai_cfg().chat_model
+        return _ai_cfg().vision_model
     except Exception:
         return os.getenv("VAULTAI_VISION_MODEL") or ""
 
@@ -1172,6 +1172,7 @@ def read_image_with_vision(
         sync_client = OpenAI(
             api_key=api_key, timeout=_VISION_TIMEOUT_SECONDS,
         )
+        from vault_ai_provider import chat_completion_compat_kwargs
         resp = sync_client.chat.completions.create(
             model=vision_model,
             messages=[{
@@ -1198,8 +1199,9 @@ def read_image_with_vision(
                     },
                 ],
             }],
-            max_tokens=600,
-            temperature=0.0,
+            **chat_completion_compat_kwargs(
+                vision_model, max_tokens=600, temperature=0.0,
+            ),
         )
         text = (resp.choices[0].message.content or "").strip()
     except Exception:
