@@ -1,5 +1,3 @@
-import 'dart:convert';
-
 import 'package:cryptography/cryptography.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -59,7 +57,7 @@ void main() {
     expect(requests, isEmpty);
   }, skip: !kEnableZkPrivateOnlyUnlock);
 
-  test('legacy-only create, link, request, claim retain their request contracts',
+  test('old inheritance constructors never send a PIN without an offer',
       () async {
     final requests = <http.Request>[];
     final client = VaultAIClient(
@@ -69,44 +67,45 @@ void main() {
         return http.Response('{"ok":true}', 200);
       }),
     );
-    await client.createBeneficiary(
-      vaultName: 'Synthetic legacy vault',
-      pin: '123456',
-      label: 'Synthetic heir',
-      authToken: 'synthetic-session',
+    await expectLater(
+      client.createBeneficiary(
+        vaultName: 'Synthetic legacy vault',
+        pin: '123456',
+        label: 'Synthetic heir',
+        authToken: 'synthetic-session',
+      ),
+      throwsStateError,
     );
-    await client.linkBeneficiary(
-      vaultName: 'Synthetic legacy vault',
-      pin: '123456',
-      pairingCode: 'synthetic-code',
-      authToken: 'synthetic-session',
+    await expectLater(
+      client.linkBeneficiary(
+        vaultName: 'Synthetic legacy vault',
+        pin: '123456',
+        pairingCode: 'synthetic-code',
+        authToken: 'synthetic-session',
+      ),
+      throwsStateError,
     );
-    await client.claimTransfer(
-      linkId: 5,
-      vaultName: 'Synthetic legacy vault',
-      pin: '123456',
-      inheritedVaultName: 'Synthetic inherited vault',
-      authToken: 'synthetic-session',
+    await expectLater(
+      client.claimTransfer(
+        linkId: 5,
+        vaultName: 'Synthetic legacy vault',
+        pin: '123456',
+        inheritedVaultName: 'Synthetic inherited vault',
+        authToken: 'synthetic-session',
+      ),
+      throwsStateError,
     );
-    await client.requestTransfer(
-      linkId: 5,
-      vaultName: 'Synthetic legacy vault',
-      pin: '123456',
-      authToken: 'synthetic-session',
+    await expectLater(
+      client.requestTransfer(
+        linkId: 5,
+        vaultName: 'Synthetic legacy vault',
+        pin: '123456',
+        authToken: 'synthetic-session',
+      ),
+      throwsStateError,
     );
-    expect(requests.map((request) => request.url.path), <String>[
-      '/beneficiary/create',
-      '/beneficiary/link',
-      '/beneficiary/claim-transfer',
-      '/beneficiary/request-transfer',
-    ]);
-    for (final request in requests) {
-      expect(request.method, 'POST');
-      final body = jsonDecode(request.body) as Map<String, dynamic>;
-      expect(body['pin'], '123456');
-      expect(body['vault_name'], anyOf(isNull, ''));
-    }
-  }, skip: kEnableZkPrivateOnlyUnlock);
+    expect(requests, isEmpty);
+  });
 
   test('private-only build blocks an old countdown even without an active key',
       () async {
@@ -134,15 +133,10 @@ void main() {
   test('private handle still blocks before PIN lookup when MVK is unavailable',
       () {
     ZkActiveMvk.clear();
-    if (kEnableZkPrivateOnlyUnlock) {
-      expect(
-          () => requireLegacyBeneficiaryPinActionAllowed(
-              vaultHandle: 'synthetic-zk-handle'),
-          throwsStateError);
-    } else {
-      requireLegacyBeneficiaryPinActionAllowed(
-          vaultHandle: 'synthetic-zk-handle');
-    }
+    expect(
+        () => requireLegacyBeneficiaryPinActionAllowed(
+            vaultHandle: 'synthetic-zk-handle'),
+        throwsStateError);
     requireLegacyBeneficiaryPinActionAllowed(vaultHandle: null);
   });
 }

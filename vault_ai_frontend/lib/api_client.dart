@@ -103,10 +103,11 @@ const bool kEnableZkPrivateOnlyUnlock = bool.fromEnvironment(
 );
 
 void requireLegacyBeneficiaryPinActionAllowed({String? vaultHandle}) {
-  if (kEnableZkPrivateOnlyUnlock &&
-      (vaultHandle?.isNotEmpty == true ||
-          zk_mvk_store.ZkActiveMvk.current() != null)) {
-    throw StateError('Private inheritance setup is not available yet.');
+  // An OPAQUE vault must never fall through to a PIN-based inheritance
+  // action just because an older link made the signed offer unavailable.
+  if (vaultHandle?.isNotEmpty == true ||
+      zk_mvk_store.ZkActiveMvk.current() != null) {
+    throw StateError('Use private inheritance pairing for this vault.');
   }
 }
 
@@ -1964,14 +1965,10 @@ class VaultAIClient {
     String? pin,
     String? zkProofToken,
   }) {
-    if ((pin == null) == (zkProofToken == null) ||
-        (pin != null && pin.isEmpty) ||
-        (zkProofToken != null && zkProofToken.isEmpty)) {
-      throw ArgumentError('Exactly one credential is required');
+    if (pin != null || zkProofToken == null || zkProofToken.isEmpty) {
+      throw StateError('This private action requires a one-time OPAQUE proof.');
     }
-    return zkProofToken != null
-        ? {'zk_proof_token': zkProofToken}
-        : {'pin': pin};
+    return {'zk_proof_token': rejectPinShapedZkProof(zkProofToken)};
   }
 
   Future<Map<String, dynamic>> requestSelfApproval({
@@ -2403,28 +2400,7 @@ class VaultAIClient {
     required String label,
     required String authToken,
   }) async {
-    _rejectBeneficiaryPin(authToken, pin);
-    requireLegacyBeneficiaryPinActionAllowed();
-    final response = await _sessionHttp.post(
-      Uri.parse('$baseUrl/beneficiary/create'),
-      headers: _defaultHeaders(authToken: authToken, json: true),
-      body: jsonEncode({
-        'vault_name': '',
-        'pin': pin,
-        'label': label,
-      }),
-    );
-    if (response.statusCode != 200) {
-      _throwIfAuthExpired(response.statusCode, response.body);
-      _throwIfDeviceNotTrusted(response.statusCode, response.body);
-      _throwIfLockOrFrozen(response.statusCode, response.body);
-      throw Exception(_formatBackendError(
-        prefix: 'Create beneficiary failed',
-        statusCode: response.statusCode,
-        responseBody: response.body,
-      ));
-    }
-    return jsonDecode(response.body) as Map<String, dynamic>;
+    throw StateError('Use private inheritance pairing with a one-time proof.');
   }
 
   Future<Map<String, dynamic>> createZkBeneficiary({
@@ -2432,6 +2408,7 @@ class VaultAIClient {
     required String zkProofToken,
     required String authToken,
   }) async {
+    rejectPinShapedZkProof(zkProofToken);
     final response = await _sessionHttp.post(
       Uri.parse('$baseUrl/beneficiary/zk-create'),
       headers: _defaultHeaders(authToken: authToken, json: true),
@@ -2457,6 +2434,7 @@ class VaultAIClient {
     required String zkProofToken,
     required String authToken,
   }) async {
+    rejectPinShapedZkProof(zkProofToken);
     final response = await _sessionHttp.post(
       Uri.parse('$baseUrl/beneficiary/zk-link'),
       headers: _defaultHeaders(authToken: authToken, json: true),
@@ -2508,28 +2486,7 @@ class VaultAIClient {
     required String pairingCode,
     required String authToken,
   }) async {
-    _rejectBeneficiaryPin(authToken, pin);
-    requireLegacyBeneficiaryPinActionAllowed();
-    final response = await _sessionHttp.post(
-      Uri.parse('$baseUrl/beneficiary/link'),
-      headers: _defaultHeaders(authToken: authToken, json: true),
-      body: jsonEncode({
-        'vault_name': '',
-        'pin': pin,
-        'pairing_code': pairingCode,
-      }),
-    );
-    if (response.statusCode != 200) {
-      _throwIfAuthExpired(response.statusCode, response.body);
-      _throwIfDeviceNotTrusted(response.statusCode, response.body);
-      _throwIfLockOrFrozen(response.statusCode, response.body);
-      throw Exception(_formatBackendError(
-        prefix: 'Link beneficiary failed',
-        statusCode: response.statusCode,
-        responseBody: response.body,
-      ));
-    }
-    return jsonDecode(response.body) as Map<String, dynamic>;
+    throw StateError('Use private inheritance pairing with a one-time proof.');
   }
 
   Future<Map<String, dynamic>> listBeneficiaries({
@@ -2648,35 +2605,9 @@ class VaultAIClient {
     String? inheritedVaultName,
     required String authToken,
   }) async {
-    _rejectBeneficiaryPin(authToken, pin);
-    requireLegacyBeneficiaryPinActionAllowed();
-    final response = await _sessionHttp.post(
-      Uri.parse('$baseUrl/beneficiary/claim-transfer'),
-      headers: _defaultHeaders(authToken: authToken, json: true),
-      body: jsonEncode({
-        'link_id': linkId,
-        'vault_name': '',
-        'pin': pin,
-        'inherited_username_lookup': vault_handle.vaultHandleB64Url(
-          vault_handle.deriveUsernameLookupV1(
-            inheritedVaultName != null && inheritedVaultName.isNotEmpty
-                ? inheritedVaultName
-                : 'Inherited vault',
-          ),
-        ),
-      }),
-    );
-    if (response.statusCode != 200) {
-      _throwIfAuthExpired(response.statusCode, response.body);
-      _throwIfDeviceNotTrusted(response.statusCode, response.body);
-      _throwIfLockOrFrozen(response.statusCode, response.body);
-      throw Exception(_formatBackendError(
-        prefix: 'Claim transfer failed',
-        statusCode: response.statusCode,
-        responseBody: response.body,
-      ));
-    }
-    return jsonDecode(response.body) as Map<String, dynamic>;
+    // The old clone route decrypts both vaults on the server. Private
+    // inheritance uses the released client-side import instead.
+    throw StateError('Use private inheritance import for this transfer.');
   }
 
   Future<Map<String, dynamic>> listMyVaults({

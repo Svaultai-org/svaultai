@@ -1234,7 +1234,8 @@ Future<String?> requestZkDeviceActionProof(
 
 bool _privateBeneficiarySession(AppState app, String token) =>
     app.vaultHandle?.isNotEmpty == true &&
-    (kPrivateOnlyUnlockEnabled ||
+    ((kEnableZkBeneficiaryProof && kEnableZkBeneficiaryV2Pairing) ||
+        kPrivateOnlyUnlockEnabled ||
         kEnableZkPendingBeneficiaryUpgrade ||
         hasSignedBeneficiaryOffer(token));
 
@@ -1247,7 +1248,7 @@ void _requireAvailableBeneficiaryOffer(AppState app, String token) {
   if (kSignedBeneficiaryClientEnabled &&
       app.vaultHandle?.isNotEmpty == true &&
       !hasSignedBeneficiaryOffer(token) &&
-      !kEnableZkPendingBeneficiaryUpgrade) {
+      !(kEnableZkBeneficiaryProof && kEnableZkBeneficiaryV2Pairing)) {
     throw StateError('Private inheritance access is unavailable for this vault.');
   }
 }

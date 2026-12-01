@@ -224,23 +224,67 @@ void main() {
         return http.Response('{}', 200);
       }),
     );
-    final token = _signedToken(7 | 64);
-    await client.createZkBeneficiary(
-      passerLabelCiphertext: 'synthetic-ciphertext',
-      zkProofToken: 'synthetic-proof',
-      authToken: token,
-    );
-    await client.linkZkBeneficiary(
-      pairingCode: 'synthetic-code',
-      zkProofToken: 'synthetic-proof',
-      authToken: token,
-    );
-    expect(sent.map((r) => r.url.path),
-        ['/beneficiary/zk-create', '/beneficiary/zk-link']);
+    // Older linked vaults lack the beneficiary offer but can still create
+    // and accept new V2 invitations through the OPAQUE-proof routes.
+    for (final token in [_signedToken(7 | 64), _signedToken(7)]) {
+      await client.createZkBeneficiary(
+        passerLabelCiphertext: 'synthetic-ciphertext',
+        zkProofToken: 'synthetic-proof',
+        authToken: token,
+      );
+      await client.linkZkBeneficiary(
+        pairingCode: 'synthetic-code',
+        zkProofToken: 'synthetic-proof',
+        authToken: token,
+      );
+    }
+    expect(sent.map((r) => r.url.path), [
+      '/beneficiary/zk-create',
+      '/beneficiary/zk-link',
+      '/beneficiary/zk-create',
+      '/beneficiary/zk-link',
+    ]);
     for (final request in sent) {
       expect(request.body, isNot(contains('"pin"')));
       expect(request.body, isNot(contains('vault_name')));
       expect(jsonDecode(request.body)['zk_proof_token'], 'synthetic-proof');
     }
+  });
+
+  test('PIN-shaped string cannot masquerade as an inheritance proof', () async {
+    final sent = <http.Request>[];
+    final client = VaultAIClient(
+      baseUrl: 'https://synthetic.example',
+      httpClient: MockClient((request) async {
+        sent.add(request);
+        return http.Response('{}', 200);
+      }),
+    );
+    final token = _signedToken(7);
+    await expectLater(
+      client.createZkBeneficiary(
+        passerLabelCiphertext: 'synthetic-ciphertext',
+        zkProofToken: ' 123456 ',
+        authToken: token,
+      ),
+      throwsArgumentError,
+    );
+    await expectLater(
+      client.linkZkBeneficiary(
+        pairingCode: 'synthetic-code',
+        zkProofToken: '123456',
+        authToken: token,
+      ),
+      throwsArgumentError,
+    );
+    await expectLater(
+      client.listBeneficiaries(
+        vaultName: '',
+        zkProofToken: '123456',
+        authToken: token,
+      ),
+      throwsArgumentError,
+    );
+    expect(sent, isEmpty);
   });
 }

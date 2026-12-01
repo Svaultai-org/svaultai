@@ -31,10 +31,13 @@ void main() {
     );
     for (final flow in [beneficiary, rename]) {
       expect(flow, contains('resolveZkActionProof('));
-      expect(flow, contains('promptForPrivateSession: kPrivateOnlyUnlockEnabled'));
       expect(flow, contains('cachedPin: _VaultCrypto.currentPinOrThrow'));
       expect(flow, contains('verifyPin:'));
     }
+    expect(beneficiary,
+        contains('promptForPrivateSession: _privateBeneficiarySession(app, token)'));
+    expect(rename,
+        contains('promptForPrivateSession: kPrivateOnlyUnlockEnabled'));
     expect(beneficiary, contains('if (proofToken == null) return null;'));
     expect(rename, contains('if (proofToken == null) throw const '
         '_ZkActionPromptCancelled();'));

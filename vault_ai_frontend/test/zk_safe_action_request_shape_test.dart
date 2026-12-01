@@ -191,7 +191,7 @@ void main() {
         zkProofToken: 'proof',
         authToken: _token,
       ),
-      kEnableZkPrivateOnlyUnlock ? throwsStateError : throwsArgumentError,
+      throwsStateError,
     );
     await expectLater(
       client.deleteVaultFile(
@@ -199,7 +199,7 @@ void main() {
         fileId: 'synthetic-file',
         authToken: _token,
       ),
-      throwsArgumentError,
+      throwsStateError,
     );
     expect(requests, isEmpty);
   });
@@ -270,20 +270,27 @@ void main() {
     },
   );
 
-  test('older actions stay explicit while imports require a private session', () async {
+  test('legacy beneficiary, file deletion and import PINs fail before transport',
+      () async {
     final requests = <http.Request>[];
     final client = clientFor(requests);
-    await client.deleteBeneficiary(
-      linkId: 1,
-      vaultName: 'synthetic',
-      pin: '123456',
-      authToken: _token,
+    await expectLater(
+      client.deleteBeneficiary(
+        linkId: 1,
+        vaultName: 'synthetic',
+        pin: '123456',
+        authToken: _token,
+      ),
+      throwsStateError,
     );
-    await client.deleteVaultFile(
-      vaultName: 'synthetic',
-      fileId: 'synthetic-file',
-      pin: '123456',
-      authToken: _token,
+    await expectLater(
+      client.deleteVaultFile(
+        vaultName: 'synthetic',
+        fileId: 'synthetic-file',
+        pin: '123456',
+        authToken: _token,
+      ),
+      throwsStateError,
     );
     await expectLater(
       client.startImport(
@@ -293,13 +300,8 @@ void main() {
       ),
       throwsStateError,
     );
-    expect(requests.length, 2);
-    for (final request in requests) {
-      final body = jsonDecode(request.body) as Map<String, dynamic>;
-      expect(body['pin'], '123456');
-      expect(body.containsKey('zk_proof_token'), isFalse);
-    }
-  }, skip: kPrivateOnlyTransportRejectPin);
+    expect(requests, isEmpty);
+  });
 
   test('strict build blocks direct legacy actions before HTTP', () async {
     final requests = <http.Request>[];

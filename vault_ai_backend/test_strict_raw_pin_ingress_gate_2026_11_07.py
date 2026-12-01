@@ -348,6 +348,26 @@ def test_beneficiary_gate_is_default_off_and_integrated_cors_stays_available(
     assert json.loads(body)["detail"]["code"] == "client_upgrade_required"
 
 
+@pytest.mark.parametrize("method,path", sorted(BENEFICIARY_PIN_ROUTES))
+def test_integrated_beneficiary_gate_blocks_unoffered_session_before_body(
+    monkeypatch, method, path,
+):
+    """An older link can suppress the signed offer, but never reopen old PINs."""
+    monkeypatch.delenv(FLAG_NAME, raising=False)
+    monkeypatch.delenv(LEGACY_ROUTES_FLAG_NAME, raising=False)
+    monkeypatch.setenv(LEGACY_BENEFICIARY_FLAG_NAME, "true")
+    reads, starts, body = asyncio.run(_probe(
+        main.app, method, path, headers=(
+            (b"authorization", b"Bearer synthetic-unoffered-session"),
+            (b"content-type", b"application/json"),
+        ),
+    ))
+    assert reads == []
+    assert [start["status"] for start in starts] == [426]
+    assert json.loads(body)["detail"]["code"] == "client_upgrade_required"
+    assert b"synthetic-pin" not in body
+
+
 @pytest.mark.parametrize("method,template", sorted(LEGACY_PIN_ROUTES))
 def test_enabled_gate_rejects_each_route_before_body_read(
     monkeypatch, method, template,
