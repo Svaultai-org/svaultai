@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import os
 from uuid import uuid4
 
 from fastapi import HTTPException, Response
 from pydantic import ValidationError
+import psycopg2
 import pytest
 
 from routes import memory_private_title_fence_routes as fence
@@ -154,3 +156,46 @@ def test_activation_refuses_missing_empty_vault_trigger(monkeypatch):
     assert blocked.value.detail == "memory_fence_schema_not_ready"
     assert conn.closed and not conn.committed
     assert len(cur.statements) == 1
+
+
+@pytest.mark.skipif(
+    not os.getenv("VAULTAI_TEST_DATABASE_URL"),
+    reason="requires explicit disposable PostgreSQL",
+)
+def test_empty_fenced_vault_rejects_older_memory_insert_on_postgres():
+    dsn = os.environ["VAULTAI_TEST_DATABASE_URL"]
+    parsed = psycopg2.extensions.parse_dsn(dsn)
+    assert parsed.get("host") == "127.0.0.1"
+    assert parsed.get("dbname") == "svault_memory_fence_qa"
+    assert dsn == os.environ["DATABASE_URL"]
+    vault_id = str(uuid4())
+    conn = psycopg2.connect(dsn)
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SELECT version_num FROM alembic_version")
+            assert cur.fetchone()[0] == "0083_memory_private_title_fence_activation"
+            cur.execute(
+                """INSERT INTO vaults
+                   (vault_id,vault_name,pin_salt,pin_verifier,
+                    memory_mixed_title_fence_enabled)
+                   VALUES (%s,%s,'synthetic','synthetic',TRUE)""",
+                (vault_id, f"vault-{vault_id.replace('-', '')}"),
+            )
+            cur.execute("SAVEPOINT before_old_insert")
+            with pytest.raises(psycopg2.Error) as denied:
+                cur.execute(
+                    """INSERT INTO vault_ai_memory
+                       (vault_id,memory_type,payload_ciphertext,
+                        memory_lookup_hash)
+                       VALUES (%s,'note',%s,%s)""",
+                    (vault_id, b"synthetic-old-ciphertext", b"h" * 32),
+                )
+            assert denied.value.pgcode == "23514"
+            assert denied.value.diag.constraint_name == "memory_mixed_title_fence"
+            cur.execute("ROLLBACK TO SAVEPOINT before_old_insert")
+            cur.execute("SELECT COUNT(*) FROM vault_ai_memory WHERE vault_id=%s",
+                        (vault_id,))
+            assert cur.fetchone()[0] == 0
+    finally:
+        conn.rollback()
+        conn.close()
