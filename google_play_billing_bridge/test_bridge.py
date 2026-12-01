@@ -1,13 +1,18 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import time
 
+import pytest
 from fastapi.testclient import TestClient
+from starlette.requests import Request
 
 from google_play_billing_bridge import main, publisher
 from google_play_billing_bridge.protocol import (
     NONCE_HEADER,
+    AuthenticationError,
+    MAX_REQUEST_BYTES,
     RESPONSE_SIGNATURE_HEADER,
     SIGNATURE_HEADER,
     TIMESTAMP_HEADER,
@@ -53,6 +58,63 @@ def _assert_signed(response, *, timestamp: str, nonce: str):
 
 def setup_function():
     main._replay_cache = NonceReplayCache()
+
+
+def _stream_request(headers, receive):
+    return Request({
+        "type": "http",
+        "method": "POST",
+        "path": "/v1/subscriptions:get",
+        "scheme": "https",
+        "server": ("test", 443),
+        "query_string": b"",
+        "headers": [(key.lower().encode(), value.encode()) for key, value in headers.items()],
+    }, receive)
+
+
+def test_signed_stream_without_content_length_still_authenticates(monkeypatch):
+    monkeypatch.setenv("VAULTAI_GOOGLE_PLAY_BRIDGE_HMAC_SECRET", SECRET.decode())
+    body, _, headers = _request(
+        "/v1/subscriptions:get", {"purchase_token": "opaque-purchase-token"},
+    )
+    messages = [
+        {"type": "http.request", "body": body[:7], "more_body": True},
+        {"type": "http.request", "body": body[7:], "more_body": False},
+    ]
+
+    async def receive():
+        return messages.pop(0)
+
+    authenticated_body, _, _ = asyncio.run(
+        main._authenticated(_stream_request(headers, receive)),
+    )
+    assert authenticated_body == body
+
+
+def test_oversize_stream_stops_before_buffering_entire_body(monkeypatch):
+    monkeypatch.setenv("VAULTAI_GOOGLE_PLAY_BRIDGE_HMAC_SECRET", SECRET.decode())
+    chunks_read = 0
+
+    async def receive():
+        nonlocal chunks_read
+        chunks_read += 1
+        return {"type": "http.request", "body": b"x" * 1024, "more_body": True}
+
+    with pytest.raises(AuthenticationError, match="too large"):
+        asyncio.run(main._authenticated(_stream_request({}, receive)))
+    assert chunks_read == MAX_REQUEST_BYTES // 1024 + 1
+
+
+def test_malformed_content_length_rejected_before_read(monkeypatch):
+    monkeypatch.setenv("VAULTAI_GOOGLE_PLAY_BRIDGE_HMAC_SECRET", SECRET.decode())
+
+    async def receive():
+        raise AssertionError("invalid content length must be rejected before reading")
+
+    with pytest.raises(AuthenticationError, match="content length is invalid"):
+        asyncio.run(main._authenticated(
+            _stream_request({"Content-Length": "not-a-number"}, receive),
+        ))
 
 
 def test_public_health_is_non_operative(monkeypatch):

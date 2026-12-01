@@ -18,6 +18,7 @@ from starlette.concurrency import run_in_threadpool
 from .protocol import (
     AuthenticationError,
     AuthenticatedRequest,
+    MAX_REQUEST_BYTES,
     NonceReplayCache,
     ReplayError,
     RESPONSE_SIGNATURE_HEADER,
@@ -92,7 +93,22 @@ def _purchase_token(payload: Mapping[str, Any]) -> str:
 
 
 async def _authenticated(request: Request) -> tuple[bytes, bytes, AuthenticatedRequest]:
-    body = await request.body()
+    # Do not let Starlette buffer an unauthenticated body before the protocol's
+    # size check. This is the same limit authenticate_request enforces after
+    # the bytes have been collected for HMAC verification.
+    declared_length = request.headers.get("content-length")
+    if declared_length is not None:
+        try:
+            if int(declared_length) < 0 or int(declared_length) > MAX_REQUEST_BYTES:
+                raise AuthenticationError("request body is too large")
+        except ValueError as exc:
+            raise AuthenticationError("request content length is invalid") from exc
+    collected = bytearray()
+    async for chunk in request.stream():
+        if len(collected) + len(chunk) > MAX_REQUEST_BYTES:
+            raise AuthenticationError("request body is too large")
+        collected.extend(chunk)
+    body = bytes(collected)
     secret = _secret()
     auth = authenticate_request(
         headers=request.headers,
