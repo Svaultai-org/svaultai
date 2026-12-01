@@ -831,6 +831,29 @@ async def limit_request_body_size(request: Request, call_next):
                 },
             )
 
+    from vault_request_body_limit import (
+        buffer_bounded_body, InvalidContentLength, RequestBodyTooLarge,
+    )
+    if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
+        path = request.url.path or ""
+        limit = (
+            MAX_UPLOAD_BYTES if path == "/upload-file"
+            else CHUNK_UPLOAD_MAX_FRAME_BYTES if path == "/upload-file/chunk"
+            else MAX_JSON_BODY_BYTES
+        )
+        try:
+            await buffer_bounded_body(request, limit)
+        except InvalidContentLength:
+            return JSONResponse(
+                status_code=400,
+                content={"detail": "Invalid Content-Length"},
+            )
+        except RequestBodyTooLarge:
+            return JSONResponse(
+                status_code=413,
+                content={"detail": "Request body too large"},
+            )
+
     return await call_next(request)
 
 
