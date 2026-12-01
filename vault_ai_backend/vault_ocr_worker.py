@@ -117,6 +117,15 @@ def _process_one_ocr_job(
                 job_id, error="no encrypted bytes", retry=False,
             )
             return False
+        if len(encrypted_blob) > ocr_mod.MAX_OCR_ENCRYPTED_B64_CHARS:
+            va.mark_file_analysis_failed(
+                file_id, vault_id=vault_id,
+                error="image exceeds OCR source limit",
+            )
+            va.fail_analysis_job(
+                job_id, error="image exceeds OCR source limit", retry=False,
+            )
+            return False
         try:
             from vault_core import decrypt_bytes
             plaintext_bytes = decrypt_bytes(encrypted_blob, key)
