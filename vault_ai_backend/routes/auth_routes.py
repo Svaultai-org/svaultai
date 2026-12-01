@@ -255,7 +255,7 @@ def _login_impl(
                 """
                 SELECT vault_id, pin_salt, pin_verifier, kdf_iterations,
                        failed_pin_attempts, locked_until, must_reset, display_username,
-                       vault_handle,
+                       vault_handle, auth_protocol,
                        (opaque_registration_record IS NOT NULL) AS has_opaque_record
                 FROM vaults
                 WHERE username_lookup_v1 = %s
@@ -275,7 +275,9 @@ def _login_impl(
         # A modern OPAQUE vault must never gain a session by sending its PIN
         # to this legacy route. Keep only pre-OPAQUE vaults eligible for their
         # one-time adoption path; a stale deployment flag must not reopen it.
-        if row.get("vault_handle") is not None or row.get("has_opaque_record"):
+        if (row.get("auth_protocol") not in (None, "legacy_pin_v1") or
+                row.get("vault_handle") is not None or
+                row.get("has_opaque_record")):
             with _login_phase(timings, "kdf"):
                 _do_dummy_derive(payload.pin)
             raise HTTPException(status_code=401, detail=GENERIC_LOGIN_ERROR)

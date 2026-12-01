@@ -221,7 +221,7 @@ def legacy_fixture(monkeypatch, *, correct, locked=False):
         "pin_salt": "synthetic", "pin_verifier": "synthetic",
         "kdf_iterations": 600000, "failed_pin_attempts": 4,
         "locked_until": now + timedelta(seconds=59) if locked else None,
-        "must_reset": False,
+        "must_reset": False, "auth_protocol": "legacy_pin_v1",
     }
     connection = LegacyConnection(row, now)
     monkeypatch.setattr(auth_routes, "get_db", lambda: connection)
@@ -261,6 +261,20 @@ def test_verified_legacy_pin_preserves_existing_lock_with_retry_after(monkeypatc
     assert error.detail["reset_in_seconds"] == 60
     assert error.headers["Retry-After"] == "60"
     assert "60 seconds" in error.detail["message"]
+    assert not any(sql.startswith("update") for sql in connection.statements)
+    assert connection.commits == 0 and connection.closed
+
+
+def test_opaque_protocol_marker_rejects_legacy_login_before_pin_derivation(monkeypatch):
+    routes, payload, connection = legacy_fixture(monkeypatch, correct=True)
+    connection.row["auth_protocol"] = "opaque_v1"
+    derivation_salts = []
+    monkeypatch.setattr(routes, "derive_key", lambda _pin, salt, **_kwargs:
+                        derivation_salts.append(salt) or b"synthetic-key")
+    with pytest.raises(HTTPException) as caught:
+        routes.login(payload, request())
+    assert caught.value.status_code == 401
+    assert derivation_salts == [routes._DUMMY_PIN_SALT]
     assert not any(sql.startswith("update") for sql in connection.statements)
     assert connection.commits == 0 and connection.closed
 
