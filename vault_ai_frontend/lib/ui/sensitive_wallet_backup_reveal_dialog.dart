@@ -44,8 +44,18 @@ class _SensitiveWalletBackupRevealDialogState
 
   void _hide() {
     if (!mounted || _closing) return;
+    final route = ModalRoute.of(context);
+    if (route == null) return;
+    final navigator = Navigator.of(context);
     setState(() => _closing = true);
-    Navigator.of(context).pop();
+    // A lock screen may have been pushed over this dialog. Popping the top
+    // route in that case would dismiss the lock screen and keep this secret
+    // dialog in the stack. Remove this exact route instead.
+    if (route.isCurrent) {
+      navigator.pop();
+    } else {
+      navigator.removeRoute(route);
+    }
   }
 
   @override

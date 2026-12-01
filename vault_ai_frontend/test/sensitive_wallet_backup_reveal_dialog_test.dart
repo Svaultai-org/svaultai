@@ -66,4 +66,48 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text(_secret.value), findsNothing);
   });
+
+  testWidgets('access loss removes only the secret dialog under a lock route',
+      (tester) async {
+    var current = true;
+    await _openReveal(tester, () => current);
+    final navigator = tester.state<NavigatorState>(find.byType(Navigator));
+    navigator.push<void>(PageRouteBuilder<void>(
+      opaque: false,
+      pageBuilder: (_, __, ___) => const Scaffold(
+        body: Center(child: Text('Vault locked')),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('Vault locked'), findsOneWidget);
+    current = false;
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pumpAndSettle();
+    expect(find.text('Vault locked'), findsOneWidget);
+    expect(find.text(_secret.value), findsNothing);
+    expect(find.byType(SensitiveWalletBackupRevealDialog), findsNothing);
+    navigator.pop();
+    await tester.pumpAndSettle();
+    expect(find.text('Open backup'), findsOneWidget);
+    expect(find.byType(SensitiveWalletBackupRevealDialog), findsNothing);
+  });
+
+  testWidgets('timeout leaves a newer lock route in place', (tester) async {
+    await _openReveal(tester, () => true);
+    final navigator = tester.state<NavigatorState>(find.byType(Navigator));
+    navigator.push<void>(PageRouteBuilder<void>(
+      opaque: false,
+      pageBuilder: (_, __, ___) => const Scaffold(
+        body: Center(child: Text('Vault locked')),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 31));
+    await tester.pumpAndSettle();
+    expect(find.text('Vault locked'), findsOneWidget);
+    expect(find.byType(SensitiveWalletBackupRevealDialog), findsNothing);
+    navigator.pop();
+    await tester.pumpAndSettle();
+    expect(find.text('Open backup'), findsOneWidget);
+  });
 }
