@@ -9432,11 +9432,7 @@ async def ai_stream(
                 from vault_planner import plan_user_message
                 _planner = await plan_user_message(
                     message=_routing_message,
-                    recent_history=[
-                        m for m in (messages or [])[-5:]
-                        if isinstance(m, dict)
-                        and m.get("role") in ("user", "assistant")
-                    ],
+                    recent_history=[],
                 )
             except Exception:
                 logger.exception("[CHAT-TRACE] planner failed")

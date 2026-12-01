@@ -248,6 +248,36 @@ class PlanUserMessageTests(unittest.TestCase):
         self.assertEqual(d.intent, "capability_question")
         self.assertTrue(d.can_skip_tools())
 
+    def test_prior_private_summary_never_enters_planner_request(self):
+        fake_payload = {
+            "intent": "casual_chat", "needs_vault_search": False,
+            "needs_file_reading": False,
+            "needs_ocr_image_pdf_reading": False,
+            "needs_credential_action": False,
+            "is_simple_capability_question": True,
+            "needs_stronger_model": False, "planned_tools": [],
+            "reasoning": "greeting", "confidence": 0.9,
+        }
+        fake_resp = mock.MagicMock()
+        fake_resp.choices = [mock.MagicMock()]
+        fake_resp.choices[0].message.content = json.dumps(fake_payload)
+        fake_client = mock.MagicMock()
+        fake_client.chat.completions.create = mock.AsyncMock(
+            return_value=fake_resp,
+        )
+        with mock.patch.dict(os.environ, {"OPENAI_API_KEY": "sk-test"}), \
+                mock.patch("openai.AsyncOpenAI", return_value=fake_client):
+            _run(vp.plan_user_message(
+                message="hello",
+                recent_history=[
+                    {"role": "assistant", "content": "private vault summary 731946"},
+                    {"role": "user", "content": "secret account number 1234"},
+                ],
+            ))
+        sent = fake_client.chat.completions.create.await_args.kwargs["messages"]
+        self.assertEqual([turn["role"] for turn in sent], ["system", "user"])
+        self.assertEqual(sent[-1]["content"], "hello")
+
     def test_document_search_happy_path(self):
         fake_payload = {
             "intent": "document_search",

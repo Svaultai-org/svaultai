@@ -292,15 +292,10 @@ async def plan_user_message(
     convo: list[dict] = [
         {"role": "system", "content": PLANNER_SYSTEM_PROMPT}
     ]
-    if isinstance(recent_history, list) and recent_history:
-        clipped = recent_history[-4:]
-        for turn in clipped:
-            if not isinstance(turn, dict):
-                continue
-            role = str(turn.get("role", "")).strip().lower()
-            content = str(turn.get("content", ""))[:400]
-            if role in ("user", "assistant") and content:
-                convo.append({"role": role, "content": content})
+    # History may include an assistant-generated private vault summary. A
+    # separate planner call has no approval to send those prior turns to the
+    # provider. Classification uses the redacted current turn only.
+    del recent_history
     user_block = message.strip()
     if locale:
         user_block = f"[locale: {locale}]\n{user_block}"
