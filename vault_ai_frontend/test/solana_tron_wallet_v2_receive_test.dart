@@ -395,7 +395,7 @@ void main() {
       expect(api.legacyCreates, 0);
     });
 
-    testWidgets('$chain asset detail keeps V2 send closed until routing review',
+    testWidgets('$chain asset detail keeps Send closed without a V2 backup',
         (tester) async {
       tester.view.physicalSize = const Size(1200, 1600);
       tester.view.devicePixelRatio = 1;
@@ -431,9 +431,11 @@ void main() {
       expect(send.onPressed, isNull);
       expect(find.byKey(const Key(
           'crypto_wallet_engine_asset_detail_address_text')), findsNothing);
+      // The row has metadata but no encrypted signing-secret envelope. A
+      // private page must not display an address or offer Send in that case.
       expect(find.byKey(const Key(
           'crypto_wallet_engine_asset_detail_address_unverified')),
-          findsOneWidget);
+          findsNothing);
       expect(find.byType(CryptoWalletEngineSolanaSendPanel), findsNothing);
       expect(find.byType(CryptoWalletEngineTronSendPanel), findsNothing);
       expect(api.legacyCreates, 0);
