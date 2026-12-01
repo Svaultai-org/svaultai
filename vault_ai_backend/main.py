@@ -800,6 +800,24 @@ from security_headers import (
 )
 
 
+def _request_body_limit(path: str) -> int:
+    if path == "/upload-file":
+        return MAX_UPLOAD_BYTES
+    if path == "/upload-file/chunk":
+        return CHUNK_UPLOAD_MAX_FRAME_BYTES
+    # A disabled route must not reserve its large media budget before the
+    # request is authenticated and rejected by the route feature gate.
+    if path == "/chat/zk/media" and os.getenv(
+        "VAULTAI_ZK_PRIVATE_MEDIA_ENABLED", "false"
+    ).strip().lower() == "true":
+        return MAX_PRIVATE_MEDIA_BODY_BYTES
+    if path == "/chat/zk/audio-video" and os.getenv(
+        "VAULTAI_ZK_PRIVATE_AUDIO_VIDEO_ENABLED", "false"
+    ).strip().lower() == "true":
+        return MAX_PRIVATE_AV_BODY_BYTES
+    return MAX_JSON_BODY_BYTES
+
+
 @app.middleware("http")
 async def limit_request_body_size(request: Request, call_next):
 
@@ -812,19 +830,8 @@ async def limit_request_body_size(request: Request, call_next):
             length = 0
 
         path = request.url.path or ""
-                                    
-                                                                              
         is_upload = path == "/upload-file"
-        if is_upload:
-            limit = MAX_UPLOAD_BYTES
-        elif path == "/upload-file/chunk":
-            limit = CHUNK_UPLOAD_MAX_FRAME_BYTES
-        elif path == "/chat/zk/media":
-            limit = MAX_PRIVATE_MEDIA_BODY_BYTES
-        elif path == "/chat/zk/audio-video":
-            limit = MAX_PRIVATE_AV_BODY_BYTES
-        else:
-            limit = MAX_JSON_BODY_BYTES
+        limit = _request_body_limit(path)
 
         if length > limit:
             if is_upload:
@@ -860,13 +867,7 @@ async def limit_request_body_size(request: Request, call_next):
     )
     if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
         path = request.url.path or ""
-        limit = (
-            MAX_UPLOAD_BYTES if path == "/upload-file"
-            else CHUNK_UPLOAD_MAX_FRAME_BYTES if path == "/upload-file/chunk"
-            else MAX_PRIVATE_MEDIA_BODY_BYTES if path == "/chat/zk/media"
-            else MAX_PRIVATE_AV_BODY_BYTES if path == "/chat/zk/audio-video"
-            else MAX_JSON_BODY_BYTES
-        )
+        limit = _request_body_limit(path)
         try:
             await buffer_bounded_body(request, limit)
         except InvalidContentLength:

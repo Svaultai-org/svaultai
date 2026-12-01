@@ -474,6 +474,34 @@ def test_integrated_body_limit_stays_inside_prebody_pin_fence(monkeypatch):
     assert json.loads(body)["detail"]["code"] == "client_upgrade_required"
 
 
+@pytest.mark.parametrize(("path", "feature_flag", "media_limit"), [
+    ("/chat/zk/media", "VAULTAI_ZK_PRIVATE_MEDIA_ENABLED",
+     "MAX_PRIVATE_MEDIA_BODY_BYTES"),
+    ("/chat/zk/audio-video", "VAULTAI_ZK_PRIVATE_AUDIO_VIDEO_ENABLED",
+     "MAX_PRIVATE_AV_BODY_BYTES"),
+])
+def test_disabled_media_route_rejects_large_body_before_route(
+    monkeypatch, path, feature_flag, media_limit,
+):
+    monkeypatch.delenv(FLAG_NAME, raising=False)
+    monkeypatch.delenv(LEGACY_ROUTES_FLAG_NAME, raising=False)
+    monkeypatch.delenv(feature_flag, raising=False)
+    monkeypatch.setattr(main, "MAX_JSON_BODY_BYTES", 8)
+
+    for headers, expected_reads in (
+        (((b"content-length", b"9"),), []),
+        ((), [True]),
+    ):
+        reads, starts, _ = asyncio.run(_probe(
+            main.app, "POST", path, headers=headers, body_payload=b"123456789",
+        ))
+        assert reads == expected_reads
+        assert [start["status"] for start in starts] == [413]
+
+    monkeypatch.setenv(feature_flag, "true")
+    assert main._request_body_limit(path) == getattr(main, media_limit)
+
+
 def test_browser_preflight_accepts_strict_client_signal(monkeypatch):
     monkeypatch.setenv(FLAG_NAME, "true")
     reads, starts, _ = asyncio.run(_probe(
