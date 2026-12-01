@@ -144,7 +144,11 @@ def test_late_file_label_repair_is_owner_scoped_and_compare_and_swap(monkeypatch
             cur.execute("SELECT file_name, saved_name, file_name_ciphertext, "
                         "saved_name_ciphertext FROM uploaded_files "
                         "WHERE id='owner-file'")
-            assert cur.fetchone() == (None, None, envelope, envelope)
+            row = cur.fetchone()
+            assert row[:2] == (None, None)
+            assert tuple(bytes(value) for value in row[2:]) == (
+                envelope, envelope,
+            )
             cur.execute("SELECT file_name FROM uploaded_files "
                         "WHERE id='other-file'")
             assert cur.fetchone()[0] == "other name"
