@@ -104,7 +104,9 @@ def test_google_active_purchase_is_server_derived_and_acknowledged(monkeypatch):
     assert publisher.acknowledged == [
         (google.GOOGLE_PLAY_PRODUCT_50GB, "purchase-token")
     ]
-    update = captured[0][1]
+    assert [entry[1].status for entry in captured] == ["pending", "active"]
+    assert captured[0][1].metadata["acknowledgement_state"] == "PENDING_ACKNOWLEDGEMENT"
+    update = captured[-1][1]
     assert update.entitlement_bytes == 53_687_091_200
     assert update.quantity == 1
     assert update.status == "active"
@@ -112,6 +114,38 @@ def test_google_active_purchase_is_server_derived_and_acknowledged(monkeypatch):
     assert update.plan_id == "monthly-auto"
     assert update.metadata["base_plan_type"] == "AUTO_RENEWING"
     assert update.metadata["billing_period"] == "P1M"
+
+
+def test_google_higher_tier_ack_failure_cannot_grant_storage(monkeypatch):
+    payload = _google_payload()
+    payload["lineItems"][0]["productId"] = google.GOOGLE_PLAY_PRODUCT_1TB
+    captured = []
+    monkeypatch.setattr(
+        google, "reconcile_google_play_storage_entitlement",
+        lambda _account_id, update, **_kwargs: (
+            captured.append(update) or ("e1", "none_to_pending")
+        ),
+    )
+
+    class FailingPublisher(_Publisher):
+        def acknowledge_subscription(self, product_id, token):
+            super().acknowledge_subscription(product_id, token)
+            raise google.GooglePlayTransientError("publisher unavailable")
+
+    publisher = FailingPublisher(payload)
+    with pytest.raises(google.GooglePlayTransientError):
+        google.verify_and_apply_google_subscription(
+            account_id="account-1",
+            purchase_token="purchase-token",
+            expected_product_id=google.GOOGLE_PLAY_PRODUCT_1TB,
+            publisher=publisher,
+        )
+    assert publisher.acknowledged == [
+        (google.GOOGLE_PLAY_PRODUCT_1TB, "purchase-token")
+    ]
+    assert len(captured) == 1
+    assert captured[0].status == "pending"
+    assert captured[0].entitlement_bytes == 1_073_741_824_000
 
 
 def test_google_authoritative_test_purchase_is_accepted_only_when_enabled(

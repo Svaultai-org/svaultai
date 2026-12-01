@@ -28,6 +28,7 @@ from .protocol import (
 )
 from .publisher import (
     PRODUCT_ID,
+    PRODUCT_IDS,
     PublisherConfigurationError,
     PublisherTransientError,
     PublisherVerificationError,
@@ -206,9 +207,9 @@ async def subscriptions_get(request: Request):
 async def subscriptions_acknowledge(request: Request):
     def operation(body: bytes) -> Mapping[str, Any]:
         payload = _payload(body, allowed={"product_id", "purchase_token"})
-        if payload.get("product_id") != PRODUCT_ID:
+        if payload.get("product_id") not in PRODUCT_IDS:
             raise PublisherVerificationError("product is not in the fixed catalog")
-        acknowledge_subscription(PRODUCT_ID, _purchase_token(payload))
+        acknowledge_subscription(payload["product_id"], _purchase_token(payload))
         return {"acknowledged": True}
 
     return await _run(request, operation)
@@ -218,8 +219,8 @@ async def subscriptions_acknowledge(request: Request):
 async def catalog_verify(request: Request):
     def operation(body: bytes) -> Mapping[str, Any]:
         payload = _payload(body, allowed={"product_id"})
-        if payload.get("product_id") != PRODUCT_ID:
+        if payload.get("product_id") not in PRODUCT_IDS:
             raise PublisherVerificationError("product is not in the fixed catalog")
-        return verify_catalog()
+        return verify_catalog(payload["product_id"])
 
     return await _run(request, operation)

@@ -13,7 +13,7 @@ import json
 import os
 import secrets
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from types import MappingProxyType
 from typing import Any, Mapping, Optional
@@ -42,6 +42,7 @@ GOOGLE_PLAY_PRODUCT_250GB = "svaultai_storage_250gb"
 GOOGLE_PLAY_PRODUCT_300GB = "svaultai_storage_300gb"
 GOOGLE_PLAY_PRODUCT_500GB = "svaultai_storage_500gb"
 GOOGLE_PLAY_PRODUCT_1TB = "svaultai_storage_1tb"
+GOOGLE_PLAY_CATALOG_VERSION = "2026-12-01"
 GOOGLE_PLAY_BASE_PLAN_MONTHLY_AUTO = "monthly-auto"
 GOOGLE_PLAY_BASE_PLAN_TYPE = "AUTO_RENEWING"
 GOOGLE_PLAY_BILLING_PERIOD = "P1M"
@@ -551,6 +552,7 @@ class GooglePlayPublisherClient:
             "android_publisher_api_auth": "PASS",
             "package_name": GOOGLE_PLAY_PACKAGE_NAME,
             "product_id": product_id,
+            "catalog_version": GOOGLE_PLAY_CATALOG_VERSION,
             "base_plan_id": GOOGLE_PLAY_BASE_PLAN_MONTHLY_AUTO,
             "base_plan_type": GOOGLE_PLAY_BASE_PLAN_TYPE,
             "billing_period": GOOGLE_PLAY_BILLING_PERIOD,
@@ -882,13 +884,6 @@ def verify_and_apply_google_subscription(
             "scheduled_product_id": snapshot.scheduled_product_id or None,
         },
     )
-    entitlement_id, transition = reconcile_google_play_storage_entitlement(
-        account_id,
-        update,
-        linked_purchase_id=snapshot.linked_purchase_token,
-        scheduled_replacement=scheduled,
-    )
-
     acknowledged = (
         snapshot.acknowledgement_state
         == "ACKNOWLEDGEMENT_STATE_ACKNOWLEDGED"
@@ -896,8 +891,28 @@ def verify_and_apply_google_subscription(
     if snapshot.normalized_status in {
         "active", "reactivated", "grace_period",
     } and not acknowledged:
+        # Persist a non-granting owner binding first. If acknowledgement fails
+        # or the worker dies, retry/RTDN can resume this purchase without an
+        # unacknowledged tier ever granting storage. A successful ack followed
+        # by a DB failure likewise leaves a retryable pending row.
+        pending = replace(
+            update,
+            status="pending",
+            metadata={**dict(update.metadata or {}),
+                      "acknowledgement_state": "PENDING_ACKNOWLEDGEMENT"},
+        )
+        reconcile_google_play_storage_entitlement(
+            account_id, pending,
+            linked_purchase_id=snapshot.linked_purchase_token,
+        )
         publisher.acknowledge_subscription(snapshot.product_id, purchase_token)
         acknowledged = True
+    entitlement_id, transition = reconcile_google_play_storage_entitlement(
+        account_id,
+        update,
+        linked_purchase_id=snapshot.linked_purchase_token,
+        scheduled_replacement=scheduled,
+    )
     return GooglePlayVerificationResult(
         product_id=snapshot.product_id,
         normalized_status=snapshot.normalized_status,

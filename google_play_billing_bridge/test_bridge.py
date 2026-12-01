@@ -200,11 +200,12 @@ def test_catalog_probe_returns_only_fixed_safe_metadata(monkeypatch):
         "android_publisher_api_auth": "PASS",
         "package_name": publisher.PACKAGE_NAME,
         "product_id": publisher.PRODUCT_ID,
+        "catalog_version": publisher.CATALOG_VERSION,
         "base_plan_id": publisher.BASE_PLAN_ID,
         "base_plan_type": "AUTO_RENEWING",
         "billing_period": publisher.BILLING_PERIOD,
     }
-    monkeypatch.setattr(main, "verify_catalog", lambda: safe_result)
+    monkeypatch.setattr(main, "verify_catalog", lambda product_id: safe_result)
     body, timestamp, headers = _request(
         "/v1/catalog:verify", {"product_id": publisher.PRODUCT_ID},
     )
@@ -215,6 +216,48 @@ def test_catalog_probe_returns_only_fixed_safe_metadata(monkeypatch):
     assert response.json() == safe_result
     assert "secret" not in json.dumps(response.json()).lower()
     _assert_signed(response, timestamp=timestamp, nonce="n" * 32)
+
+
+@pytest.mark.parametrize("product_id", sorted(publisher.PRODUCT_IDS))
+def test_each_storage_tier_is_routed_to_publisher_for_acknowledgement(
+    monkeypatch, product_id,
+):
+    monkeypatch.setenv(
+        "VAULTAI_GOOGLE_PLAY_BRIDGE_HMAC_SECRET", SECRET.decode(),
+    )
+    calls = []
+    monkeypatch.setattr(
+        main, "acknowledge_subscription",
+        lambda product, token: calls.append((product, token)),
+    )
+    body, timestamp, headers = _request(
+        "/v1/subscriptions:acknowledge",
+        {"product_id": product_id, "purchase_token": "opaque-purchase-token"},
+    )
+    response = TestClient(main.app).post(
+        "/v1/subscriptions:acknowledge", content=body, headers=headers,
+    )
+    assert response.status_code == 200
+    assert calls == [(product_id, "opaque-purchase-token")]
+    _assert_signed(response, timestamp=timestamp, nonce="n" * 32)
+
+
+def test_unknown_storage_tier_never_reaches_publisher(monkeypatch):
+    monkeypatch.setenv(
+        "VAULTAI_GOOGLE_PLAY_BRIDGE_HMAC_SECRET", SECRET.decode(),
+    )
+    monkeypatch.setattr(
+        main, "acknowledge_subscription",
+        lambda *_args: (_ for _ in ()).throw(AssertionError("must not call Google")),
+    )
+    body, _, headers = _request(
+        "/v1/subscriptions:acknowledge",
+        {"product_id": "svaultai_storage_unlisted", "purchase_token": "token"},
+    )
+    response = TestClient(main.app).post(
+        "/v1/subscriptions:acknowledge", content=body, headers=headers,
+    )
+    assert response.status_code == 400
 
 
 def test_downloadable_google_credentials_are_fail_closed(monkeypatch):

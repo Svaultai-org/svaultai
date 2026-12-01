@@ -10,6 +10,7 @@ sys.path.insert(0, str(BACKEND_DIR))
 import google_play_billing as host  # noqa: E402
 
 from google_play_billing_bridge import protocol  # noqa: E402
+from google_play_billing_bridge import publisher  # noqa: E402
 
 
 def test_hostinger_and_cloud_run_hmac_contract_is_identical():
@@ -49,3 +50,10 @@ def test_hostinger_and_cloud_run_hmac_contract_is_identical():
         status=200,
         body=response_body,
     )
+
+
+def test_hostinger_and_cloud_run_product_catalogs_match():
+    assert host.GOOGLE_PLAY_CATALOG_VERSION == publisher.CATALOG_VERSION
+    assert {
+        product for product, _plan in host.GOOGLE_PLAY_STORAGE_CATALOG
+    } == publisher.PRODUCT_IDS
