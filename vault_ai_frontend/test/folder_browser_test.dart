@@ -162,6 +162,45 @@ void main() {
     });
   });
 
+  group('private folder tree', () {
+    final inventory = <Map<String, dynamic>>[
+      _fileJson(name: 'at-root.txt'),
+      _fileJson(name: 'family.jpg', relativePath: 'Family/family.jpg'),
+      _fileJson(name: 'trip.jpg', relativePath: 'Family/Trips/trip.jpg'),
+      _fileJson(name: 'trip-2.jpg', relativePath: 'family/trips/trip-2.jpg'),
+    ];
+
+    test('places decrypted files locally with descendant counts', () {
+      final root = buildPrivateFolderTree(path: '', files: inventory);
+      expect(root.files.map((row) => row['id']), ['at-root.txt']);
+      expect(root.folders.single.name, 'Family');
+      expect(root.folders.single.fileCount, 3);
+
+      final family = buildPrivateFolderTree(path: 'Family', files: inventory);
+      expect(family.files.map((row) => row['id']), ['family.jpg']);
+      expect(family.folders.single.name, 'Trips');
+      expect(family.folders.single.fileCount, 2);
+
+      final trips = buildPrivateFolderTree(
+        path: 'Family/Trips', files: inventory,
+      );
+      expect(trips.breadcrumbs, ['Family', 'Trips']);
+      expect(trips.files.map((row) => row['id']),
+          ['trip.jpg', 'trip-2.jpg']);
+      expect(trips.folders, isEmpty);
+    });
+
+    test('deduplicates IDs and keeps invalid legacy paths at root', () {
+      final tree = buildPrivateFolderTree(path: '', files: [
+        _fileJson(name: 'one.txt', relativePath: 'Safe/one.txt'),
+        _fileJson(name: 'one.txt', relativePath: 'Other/one.txt'),
+        _fileJson(name: 'bad.txt', relativePath: '../bad.txt'),
+      ]);
+      expect(tree.folders.map((folder) => folder.name), ['Safe']);
+      expect(tree.files.map((row) => row['id']), ['bad.txt']);
+    });
+  });
+
   group('FolderBrowser rendering', () {
     testWidgets('shows the breadcrumb Root chip at root', (tester) async {
       await _pumpBrowser(
@@ -461,9 +500,10 @@ void main() {
       expect(src, contains('String _folderSearchQuery = '));
     });
 
-    test('_loadFolderTree calls client.listFolder with the current '
-        'path', () {
+    test('_loadFolderTree uses local paths for unlocked V2 files and '
+        'keeps legacy server folders', () {
       final src = readMain();
+      expect(src, contains('buildPrivateFolderTree('));
       expect(src, contains('client.listFolder('));
       expect(src, contains('FolderTreeData.fromJson(response)'));
     });
@@ -539,8 +579,8 @@ void main() {
           ? next
           : (idx + 800).clamp(0, src.length);
       final scope = src.substring(idx, end);
-      expect(scope, contains('http.get('));
-      expect(scope, isNot(contains('http.post(')),
+      expect(scope, contains('_sessionHttp.get('));
+      expect(scope, isNot(contains('_sessionHttp.post(')),
           reason: 'GET /folders is a read endpoint');
     });
   });

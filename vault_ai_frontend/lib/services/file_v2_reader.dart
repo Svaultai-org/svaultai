@@ -8,6 +8,7 @@ import 'dart:typed_data';
 import 'package:cryptography/cryptography.dart';
 
 import 'vault_key_hierarchy.dart';
+import 'private_folder_path.dart';
 
 typedef FileV2Get = Future<Map<String, dynamic>> Function(String path);
 
@@ -207,6 +208,12 @@ class FileV2Reader {
       }
       return utf8.decode(
         await aesGcmUnwrap(metadataKey, b64urlDecode(encoded)),
+      );
+    }
+
+    if (migrationMetadataVersion == 1) {
+      relativePath = normalizePrivateRelativePath(
+        await unwrapMetadata('relative_path_ciphertext'),
       );
     }
 

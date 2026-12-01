@@ -5838,6 +5838,8 @@ class VaultAIClient {
           'content_type': file.contentType,
           'asset_type': file.assetType,
           'file_size': file.totalBytes,
+          if (file.relativePath != null)
+            'relative_path': file.relativePath,
           'needs_naming': false,
           'v2_retired': true,
         },
@@ -5859,6 +5861,8 @@ class VaultAIClient {
           'content_type': file.contentType,
           'asset_type': file.assetType,
           'file_size': file.totalBytes,
+          if (file.relativePath != null)
+            'relative_path': file.relativePath,
           'needs_naming': false,
           'v2_retired': file.retired,
           'v2_ready': file.readyForUse && !file.retired,

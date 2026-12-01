@@ -16394,8 +16394,8 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
       if (!accessIsCurrent()) {
         throw StateError('Private upload session changed');
       }
-      if (job.relativePath != null || job.importId != null) {
-        throw StateError('Private folder upload is not available yet');
+      if (job.importId != null) {
+        throw StateError('Private import session is unavailable');
       }
       final writer = FileV2Writer(ctx.v2Mvk!);
       final prepared = job.preparedNewV2 ??= await writer.prepare(
@@ -16403,6 +16403,7 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
         fileName: job.name,
         savedName: job.displayName,
         contentType: job.mimeType,
+        relativePath: job.relativePath,
         bytes: bytes,
       );
       if (!accessIsCurrent()) {
@@ -16836,40 +16837,44 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
     final labelMutationGeneration = _savedFileLabelMutationGeneration;
 
     try {
+      if (kEnableFileV2UiRead &&
+          zk_mvk_store.ZkActiveMvk.current() != null) {
+        final privateFiles = <Map<String, dynamic>>[
+          for (final file in vaultFiles)
+            <String, dynamic>{
+              'id': file.id,
+              'file_name': file.fileName,
+              'saved_name': file.savedName,
+              'content_type': file.contentType,
+              'asset_type': file.assetType,
+              'file_size': file.fileSize,
+              'needs_naming': file.needsNaming,
+              'relative_path': file.relativePath,
+              'v2_retired': file.v2Retired,
+              'v2_ready': file.v2Ready,
+              'cloud_analysis_allowed': file.cloudAnalysisAllowed,
+              'cloud_analysis_eligible': file.cloudAnalysisEligible,
+            },
+        ];
+        final tree = buildPrivateFolderTree(
+          path: _currentFolderPath, files: privateFiles,
+        );
+        if (!mounted || _fileListRefreshRequired ||
+            labelMutationGeneration != _savedFileLabelMutationGeneration) {
+          return;
+        }
+        setState(() => _folderTreeData = tree);
+        return;
+      }
       final client = VaultAIClient(baseUrl: backendBaseUrl);
       final response = await client.listFolder(
         authToken: token,
         path: _currentFolderPath.isEmpty ? null : _currentFolderPath,
       );
-      if (kEnableFileV2UiRead &&
-          zk_mvk_store.ZkActiveMvk.current() != null &&
-          response['files'] is List) {
-        final readyById = <String, _VaultStoredFile>{
-          for (final file in vaultFiles)
-            if (file.v2Available) file.id: file,
-        };
-        response['files'] = <Map<String, dynamic>>[
-          for (final raw in response['files'] as List)
-            if (raw is Map)
-              () {
-                final row = Map<String, dynamic>.from(raw);
-                final v2 = readyById['${row['id']}'];
-                if (v2 == null) return row;
-                return <String, dynamic>{
-                  ...row,
-                  'file_name': v2.fileName,
-                  'saved_name': v2.savedName,
-                  'content_type': v2.contentType,
-                  'asset_type': v2.assetType,
-                  'file_size': v2.fileSize,
-                  'v2_retired': v2.v2Retired,
-                  'v2_ready': v2.v2Ready,
-                };
-              }(),
-        ];
-      }
       if (!mounted || _fileListRefreshRequired ||
-          labelMutationGeneration != _savedFileLabelMutationGeneration) return;
+          labelMutationGeneration != _savedFileLabelMutationGeneration) {
+        return;
+      }
       setState(() {
         _folderTreeData = FolderTreeData.fromJson(response);
       });
@@ -18014,10 +18019,6 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
         app.vaultHandle?.isNotEmpty == true) {
       throw StateError('Vault encryption key changed. Unlock and try again.');
     }
-    if (v2Mvk != null &&
-        freshAttachments.any((attachment) => attachment.relativePath != null)) {
-      throw StateError('Private folder upload is not available yet');
-    }
     final allowCloudAnalysis = v2Mvk == null &&
         await _chooseCloudAnalysisForLegacyUpload(freshAttachments.length);
     if (!mounted) {
@@ -18044,7 +18045,7 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
     final zkImportSessionOnly =
         signedImportOfferedForToken(authToken) ||
         (kEnableZkImportSessionActions && app.vaultHandle?.isNotEmpty == true);
-    if (zkImportSessionOnly && hasFolderContext) {
+    if (zkImportSessionOnly && hasFolderContext && v2Mvk == null) {
       throw StateError('Private folder import is not available yet');
     }
     final shouldCreateBatch =

@@ -65,6 +65,7 @@ void main() {
       fileName: 'synthetic-private.txt',
       savedName: 'synthetic-title.txt',
       contentType: 'text/plain',
+      relativePath: 'Private/Photos/synthetic-private.txt',
       bytes: plain,
       chunkSize: 8,
     );
@@ -81,6 +82,7 @@ void main() {
       expect(request.body, isNot(contains('synthetic-private.txt')));
       expect(request.body, isNot(contains('synthetic-title.txt')));
       expect(request.body, isNot(contains('synthetic-private-bytes')));
+      expect(request.body, isNot(contains('Private/Photos')));
       expect(request.body, isNot(contains('"pin"')));
       if (request.method != 'GET') writes.add(request);
       final path = request.url.path;
@@ -212,6 +214,7 @@ void main() {
     final row = (listed['files'] as List).single as Map;
     expect(row['file_name'], 'synthetic-private.txt');
     expect(row['saved_name'], 'synthetic-title.txt');
+    expect(row['relative_path'], 'Private/Photos/synthetic-private.txt');
     expect(row['v2_ready'], isTrue);
     expect(
         await client.isAvailableV2File(

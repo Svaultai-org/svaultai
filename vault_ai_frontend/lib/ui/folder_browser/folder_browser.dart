@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../tokens.dart';
+import '../../services/private_folder_path.dart';
 
 class FolderNode {
   final String name;
@@ -55,6 +56,63 @@ class FolderTreeData {
   }
 
   bool get isEmpty => folders.isEmpty && files.isEmpty;
+}
+
+/// Build the folder view from the already verified file inventory. In
+/// particular, a new V2 folder path is decrypted only on the client and must
+/// never be sent back to `/folders?path=` when the user navigates into it.
+FolderTreeData buildPrivateFolderTree({
+  required String path,
+  required Iterable<Map<String, dynamic>> files,
+}) {
+  final current = path.isEmpty ? const <String>[] : path.split('/');
+  final directFiles = <Map<String, dynamic>>[];
+  final folders = <String, FolderNode>{};
+  final seen = <String>{};
+  for (final row in files) {
+    final id = row['id']?.toString();
+    if (id == null || id.isEmpty || !seen.add(id)) continue;
+    String? relativePath;
+    try {
+      relativePath = normalizePrivateRelativePath(
+        row['relative_path'] as String?, maxBytes: 4096,
+      );
+    } on FormatException {
+      relativePath = null;
+    }
+    final segments = relativePath == null
+        ? const <String>[] : relativePath.split('/');
+    final parent = segments.isEmpty
+        ? const <String>[] : segments.sublist(0, segments.length - 1);
+    if (parent.length < current.length) continue;
+    var inside = true;
+    for (var i = 0; i < current.length; i++) {
+      if (parent[i].toLowerCase() != current[i].toLowerCase()) {
+        inside = false;
+        break;
+      }
+    }
+    if (!inside) continue;
+    if (parent.length == current.length) {
+      directFiles.add(row);
+    } else {
+      final name = parent[current.length];
+      final key = name.toLowerCase();
+      final previous = folders[key];
+      folders[key] = FolderNode(
+        name: previous?.name ?? name,
+        fileCount: (previous?.fileCount ?? 0) + 1,
+      );
+    }
+  }
+  final sortedFolders = folders.values.toList()
+    ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+  return FolderTreeData(
+    path: path,
+    breadcrumbs: current,
+    folders: sortedFolders,
+    files: directFiles,
+  );
 }
 
 class FolderBrowser extends StatelessWidget {

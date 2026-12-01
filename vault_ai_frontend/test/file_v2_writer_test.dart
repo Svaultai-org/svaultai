@@ -83,4 +83,36 @@ void main() {
       bytes: Uint8List(FileV2Writer.maxFileBytes + 1),
     ), throwsFormatException);
   });
+
+  test('new folder path is encrypted and restored only on the client',
+      () async {
+    final id = FileV2Writer.newFileId();
+    final bytes = Uint8List.fromList(<int>[1, 2, 3]);
+    final prepared = await writer.prepare(
+      fileId: id,
+      fileName: 'photo.jpg',
+      relativePath: r'Family\Trips\photo.jpg',
+      bytes: bytes,
+    );
+    expect(prepared.toManifestBody().toString(), isNot(contains('Family')));
+    expect(prepared.toManifestBody().toString(), isNot(contains('photo.jpg')));
+    Future<Map<String, dynamic>> get(String path) async =>
+        path.endsWith('/manifest')
+            ? <String, dynamic>{
+                ...prepared.toManifestBody(),
+                'lifecycle_state': 'client_v2_ready',
+                'verification_state': 'client_verified',
+              }
+            : prepared.chunkBody(int.parse(path.split('/').last));
+    final opened = await FileV2Reader(mvk: mvk, get: get).download(id);
+    expect(opened.manifest.relativePath, 'Family/Trips/photo.jpg');
+    expect(opened.bytes, bytes);
+
+    await expectLater(writer.prepare(
+      fileId: FileV2Writer.newFileId(),
+      fileName: 'photo.jpg',
+      relativePath: '../photo.jpg',
+      bytes: bytes,
+    ), throwsFormatException);
+  });
 }
