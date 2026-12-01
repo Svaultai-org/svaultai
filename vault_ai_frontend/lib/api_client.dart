@@ -4899,16 +4899,13 @@ class VaultAIClient {
     required String? pin,
     required bool zkSessionOnly,
   }) {
-    if (zkSessionOnly) {
-      if (pin != null) {
-        throw ArgumentError('Private import must omit the PIN.');
-      }
-      return const <String, dynamic>{};
+    if (!zkSessionOnly) {
+      throw StateError('Use the private import session route.');
     }
-    if (pin == null || pin.isEmpty) {
-      throw ArgumentError('Legacy import requires a PIN.');
+    if (pin != null) {
+      throw ArgumentError('Private import must omit the PIN.');
     }
-    return <String, dynamic>{'pin': pin};
+    return const <String, dynamic>{};
   }
 
   Future<Map<String, dynamic>> startImport({

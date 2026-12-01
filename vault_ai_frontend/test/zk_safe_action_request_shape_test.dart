@@ -270,7 +270,7 @@ void main() {
     },
   );
 
-  test('legacy request shape remains explicit when flags are off', () async {
+  test('older actions stay explicit while imports require a private session', () async {
     final requests = <http.Request>[];
     final client = clientFor(requests);
     await client.deleteBeneficiary(
@@ -285,12 +285,15 @@ void main() {
       pin: '123456',
       authToken: _token,
     );
-    await client.startImport(
-      vaultName: 'synthetic',
-      pin: '123456',
-      authToken: _token,
+    await expectLater(
+      client.startImport(
+        vaultName: 'synthetic',
+        pin: '123456',
+        authToken: _token,
+      ),
+      throwsStateError,
     );
-    expect(requests.length, 3);
+    expect(requests.length, 2);
     for (final request in requests) {
       final body = jsonDecode(request.body) as Map<String, dynamic>;
       expect(body['pin'], '123456');

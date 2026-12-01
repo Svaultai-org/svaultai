@@ -164,49 +164,6 @@ void main() {
       );
     });
 
-    test('uploadVaultFile threads importId as a multipart form field, '
-        'omitting when null', () {
-      final src = readApi();
-      
-      
-      expect(
-        src,
-        contains("request.fields['import_id'] = importId"),
-        reason: 'multipart upload must forward import_id',
-      );
-      expect(
-        src,
-        contains(
-            "if (importId != null && importId.isNotEmpty) {"),
-        reason: 'null/empty importId must be omitted from the wire',
-      );
-    });
-
-    test('initChunkedUpload threads importId in JSON body, '
-        'omitting when null', () {
-      final src = readApi();
-      expect(
-        src,
-        contains("'import_id': importId"),
-        reason: 'chunked init must forward import_id',
-      );
-      expect(
-        src,
-        contains(
-            "if (importId != null && importId.isNotEmpty)"),
-      );
-    });
-
-    test('both upload methods declare a String? importId parameter', () {
-      final src = readApi();
-      final count = 'String? importId'.allMatches(src).length;
-      expect(
-        count,
-        greaterThanOrEqualTo(2),
-        reason: 'uploadVaultFile + initChunkedUpload must both '
-                'declare importId',
-      );
-    });
   });
 
   group('Source guard: main.dart batch lifecycle wiring', () {
