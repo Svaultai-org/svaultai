@@ -40,10 +40,14 @@ class _Connection:
         pass
 
 
-def _login_attempt(vault_handle, *, legacy_gate="true", raw_pin_gate="false"):
+def _login_attempt(
+    vault_handle, *, has_opaque_record=False,
+    legacy_gate="true", raw_pin_gate="false",
+):
     row = {
         "vault_id": "synthetic-vault-id",
         "vault_handle": vault_handle,
+        "has_opaque_record": has_opaque_record,
         "pin_salt": "synthetic-salt",
         "pin_verifier": "synthetic-verifier",
         "kdf_iterations": 1000,
@@ -72,6 +76,29 @@ def _login_attempt(vault_handle, *, legacy_gate="true", raw_pin_gate="false"):
 
 def test_zk_row_rejected_before_pin_verifier_check():
     error, connection, dummy, derive = _login_attempt(b"synthetic-handle")
+    assert error.status_code == 401
+    assert error.detail == auth.GENERIC_LOGIN_ERROR
+    dummy.assert_called_once()
+    derive.assert_not_called()
+    assert connection.closed
+
+
+def test_zk_row_stays_rejected_when_old_deployment_flags_are_off():
+    error, connection, dummy, derive = _login_attempt(
+        b"synthetic-handle", legacy_gate="false", raw_pin_gate="false",
+    )
+    assert error.status_code == 401
+    assert error.detail == auth.GENERIC_LOGIN_ERROR
+    dummy.assert_called_once()
+    derive.assert_not_called()
+    assert connection.closed
+
+
+def test_opaque_record_rejected_even_if_handle_is_missing():
+    error, connection, dummy, derive = _login_attempt(
+        None, has_opaque_record=True,
+        legacy_gate="false", raw_pin_gate="false",
+    )
     assert error.status_code == 401
     assert error.detail == auth.GENERIC_LOGIN_ERROR
     dummy.assert_called_once()

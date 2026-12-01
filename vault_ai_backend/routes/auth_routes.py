@@ -5,7 +5,6 @@ from __future__ import annotations
 import base64
 import binascii
 import logging
-import os
 import time
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -22,7 +21,6 @@ from auth_local import (
     revoke_session_token,
     verify_session_token,
 )
-from zk_raw_pin_content_gate import raw_pin_content_disabled
 from file_v2_client_capability import request_has_file_v2_reader
 from rate_limit_auth import (
     enforce_login_credential_rate_limit,
@@ -257,7 +255,8 @@ def _login_impl(
                 """
                 SELECT vault_id, pin_salt, pin_verifier, kdf_iterations,
                        failed_pin_attempts, locked_until, must_reset, display_username,
-                       vault_handle
+                       vault_handle,
+                       (opaque_registration_record IS NOT NULL) AS has_opaque_record
                 FROM vaults
                 WHERE username_lookup_v1 = %s
                 """,
@@ -273,17 +272,10 @@ def _login_impl(
             raise HTTPException(status_code=401, detail=GENERIC_LOGIN_ERROR)
 
         vault_id = str(row["vault_id"])
-        # The legacy endpoint accepts a plaintext PIN. During the coordinated
-        # OPAQUE-only cutover, never authenticate a ZK row through this path.
-        # Pre-ZK vaults remain eligible so they can sign in and adopt ZK.
-        if (
-            row.get("vault_handle") is not None
-            and (
-                os.getenv("VAULTAI_ZK_LEGACY_LOGIN_DISABLED", "false")
-                .strip().lower() == "true"
-                or raw_pin_content_disabled()
-            )
-        ):
+        # A modern OPAQUE vault must never gain a session by sending its PIN
+        # to this legacy route. Keep only pre-OPAQUE vaults eligible for their
+        # one-time adoption path; a stale deployment flag must not reopen it.
+        if row.get("vault_handle") is not None or row.get("has_opaque_record"):
             with _login_phase(timings, "kdf"):
                 _do_dummy_derive(payload.pin)
             raise HTTPException(status_code=401, detail=GENERIC_LOGIN_ERROR)

@@ -11979,32 +11979,11 @@ async def check_vault_name_available(
     payload: VaultNameCheck,
     principal=Depends(verify_trusted_device),
 ):
-                                                                            
-                                                                  
-    conn = get_db()
-    try:
-        cursor = conn.cursor(cursor_factory=RealDictCursor)
-        try:
-            lookup = base64.urlsafe_b64decode(
-                payload.username_lookup + "=" * (-len(payload.username_lookup) % 4)
-            )
-        except Exception as exc:
-            raise HTTPException(status_code=400, detail="Invalid username lookup.") from exc
-        if len(lookup) != 32:
-            raise HTTPException(status_code=400, detail="Invalid username lookup.")
-        cursor.execute(
-            """
-            SELECT 1
-            FROM vaults
-            WHERE username_lookup_v1 = %s
-            """,
-            (lookup,),
-        )
-        available = cursor.fetchone() is None
-    finally:
-        conn.close()
-
-    return {"available": available}
+    # This legacy preflight has no live first-party caller. Exposing a
+    # deterministic name lookup lets any trusted account enumerate other
+    # vault names; registration's atomic uniqueness check is sufficient.
+    del request, payload, principal
+    raise HTTPException(status_code=410, detail="Name preflight retired.")
 
 @app.post("/upload-file")
 @limiter.limit("10/minute")
