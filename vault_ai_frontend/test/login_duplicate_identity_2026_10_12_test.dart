@@ -24,7 +24,6 @@ class Fixture {
   int finalizeFailures = 0;
   bool lockDuringInventoryRead = false;
   bool rejectCiphertextWrite = false;
-  String? legacyConflictCode;
 
   Future<void> row(int id, {String title = 'Duplicate', String? draft}) async {
     final key = await VaultKeyHierarchy(mvk).metadataKey();
@@ -48,10 +47,6 @@ class Fixture {
     final path = request.url.path;
     if (request.method == 'GET' && path == '/vault/ciphertext/vault-items') {
       return http.Response(jsonEncode(rows), 200);
-    }
-    if (path == '/list-secure-items') {
-      if (lockDuringInventoryRead) ZkActiveMvk.clear();
-      return http.Response(jsonEncode({'items': legacy}), 200);
     }
     if (request.method == 'GET' && path == '/vault/items/metadata') {
       if (lockDuringInventoryRead) ZkActiveMvk.clear();
@@ -84,12 +79,6 @@ class Fixture {
     }
     if (request.method == 'DELETE' && path.startsWith('/vault/ciphertext/vault-items/')) {
       return http.Response('{"deleted":true}', 200);
-    }
-    if (path == '/get-secure-item' || path == '/update-secure-item' || path == '/delete-secure-item') {
-      if (path == '/update-secure-item' && legacyConflictCode != null) {
-        return http.Response(jsonEncode({'detail': {'code': legacyConflictCode}}), 409);
-      }
-      return http.Response('{"id":21,"fields":{"password":"legacy"},"deleted":true}', 200);
     }
     throw StateError('Unexpected synthetic operation: $path');
   }
@@ -358,27 +347,13 @@ void main() {
     expect(jsonDecode(f.writes.single.body)['mutation_intent'], 'create');
   });
 
-  test('legacy update requirement has accurate message, not duplicate or ambiguity', () async {
+  test('locked saved-item actions cannot reach retired PIN routes', () async {
     final f = Fixture();
     ZkActiveMvk.clear();
-    f.legacyConflictCode = 'update_app_required';
-    await expectLater(f.run(() => edit(id: '21')),
-        throwsA(isA<SavedItemUpdateRequiredException>().having(
-            (error) => error.toString(), 'message', savedItemUpdateRequiredMessage)));
-    expect(f.writes.length, 1);
-  });
-
-  test('normal legacy duplicate and ambiguity conflicts keep their original messages', () async {
-    final f = Fixture();
-    ZkActiveMvk.clear();
-    f.legacyConflictCode = 'duplicate_saved_item';
-    await expectLater(f.run(() => edit(create: true)),
-        throwsA(isA<SavedItemConflictException>().having(
-            (error) => error.duplicate, 'duplicate', true)));
-    f.legacyConflictCode = 'ambiguous_saved_item';
-    await expectLater(f.run(() => edit()),
-        throwsA(isA<SavedItemConflictException>().having(
-            (error) => error.duplicate, 'duplicate', false)));
+    await expectLater(f.run(() => edit(id: '21')), throwsStateError);
+    await expectLater(f.run(() => edit(create: true)), throwsStateError);
+    await expectLater(f.run(() => remove(id: '21')), throwsStateError);
+    expect(f.writes, isEmpty);
   });
 
   test('invalid existing ID never becomes create or plaintext fallback', () async {

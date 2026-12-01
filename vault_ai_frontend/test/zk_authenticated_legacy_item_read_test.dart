@@ -142,17 +142,19 @@ void main() {
           vaultName: 'synthetic-vault', pin: 'raw-pin-marker',
           authToken: 'opaque-session',
         ),
-        throwsA(isA<StaleSessionResponseException>()),
+        throwsStateError,
       );
       expect(requests, 0);
       ZkPinFreeItemReadSession.instance.clear();
-      final legacy = await client.listVaultSecureItems(
-        vaultName: 'older-vault',
-        pin: 'older-pin',
-        authToken: 'replacement-session',
+      await expectLater(
+        client.listVaultSecureItems(
+          vaultName: 'older-vault',
+          pin: 'older-pin',
+          authToken: 'replacement-session',
+        ),
+        throwsStateError,
       );
-      expect(legacy, isA<Map<String, dynamic>>());
-      expect(requests, 1);
+      expect(requests, 0);
     },
   );
 

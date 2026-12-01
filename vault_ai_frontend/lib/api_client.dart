@@ -1196,6 +1196,11 @@ class VaultAIClient {
     String? newService,
     Map<String, dynamic>? fields,
   })? legacyZkItemUpdater;
+  final Future<void> Function({
+    required int itemId,
+    required String itemType,
+    required String service,
+  })? legacyZkItemDeleter;
 
   /// Captured key/session lease used only by the new registered-asset client.
   /// Existing clients omit this and retain their normal request behavior.
@@ -1210,6 +1215,7 @@ class VaultAIClient {
     this.authMeTimeout = const Duration(seconds: 12),
     this.legacyZkItemReader,
     this.legacyZkItemUpdater,
+    this.legacyZkItemDeleter,
     http.Client? httpClient,
   }) : _httpClient = httpClient;
 
@@ -4069,15 +4075,10 @@ class VaultAIClient {
     }
     if (mvk != null) {
       final ciphertext = await _listZkVaultItems(authToken: authToken);
-      final legacy = (kEnableKeylessSavedItemRead || sessionPinFreeRead ||
-              kEnableZkPinFreeSavedItemIndex)
-          ? await _listZkItemMetadata(authToken: authToken, mvk: mvk)
-          : await _listLegacyVaultSecureItems(
-              vaultName: vaultName,
-              pin: pin,
-              authToken: authToken,
-              beforeResponse: () => _requireSavedItemKey(mvk),
-            );
+      // The trusted inventory includes older encrypted rows. Keep them
+      // visible even when a signed read offer has not arrived yet, without
+      // asking the server to verify a cached PIN.
+      final legacy = await _listZkItemMetadata(authToken: authToken, mvk: mvk);
       final combined = <Map<String, dynamic>>[];
       final seen = <String>{};
       for (final raw in (ciphertext['items'] as List? ?? const [])) {
@@ -4106,11 +4107,7 @@ class VaultAIClient {
         'engine': 'ciphertext_with_legacy_compatibility',
       };
     }
-    return _listLegacyVaultSecureItems(
-      vaultName: vaultName,
-      pin: pin,
-      authToken: authToken,
-    );
+    throw StateError('Vault encryption key is unavailable');
   }
 
   Future<Map<String, dynamic>> _listZkItemMetadata({
@@ -4210,42 +4207,6 @@ class VaultAIClient {
       afterId = next;
     }
     throw StateError('Saved-item inventory exceeded page limit');
-  }
-
-  Future<Map<String, dynamic>> _listLegacyVaultSecureItems({
-    required String vaultName,
-    required String pin,
-    required String authToken,
-    void Function()? beforeResponse,
-  }) async {
-    final uri = Uri.parse('$baseUrl/list-secure-items');
-
-    final response = await _sessionHttpWithGuard(beforeResponse).post(
-      uri,
-      headers: _defaultHeaders(authToken: authToken, json: true),
-      body: jsonEncode({
-        'vault_name': '',
-        'pin': pin,
-      }),
-    );
-
-    if (response.statusCode != 200) {
-      _throwIfAuthExpired(response.statusCode, response.body);
-      _throwIfDeviceNotTrusted(response.statusCode, response.body);
-      _throwIfLockOrFrozen(response.statusCode, response.body);
-      throw Exception(_formatBackendError(
-        prefix: 'List secure items failed',
-        statusCode: response.statusCode,
-        responseBody: response.body,
-      ));
-    }
-
-    final decoded = jsonDecode(response.body);
-    if (decoded is! Map<String, dynamic>) {
-      throw Exception('Invalid list secure items response format');
-    }
-
-    return decoded;
   }
 
   Future<Map<String, dynamic>> _listZkVaultItems({
@@ -4587,74 +4548,35 @@ class VaultAIClient {
   }) async {
     final itemRead = ZkPinFreeItemReadSession.instance;
     final sessionPinFreeRead = itemRead.activeForToken(authToken);
+    final mvk = zk_mvk_store.ZkActiveMvk.current();
     if (itemRead.wasOfferedForToken(authToken) &&
-        (!sessionPinFreeRead || zk_mvk_store.ZkActiveMvk.current() == null)) {
+        (!sessionPinFreeRead || mvk == null)) {
       throw StateError('Vault encryption key is unavailable');
     }
-    if (zk_mvk_store.ZkActiveMvk.current() != null) {
-      final mvk = zk_mvk_store.ZkActiveMvk.current();
-      final item = await _resolveSavedItem(
-        vaultName: vaultName,
-        pin: pin,
-        authToken: authToken,
-        service: service,
-        itemType: itemType,
-        itemId: itemId,
-      );
-      _requireSavedItemKey(mvk);
-      if (item?['storage_engine'] == 'ciphertext') return item!;
-      itemId = item?['id']?.toString() ?? itemId;
-      if (kEnableKeylessSavedItemRead || sessionPinFreeRead) {
-        final exactId = int.tryParse(itemId ?? '');
-        final reader = legacyZkItemReader;
-        if (exactId == null || exactId <= 0 || reader == null) {
-          throw StateError('Private saved-item reader is unavailable');
-        }
-        final detail = await reader(exactId);
-        _requireSavedItemKey(mvk);
-        if (detail['id'] != exactId ||
-            detail['item_type'] != item?['item_type'] ||
-            detail['service'] != item?['service']) {
-          throw const FormatException('Saved-item identity changed');
-        }
-        return detail;
-      }
-      // Older builds and the previous chat-confirmation path wrote to the
-      // legacy encrypted table. Fall through so those records stay usable;
-      // all new dashboard and chat-card writes remain client-encrypted.
-    }
-    final uri = Uri.parse('$baseUrl/get-secure-item');
-
-    final response = await _sessionHttp.post(
-      uri,
-      headers: _defaultHeaders(authToken: authToken, json: true),
-      body: jsonEncode({
-        'vault_name': '',
-        'service': service,
-        'item_type': itemType,
-        'pin': pin,
-        if (itemId != null) 'item_id': itemId,
-      }),
+    if (mvk == null) throw StateError('Vault encryption key is unavailable');
+    final item = await _resolveSavedItem(
+      vaultName: vaultName,
+      pin: pin,
+      authToken: authToken,
+      service: service,
+      itemType: itemType,
+      itemId: itemId,
     );
-
-    if (response.statusCode != 200) {
-      if (response.statusCode == 409) throw const SavedItemConflictException();
-      _throwIfAuthExpired(response.statusCode, response.body);
-      _throwIfDeviceNotTrusted(response.statusCode, response.body);
-      _throwIfLockOrFrozen(response.statusCode, response.body);
-      throw Exception(_formatBackendError(
-        prefix: 'Get secure item failed',
-        statusCode: response.statusCode,
-        responseBody: response.body,
-      ));
+    _requireSavedItemKey(mvk);
+    if (item?['storage_engine'] == 'ciphertext') return item!;
+    final exactId = int.tryParse(item?['id']?.toString() ?? itemId ?? '');
+    final reader = legacyZkItemReader;
+    if (exactId == null || exactId <= 0 || reader == null) {
+      throw StateError('Private saved-item reader is unavailable');
     }
-
-    final decoded = jsonDecode(response.body);
-    if (decoded is! Map<String, dynamic>) {
-      throw Exception('Invalid get secure item response format');
+    final detail = await reader(exactId);
+    _requireSavedItemKey(mvk);
+    if (detail['id'] != exactId ||
+        detail['item_type'] != item?['item_type'] ||
+        detail['service'] != item?['service']) {
+      throw const FormatException('Saved-item identity changed');
     }
-
-    return decoded;
+    return detail;
   }
 
   Future<Map<String, dynamic>?> _resolveSavedItem({
@@ -6162,8 +6084,8 @@ class VaultAIClient {
     // (i.e. this is a ZK/adopted vault), the item is written to
     // /vault/ciphertext/vault-items instead of /update-secure-item —
     // no readable item_type / service / payload leaves the client.
-    if (zk_mvk_store.ZkActiveMvk.current() != null) {
-      final mvk = zk_mvk_store.ZkActiveMvk.current();
+    final mvk = zk_mvk_store.ZkActiveMvk.current();
+    if (mvk != null) {
       int? existingItemId;
       final existing = await _resolveSavedItem(
         vaultName: vaultName,
@@ -6206,64 +6128,27 @@ class VaultAIClient {
         // the legacy route as a fallback from a ZK operation.
         throw StateError('Vault encryption key changed. Unlock and try again.');
       }
-      if (kEnableKeylessLegacySavedItemEdit &&
-          existing['storage_engine'] == 'legacy_compatibility') {
+      if (existing['storage_engine'] == 'legacy_compatibility') {
         final exactId = int.tryParse(itemId ?? '');
         final updater = legacyZkItemUpdater;
         if (exactId == null || exactId <= 0 || updater == null ||
             existing['service'] != oldService) {
           throw StateError('Private saved-item editor is unavailable');
         }
-        return updater(
+        final updated = await updater(
           itemId: exactId,
           itemType: itemType,
           oldService: oldService,
           newService: newService,
           fields: fields,
         );
+        _requireSavedItemKey(mvk);
+        return updated;
       }
       throw StateError(
           'Legacy saved-item editing is unavailable until migration.');
     }
-
-    final uri = Uri.parse('$baseUrl/update-secure-item');
-    final body = <String, dynamic>{
-      'vault_name': '',
-      'old_service': oldService,
-      'item_type': itemType,
-      'pin': pin,
-      if (itemId != null) 'item_id': itemId,
-      if (createOnly) 'create_only': true,
-    };
-    if (newService != null && newService.trim().isNotEmpty) {
-      body['new_service'] = newService.trim();
-    }
-    if (fields != null && fields.isNotEmpty) {
-      body['fields'] = fields;
-    }
-
-    final response = await _sessionHttp.post(
-      uri,
-      headers: _defaultHeaders(authToken: authToken, json: true),
-      body: jsonEncode(body),
-    );
-
-    if (response.statusCode != 200) {
-      throwIfSavedItemUpdateRequired(response.statusCode, response.body);
-      if (response.statusCode == 409) {
-        throw SavedItemConflictException(duplicate: createOnly);
-      }
-      _throwIfAuthExpired(response.statusCode, response.body);
-      _throwIfDeviceNotTrusted(response.statusCode, response.body);
-      _throwIfLockOrFrozen(response.statusCode, response.body);
-      throw Exception(_formatBackendError(
-        prefix: 'Could not update saved item',
-        statusCode: response.statusCode,
-        responseBody: response.body,
-      ));
-    }
-
-    return jsonDecode(response.body) as Map<String, dynamic>;
+    throw StateError('Vault encryption key is unavailable');
   }
 
   /// ZK ciphertext-first vault-item upsert helper. Called by
@@ -7167,8 +7052,8 @@ class VaultAIClient {
     required String authToken,
     String? itemId,
   }) async {
-    if (zk_mvk_store.ZkActiveMvk.current() != null) {
-      final mvk = zk_mvk_store.ZkActiveMvk.current();
+    final mvk = zk_mvk_store.ZkActiveMvk.current();
+    if (mvk != null) {
       final existing = await _resolveSavedItem(
         vaultName: vaultName,
         pin: pin,
@@ -7183,10 +7068,13 @@ class VaultAIClient {
         final uri = Uri.parse(
           '$baseUrl/vault/ciphertext/vault-items/$itemId',
         );
-        final response = await _sessionHttp.delete(
+        final response = await _sessionHttpWithGuard(
+          () => _requireSavedItemKey(mvk),
+        ).delete(
           uri,
           headers: _defaultHeaders(authToken: authToken),
         );
+        _requireSavedItemKey(mvk);
         if (response.statusCode != 200) {
           _throwIfAuthExpired(response.statusCode, response.body);
           _throwIfDeviceNotTrusted(response.statusCode, response.body);
@@ -7198,38 +7086,19 @@ class VaultAIClient {
         }
         return jsonDecode(response.body) as Map<String, dynamic>;
       }
-      // No ciphertext row matched. A ZK operation must not fall through to
-      // the legacy PIN-bearing delete endpoint.
-      throw StateError(
-          'Legacy saved-item deletion is unavailable until migration.');
+      final exactId = int.tryParse(itemId ?? '');
+      final deleter = legacyZkItemDeleter;
+      if (existing?['storage_engine'] == 'legacy_compatibility' &&
+          exactId != null && exactId > 0 && deleter != null &&
+          existing?['service'] == service &&
+          existing?['item_type'] == itemType) {
+        await deleter(itemId: exactId, itemType: itemType, service: service);
+        _requireSavedItemKey(mvk);
+        return <String, dynamic>{'status': 'deleted', 'item_id': exactId};
+      }
+      throw StateError('Private saved-item deletion is unavailable');
     }
-    final uri = Uri.parse('$baseUrl/delete-secure-item');
-
-    final response = await _sessionHttp.post(
-      uri,
-      headers: _defaultHeaders(authToken: authToken, json: true),
-      body: jsonEncode({
-        'vault_name': '',
-        'service': service,
-        'item_type': itemType,
-        'pin': pin,
-        if (itemId != null) 'item_id': itemId,
-      }),
-    );
-
-    if (response.statusCode != 200) {
-      if (response.statusCode == 409) throw const SavedItemConflictException();
-      _throwIfAuthExpired(response.statusCode, response.body);
-      _throwIfDeviceNotTrusted(response.statusCode, response.body);
-      _throwIfLockOrFrozen(response.statusCode, response.body);
-      throw Exception(_formatBackendError(
-        prefix: 'Could not delete saved item',
-        statusCode: response.statusCode,
-        responseBody: response.body,
-      ));
-    }
-
-    return jsonDecode(response.body) as Map<String, dynamic>;
+    throw StateError('Vault encryption key is unavailable');
   }
 
   Future<Map<String, dynamic>> deleteVaultFile({

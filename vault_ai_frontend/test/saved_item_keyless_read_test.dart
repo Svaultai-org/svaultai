@@ -101,7 +101,7 @@ void main() {
     ), throwsStateError);
     final raw = await client.listZkItemMetadataRaw(authToken: 'synthetic-session');
     expect(raw.single['is_legacy'], isTrue);
-  }, skip: !kEnableKeylessSavedItemRead);
+  });
 
   test('key loss during metadata response cannot trigger legacy mutation', () async {
     final paths = <String>[];
@@ -125,7 +125,7 @@ void main() {
       pin: 'synthetic-pin-marker', authToken: 'synthetic-session',
     ), throwsStateError);
     expect(paths, isNot(contains('/update-secure-item')));
-  }, skip: !kEnableKeylessSavedItemRead);
+  });
 
   test('missing metadata route fails closed without a PIN fallback', () async {
     final paths = <String>[];
@@ -148,7 +148,7 @@ void main() {
     );
     expect(paths, contains('/vault/items/metadata'));
     expect(paths, isNot(contains('/list-secure-items')));
-  }, skip: !kEnableKeylessSavedItemRead);
+  });
 
   test('ZK legacy edit/delete refuse raw PIN route and preserve data', () async {
     final paths = <String>[];
@@ -189,7 +189,7 @@ void main() {
     ), throwsStateError);
     expect(paths, isNot(contains('/update-secure-item')));
     expect(paths, isNot(contains('/delete-secure-item')));
-  }, skip: !kEnableKeylessSavedItemRead);
+  });
 
   test('legacy edit uses the local replacement adapter without sending a PIN',
       () async {
@@ -245,5 +245,83 @@ void main() {
     expect(paths, <String>[
       '/vault/ciphertext/vault-items', '/vault/items/metadata',
     ]);
-  }, skip: !kEnableKeylessLegacySavedItemEdit);
+  });
+
+  test('selected legacy delete uses the confirmed local proof adapter',
+      () async {
+    final paths = <String>[];
+    var deletions = 0;
+    final client = VaultAIClient(
+      baseUrl: 'https://synthetic.example',
+      httpClient: MockClient((request) async {
+        paths.add('${request.method} ${request.url.path}');
+        expect(request.body, isNot(contains('synthetic-pin-marker')));
+        if (request.url.path == '/vault/ciphertext/vault-items') {
+          return http.Response('[]', 200);
+        }
+        if (request.url.path == '/vault/items/metadata') {
+          return http.Response(jsonEncode(<String, dynamic>{
+            'records': <Map<String, dynamic>>[
+              <String, dynamic>{
+                'item_id': 42,
+                'item_type': 'login',
+                'service': 'Synthetic account',
+                'is_legacy': true,
+                'has_v2_payload': false,
+              },
+            ],
+            'has_more': false,
+            'next_after_item_id': 42,
+          }), 200);
+        }
+        fail('Unexpected route ${request.url.path}');
+      }),
+      legacyZkItemDeleter: ({required itemId, required itemType,
+          required service}) async {
+        deletions++;
+        expect(itemId, 42);
+        expect(itemType, 'login');
+        expect(service, 'Synthetic account');
+      },
+    );
+    final result = await client.deleteVaultSecureItem(
+      vaultName: '', service: 'Synthetic account', itemType: 'login',
+      itemId: '42', pin: 'synthetic-pin-marker',
+      authToken: 'synthetic-session',
+    );
+    expect(result, <String, dynamic>{'status': 'deleted', 'item_id': 42});
+    expect(deletions, 1);
+    expect(paths, <String>[
+      'GET /vault/ciphertext/vault-items', 'GET /vault/items/metadata',
+    ]);
+  });
+
+  test('missing local key blocks all legacy saved-item PIN requests', () async {
+    ZkActiveMvk.clear();
+    var requests = 0;
+    final client = VaultAIClient(
+      baseUrl: 'https://synthetic.example',
+      httpClient: MockClient((request) async {
+        requests++;
+        return http.Response('{}', 200);
+      }),
+    );
+    await expectLater(client.listVaultSecureItems(
+      vaultName: '', pin: 'synthetic-pin-marker',
+      authToken: 'synthetic-session',
+    ), throwsStateError);
+    await expectLater(client.getVaultSecureItem(
+      vaultName: '', service: 'Synthetic account', itemType: 'login',
+      pin: 'synthetic-pin-marker', authToken: 'synthetic-session',
+    ), throwsStateError);
+    await expectLater(client.updateVaultSecureItem(
+      vaultName: '', oldService: 'Synthetic account', itemType: 'login',
+      pin: 'synthetic-pin-marker', authToken: 'synthetic-session',
+    ), throwsStateError);
+    await expectLater(client.deleteVaultSecureItem(
+      vaultName: '', service: 'Synthetic account', itemType: 'login',
+      pin: 'synthetic-pin-marker', authToken: 'synthetic-session',
+    ), throwsStateError);
+    expect(requests, 0);
+  });
 }
