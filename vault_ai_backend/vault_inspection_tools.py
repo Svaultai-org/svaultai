@@ -11,6 +11,11 @@ from typing import Any, Optional
 
 
 logger = logging.getLogger(__name__)
+from vault_private_chat_diagnostics import (
+    PrivateChatDiagnosticFilter, private_diagnostic_print,
+)
+logger.addFilter(PrivateChatDiagnosticFilter())
+print = private_diagnostic_print
 
 
 MAX_TEXT_CHARS_RETURNED = 12_000

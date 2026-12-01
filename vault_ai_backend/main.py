@@ -192,6 +192,13 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 load_dotenv()
+from vault_private_chat_diagnostics import (
+    PrivateChatDiagnosticFilter, private_diagnostic_print,
+)
+logger.addFilter(PrivateChatDiagnosticFilter())
+# Existing print-based chat traces bypass logging. Apply the same production
+# privacy boundary while leaving non-chat startup diagnostics intact.
+print = private_diagnostic_print
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
 DATABASE_URL = os.getenv("DATABASE_URL")
 
