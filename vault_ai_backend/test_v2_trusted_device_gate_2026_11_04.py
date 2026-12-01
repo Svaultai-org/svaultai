@@ -55,7 +55,7 @@ def _request(device_id: str, path: str = "/vault/file-v2") -> Request:
         (credential_v2_routes, 8),
         (wallet_v2_routes, 4),
         (wallet_backup_v2_routes, 4),
-        (vault_metadata_migration_routes, 5),
+        (vault_metadata_migration_routes, 7),
     ],
 )
 def test_all_opaque_content_routes_require_trusted_device(module, expected_count):

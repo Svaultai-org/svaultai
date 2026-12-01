@@ -74,6 +74,118 @@ class MetadataMigrationClient {
     this.maxBatchesPerRun = 20,
   });
 
+  /// Revisit complete legacy files even after the old migration cursor says
+  /// uploaded_files is done. Later uploads can still have plaintext labels.
+  /// Only this unlocked device sees those labels and encrypts them under MVK.
+  Future<MigrationRunResult> repairFileLabelsOnce() async {
+    const labelColumns = <String, String>{
+      'file_name': 'file_name_ciphertext',
+      'saved_name': 'saved_name_ciphertext',
+      'content_type': 'content_type_ciphertext',
+      'detected_type': 'detected_type_ciphertext',
+      'detected_service': 'detected_service_ciphertext',
+      'asset_type': 'asset_type_ciphertext',
+    };
+    var batchesApplied = 0;
+    var rowsApplied = 0;
+    var rowsSkipped = 0;
+    try {
+      final key = await VaultKeyHierarchy(mvk).metadataKey();
+      for (var batchNumber = 0;
+          batchNumber < maxBatchesPerRun;
+          batchNumber++) {
+        final proof = await proofProvider();
+        if (proof.isEmpty) throw StateError('Private repair proof unavailable');
+        final next = await post(
+          '/vault/metadata-migration/files/repair-next',
+          {'zk_proof_token': proof},
+          bearerToken: sessionToken,
+        ).timeout(const Duration(seconds: 12));
+        final sourceRows = next['rows'];
+        if (sourceRows is! List) {
+          throw StateError('Invalid private file repair response');
+        }
+        if (sourceRows.isEmpty) {
+          return MigrationRunResult(
+            batchesApplied: batchesApplied,
+            rowsApplied: rowsApplied,
+            rowsSkipped: rowsSkipped,
+            completed: true,
+          );
+        }
+        final ciphertextRows = <Map<String, dynamic>>[];
+        for (final source in sourceRows) {
+          if (source is! Map ||
+              source['row_id'] is! String ||
+              source['row_version'] is! String ||
+              source['plaintext'] is! Map ||
+              source['existing_ciphertext'] is! Map) {
+            throw StateError('Invalid private file repair row');
+          }
+          final plaintext = source['plaintext'] as Map;
+          final existing = source['existing_ciphertext'] as Map;
+          final newCiphertext = <String, String>{};
+          final checkedExisting = <String, String>{};
+          for (final entry in plaintext.entries) {
+            final column = entry.key;
+            final value = entry.value;
+            final ciphertextColumn = labelColumns[column];
+            if (ciphertextColumn == null || value is! String) {
+              throw StateError('Unsupported private file metadata');
+            }
+            final existingValue = existing[ciphertextColumn];
+            if (existingValue != null) {
+              if (existingValue is! String ||
+                  utf8.decode(await aesGcmUnwrap(
+                    key, b64urlDecode(existingValue),
+                  )) != value) {
+                throw StateError('Private file metadata verification failed');
+              }
+              checkedExisting[ciphertextColumn] = existingValue;
+            } else {
+              final ciphertext = await aesGcmWrap(key, utf8.encode(value));
+              if (utf8.decode(await aesGcmUnwrap(key, ciphertext)) != value) {
+                throw StateError('Private file metadata verification failed');
+              }
+              newCiphertext[ciphertextColumn] = b64urlEncode(ciphertext);
+            }
+          }
+          if (newCiphertext.isEmpty && checkedExisting.isEmpty) {
+            throw StateError('Empty private file repair row');
+          }
+          ciphertextRows.add({
+            'row_id': source['row_id'],
+            'row_version': source['row_version'],
+            'ciphertext': newCiphertext,
+            'existing_ciphertext': checkedExisting,
+          });
+        }
+        final applied = await post(
+          '/vault/metadata-migration/files/repair-apply',
+          {'zk_proof_token': proof, 'rows': ciphertextRows},
+          bearerToken: sessionToken,
+        ).timeout(const Duration(seconds: 20));
+        batchesApplied++;
+        rowsApplied += (applied['applied'] as int?) ?? 0;
+        rowsSkipped += (applied['skipped'] as int?) ?? 0;
+      }
+      return MigrationRunResult(
+        batchesApplied: batchesApplied,
+        rowsApplied: rowsApplied,
+        rowsSkipped: rowsSkipped,
+        completed: false,
+      );
+    } catch (error) {
+      return MigrationRunResult(
+        batchesApplied: batchesApplied,
+        rowsApplied: rowsApplied,
+        rowsSkipped: rowsSkipped,
+        completed: false,
+        error: error,
+      );
+    }
+  }
+
   Future<MigrationRunResult> runOnce() async {
     final hierarchy = VaultKeyHierarchy(mvk);
     final metadataKey = await hierarchy.metadataKey();
@@ -308,6 +420,9 @@ Future<MigrationRunResult> runMetadataMigrationBestEffort({
       get: get,
       proofProvider: proofProvider,
     );
+    // Keep the older table migration available even if this newer repair
+    // endpoint is absent during a rolling server/client deployment.
+    await client.repairFileLabelsOnce();
     return await client.runOnce();
   } catch (err) {
     return MigrationRunResult(

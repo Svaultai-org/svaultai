@@ -78,6 +78,42 @@ def test_stolen_session_cannot_read_plaintext_without_opaque_proof():
     conn.close.assert_called_once()
 
 
+def test_file_repair_requires_fresh_proof_before_reading_labels():
+    conn = mock.MagicMock()
+    payload = migration.NextBatchRequest(zk_proof_token="invalid-proof")
+    with mock.patch.object(migration, "get_db", return_value=conn), mock.patch.object(
+        migration, "require_recent_zk_proof_on_cursor",
+        side_effect=HTTPException(status_code=401, detail="wrong proof"),
+    ):
+        with pytest.raises(HTTPException) as error:
+            migration.file_repair_next(payload, Response(), PRINCIPAL)
+    assert error.value.status_code == 401
+    conn.cursor.return_value.execute.assert_not_called()
+    conn.close.assert_called_once()
+
+
+def test_file_repair_requires_fresh_proof_before_writing_labels():
+    conn = mock.MagicMock()
+    payload = migration.FileRepairApplyRequest(
+        zk_proof_token="invalid-proof",
+        rows=[migration.FileRepairRow(
+            row_id="synthetic-file", row_version="42",
+            ciphertext={"file_name_ciphertext": ENVELOPE},
+            existing_ciphertext={},
+        )],
+    )
+    with mock.patch.object(migration, "get_db", return_value=conn), mock.patch.object(
+        migration, "consume_recent_zk_proof_on_cursor",
+        side_effect=HTTPException(status_code=401, detail="wrong proof"),
+    ):
+        with pytest.raises(HTTPException) as error:
+            migration.file_repair_apply(payload, PRINCIPAL)
+    assert error.value.status_code == 401
+    conn.cursor.return_value.execute.assert_not_called()
+    conn.rollback.assert_called_once()
+    conn.close.assert_called_once()
+
+
 def test_proof_read_requires_session_binding_and_live_slot():
     cursor = mock.MagicMock()
     with mock.patch.object(auth_zk_routes, "_recent_proof_belongs_to_session",

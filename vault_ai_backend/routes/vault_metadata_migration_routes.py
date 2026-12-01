@@ -191,6 +191,172 @@ class MemoryReadbackResponse(BaseModel):
     payload_ciphertext: str
 
 
+class FileRepairRow(BaseModel):
+    row_id: str = Field(..., min_length=1, max_length=256)
+    row_version: str = Field(..., min_length=1, max_length=32)
+    ciphertext: dict[str, str]
+    existing_ciphertext: dict[str, str]
+
+
+class FileRepairApplyRequest(BaseModel):
+    zk_proof_token: str = Field(..., min_length=1, max_length=128)
+    rows: list[FileRepairRow]
+
+
+def _file_repair_columns() -> tuple[tuple[str, str], ...]:
+    spec = _TABLES["uploaded_files"]
+    return tuple(zip(spec.plaintext_columns, spec.ciphertext_columns))
+
+
+@router.post("/vault/metadata-migration/files/repair-next")
+def file_repair_next(
+    payload: NextBatchRequest,
+    response: Response,
+    principal: SessionPrincipal = Depends(verify_trusted_device),
+    limit: int = BATCH_SIZE_DEFAULT,
+) -> dict[str, Any]:
+    """Revisit file labels created after the old one-time completion marker.
+
+    This exposes only this vault's own legacy labels to a trusted device with
+    a fresh OPAQUE proof. No file content is selected.
+    """
+    if limit < 1 or limit > BATCH_SIZE_MAX:
+        raise HTTPException(status_code=400, detail="invalid_repair_limit")
+    pairs = _file_repair_columns()
+    columns = ["u.id", "u.xmin::text AS row_version"]
+    columns.extend(col for pair in pairs for col in pair)
+    plaintext_filter = " OR ".join(f"u.{plain} IS NOT NULL" for plain, _ in pairs)
+    conn = get_db()
+    try:
+        cur = conn.cursor(cursor_factory=RealDictCursor)
+        require_recent_zk_proof_on_cursor(payload.zk_proof_token, principal, cur)
+        cur.execute(
+            f"""SELECT {', '.join(columns)} FROM uploaded_files u
+                 WHERE u.vault_id = %s::uuid AND u.upload_status = 'complete'
+                   AND ({plaintext_filter})
+                   AND NOT EXISTS (
+                       SELECT 1 FROM file_v2_records r
+                        WHERE r.file_id = u.id AND r.vault_id = u.vault_id::text
+                          AND r.verification_state = 'client_verified'
+                          AND r.lifecycle_state IN
+                              ('legacy_migration_retired', 'client_v2_ready')
+                   )
+                 ORDER BY u.created_at, u.id LIMIT %s""",
+            (principal["vault_id"], limit),
+        )
+        rows = cur.fetchall() or []
+        response.headers["Cache-Control"] = "no-store"
+        return {
+            "rows": [{
+                "row_id": row["id"],
+                "row_version": row["row_version"],
+                "plaintext": {
+                    plain: row[plain] for plain, _ in pairs
+                    if row[plain] is not None
+                },
+                "existing_ciphertext": {
+                    cipher: base64.urlsafe_b64encode(bytes(row[cipher]))
+                    .decode().rstrip("=")
+                    for plain, cipher in pairs
+                    if row[plain] is not None and row[cipher] is not None
+                },
+            } for row in rows],
+        }
+    finally:
+        conn.close()
+
+
+@router.post(
+    "/vault/metadata-migration/files/repair-apply",
+    response_model=ApplyBatchResponse,
+)
+def file_repair_apply(
+    payload: FileRepairApplyRequest,
+    principal: SessionPrincipal = Depends(verify_trusted_device),
+) -> ApplyBatchResponse:
+    """CAS encrypted labels into complete files without overwriting changes."""
+    if len(payload.rows) > BATCH_SIZE_MAX:
+        raise HTTPException(status_code=413, detail="repair_batch_too_large")
+    pairs = _file_repair_columns()
+    permitted = {cipher for _, cipher in pairs}
+    prepared = []
+    for row in payload.rows:
+        if set(row.ciphertext) & set(row.existing_ciphertext):
+            raise HTTPException(status_code=400, detail="duplicate_repair_column")
+        if (set(row.ciphertext) | set(row.existing_ciphertext)) - permitted:
+            raise HTTPException(status_code=400, detail="unknown_repair_column")
+        if not row.ciphertext and not row.existing_ciphertext:
+            raise HTTPException(status_code=400, detail="empty_repair_row")
+        decoded_new = {}
+        decoded_existing = {}
+        for source, target in (
+            (row.ciphertext, decoded_new),
+            (row.existing_ciphertext, decoded_existing),
+        ):
+            for column, encoded in source.items():
+                envelope = _b64url_decode(encoded, name=column)
+                if len(envelope) < 29 or envelope[0] != 1:
+                    raise HTTPException(status_code=400,
+                                        detail="invalid_ciphertext_envelope")
+                target[column] = envelope
+        prepared.append((row, decoded_new, decoded_existing))
+
+    applied = skipped = 0
+    conn = get_db()
+    try:
+        cur = conn.cursor()
+        consume_recent_zk_proof_on_cursor(payload.zk_proof_token, principal, cur)
+        for row, new, existing in sorted(prepared, key=lambda item: item[0].row_id):
+            # xmin is a row-version CAS: any write between read and apply
+            # changes it. Also require the exact old ciphertext bytes and
+            # the same source field shape before clearing any plaintext.
+            set_parts = [f"{cipher} = %s" for cipher in new]
+            set_parts.extend(f"{plain} = NULL" for plain, _ in pairs)
+            where_parts = ["u.id = %s", "u.vault_id = %s::uuid",
+                           "u.upload_status = 'complete'", "u.xmin::text = %s",
+                           "NOT EXISTS (SELECT 1 FROM file_v2_records r "
+                           "WHERE r.file_id = u.id AND "
+                           "r.vault_id = u.vault_id::text AND "
+                           "r.verification_state = 'client_verified' AND "
+                           "r.lifecycle_state IN "
+                           "('legacy_migration_retired', 'client_v2_ready'))"]
+            params: list[Any] = [*new.values(), row.row_id,
+                                 principal["vault_id"], row.row_version]
+            for plain, cipher in pairs:
+                if cipher in new:
+                    where_parts.extend((f"{plain} IS NOT NULL",
+                                        f"{cipher} IS NULL"))
+                elif cipher in existing:
+                    where_parts.extend((f"{plain} IS NOT NULL",
+                                        f"{cipher} = %s"))
+                    params.append(existing[cipher])
+                else:
+                    where_parts.append(f"{plain} IS NULL")
+            cur.execute(
+                "SELECT pg_advisory_xact_lock(hashtext(%s), hashtext(%s))",
+                (principal["vault_id"], row.row_id),
+            )
+            cur.execute(
+                f"UPDATE uploaded_files AS u SET {', '.join(set_parts)} "
+                f"WHERE {' AND '.join(where_parts)}",
+                params,
+            )
+            if cur.rowcount == 1:
+                # An unfinished V2 sidecar remains intact. Its source
+                # snapshot changes with these labels, so it cannot retire
+                # the legacy bytes without a fresh owner-device readback.
+                applied += 1
+            else:
+                skipped += 1
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+    return ApplyBatchResponse(applied=applied, skipped=skipped)
+
+
 @router.get("/vault/metadata-migration/memory-capabilities")
 def memory_migration_capabilities(
     principal: SessionPrincipal = Depends(verify_trusted_device),

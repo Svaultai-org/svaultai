@@ -12,8 +12,148 @@ import uuid
 import psycopg2
 import pytest
 
-from routes import auth_zk_routes, zk_metadata_inventory_routes
+from fastapi import Response
+
+from routes import (
+    auth_zk_routes, vault_metadata_migration_routes,
+    zk_metadata_inventory_routes,
+)
 from auth_local import PIN_FREE_FILE_LIST_OFFER
+
+
+@pytest.mark.skipif(
+    not os.getenv("TEST_DATABASE_URL"), reason="disposable PostgreSQL required",
+)
+def test_late_file_label_repair_is_owner_scoped_and_compare_and_swap(monkeypatch):
+    conn = psycopg2.connect(os.environ["TEST_DATABASE_URL"])
+    vault_id = str(uuid.uuid4())
+    other_id = str(uuid.uuid4())
+    envelope = b"\x01" + b"x" * 28
+    try:
+        with conn.cursor() as cur:
+            cur.execute("""
+                CREATE TEMP TABLE uploaded_files (
+                    id text PRIMARY KEY, vault_id uuid NOT NULL,
+                    upload_status text, created_at timestamptz DEFAULT now(),
+                    file_name text, saved_name text, content_type text,
+                    detected_type text, detected_service text, asset_type text,
+                    file_name_ciphertext bytea, saved_name_ciphertext bytea,
+                    content_type_ciphertext bytea, detected_type_ciphertext bytea,
+                    detected_service_ciphertext bytea, asset_type_ciphertext bytea,
+                    relative_path text
+                )
+            """)
+            cur.execute("""
+                CREATE TEMP TABLE file_v2_records (
+                    file_id text, vault_id text, lifecycle_state text,
+                    verification_state text, migrating_legacy boolean,
+                    saved_name_override_ciphertext bytea
+                )
+            """)
+            cur.execute("""
+                INSERT INTO uploaded_files
+                    (id, vault_id, upload_status, file_name, saved_name,
+                     saved_name_ciphertext)
+                VALUES ('owner-file', %s::uuid, 'complete', 'old name',
+                        'saved name', %s),
+                       ('other-file', %s::uuid, 'complete', 'other name',
+                        NULL, NULL)
+            """, (vault_id, envelope, other_id))
+            cur.execute("""
+                INSERT INTO file_v2_records
+                    (file_id, vault_id, lifecycle_state, verification_state,
+                     migrating_legacy)
+                VALUES ('owner-file', %s, 'file_v2_written',
+                        'not_verified', true)
+            """, (vault_id,))
+        conn.commit()
+
+        class _NonClosing:
+            def cursor(self, **kwargs):
+                return conn.cursor(**kwargs)
+
+            def commit(self):
+                return conn.commit()
+
+            def rollback(self):
+                return conn.rollback()
+
+            def close(self):
+                pass
+
+        monkeypatch.setattr(vault_metadata_migration_routes, "get_db",
+                            lambda: _NonClosing())
+        monkeypatch.setattr(
+            vault_metadata_migration_routes,
+            "require_recent_zk_proof_on_cursor", lambda *_: None,
+        )
+        monkeypatch.setattr(
+            vault_metadata_migration_routes,
+            "consume_recent_zk_proof_on_cursor", lambda *_: None,
+        )
+        principal = {"vault_id": vault_id}
+        response = Response()
+        next_payload = vault_metadata_migration_routes.NextBatchRequest(
+            zk_proof_token="synthetic-proof",
+        )
+        batch = vault_metadata_migration_routes.file_repair_next(
+            next_payload, response, principal,
+        )
+        assert response.headers["Cache-Control"] == "no-store"
+        assert len(batch["rows"]) == 1
+        row = batch["rows"][0]
+        assert row["row_id"] == "owner-file"
+        assert row["plaintext"] == {
+            "file_name": "old name", "saved_name": "saved name",
+        }
+
+        apply_row = vault_metadata_migration_routes.FileRepairRow(
+            row_id=row["row_id"], row_version=row["row_version"],
+            ciphertext={"file_name_ciphertext":
+                        vault_metadata_migration_routes.base64.urlsafe_b64encode(
+                            envelope).decode().rstrip("=")},
+            existing_ciphertext=row["existing_ciphertext"],
+        )
+        apply_payload = vault_metadata_migration_routes.FileRepairApplyRequest(
+            zk_proof_token="synthetic-proof", rows=[apply_row],
+        )
+        # Same field shape, different row version: old generic migration
+        # could erase the newer value, while this route must skip it.
+        with conn.cursor() as cur:
+            cur.execute("UPDATE uploaded_files SET file_name='new name' "
+                        "WHERE id='owner-file'")
+        conn.commit()
+        stale = vault_metadata_migration_routes.file_repair_apply(
+            apply_payload, principal,
+        )
+        assert (stale.applied, stale.skipped) == (0, 1)
+        with conn.cursor() as cur:
+            cur.execute("SELECT file_name, file_name_ciphertext FROM "
+                        "uploaded_files WHERE id='owner-file'")
+            assert cur.fetchone() == ("new name", None)
+
+        current = vault_metadata_migration_routes.file_repair_next(
+            next_payload, Response(), principal,
+        )["rows"][0]
+        apply_payload.rows[0].row_version = current["row_version"]
+        applied = vault_metadata_migration_routes.file_repair_apply(
+            apply_payload, principal,
+        )
+        assert (applied.applied, applied.skipped) == (1, 0)
+        with conn.cursor() as cur:
+            cur.execute("SELECT file_name, saved_name, file_name_ciphertext, "
+                        "saved_name_ciphertext FROM uploaded_files "
+                        "WHERE id='owner-file'")
+            assert cur.fetchone() == (None, None, envelope, envelope)
+            cur.execute("SELECT file_name FROM uploaded_files "
+                        "WHERE id='other-file'")
+            assert cur.fetchone()[0] == "other name"
+            cur.execute("SELECT lifecycle_state, verification_state "
+                        "FROM file_v2_records WHERE file_id='owner-file'")
+            assert cur.fetchone() == ("file_v2_written", "not_verified")
+        assert auth_zk_routes._pin_free_legacy_file_list_ready(conn, vault_id)
+    finally:
+        conn.close()
 
 
 @pytest.mark.skipif(
