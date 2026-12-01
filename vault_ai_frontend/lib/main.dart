@@ -1305,6 +1305,9 @@ const bool kZkPrivateOnlyClientReady = kEnableZkPrivateChat &&
     kRequirePinFreeFileRoutes &&
     kEnableKeylessSavedItemRead &&
     kEnableKeylessSavedItemWrite &&
+    kEnableKeylessLegacySavedItemEdit &&
+    kEnableKeylessLegacySavedItemRename &&
+    kEnableKeylessLegacySavedItemDelete &&
     kEnableZkBeneficiaryProof &&
     kEnableZkBeneficiaryV2Pairing &&
     kEnableZkLegacyFileRename &&
@@ -1438,7 +1441,7 @@ Future<void> main() async {
   if (kPrivateOnlyUnlockEnabled && !kZkPrivateOnlyClientReady) {
     throw StateError(
       'Private-only unlock requires private chat, V2 file read/upload, '
-      'keyless saved-item read/write, and PIN-free action routes '
+      'keyless saved-item read/write/edit/delete, and PIN-free action routes '
       'in the same build.',
     );
   }
