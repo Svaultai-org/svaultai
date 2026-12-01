@@ -23324,6 +23324,12 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
       if (!currentAccess()) return;
       final local = turn.local;
       final selected = local.selection;
+      final searchingSavedRecordingText =
+          zk_private_chat.ZkLocalChatRouter.searchesSavedRecordingText(text);
+      final incompleteRecordingNote =
+          searchingSavedRecordingText && turn.indexIncomplete
+          ? '\n\nThis search is incomplete. Only recordings with saved text were matched; some vault records could not be checked.'
+          : '';
       _Msg answer;
       switch (local.disposition) {
         case zk_private_chat.ZkLocalChatDisposition.general:
@@ -23373,7 +23379,7 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
                         : 'From “${selected.title}”:\n$passage';
             answer = kZkChatFileCardsEnabled
                 ? _Msg(
-                    'assistant', reply,
+                    'assistant', '$reply$incompleteRecordingNote',
                     kind: ChatMessage.kVaultFile,
                     fileId: selected.id,
                     fileName: selected.title,
@@ -23382,7 +23388,7 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
                         ? const {'pin_free_chat_file': true}
                         : const {'zk_private_chat_v2': true},
                   )
-                : _Msg('assistant', reply);
+                : _Msg('assistant', '$reply$incompleteRecordingNote');
           } else if (selected.kind == zk_private_chat.ZkLocalChatKind.file &&
               kZkChatFileCardsEnabled) {
             answer = _Msg(
@@ -23410,7 +23416,7 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
               .join(', ');
           answer = _Msg(
             'assistant',
-            'I found several matches: $names. Please describe the one you want.',
+            '${searchingSavedRecordingText ? 'I found saved text matching that phrase in several recordings' : 'I found several matches'}: $names. Please describe the one you want.$incompleteRecordingNote',
           );
         case zk_private_chat.ZkLocalChatDisposition.related:
           if (selected == null) {
@@ -23444,8 +23450,10 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
         case zk_private_chat.ZkLocalChatDisposition.notFound:
           answer = _Msg(
             'assistant',
-            'I could not find a match in the searchable encrypted records.'
-                '${turn.indexIncomplete ? ' Some records could not be searched.' : ''}',
+            (searchingSavedRecordingText
+                    ? 'I could not find that phrase in the saved text available for recordings.'
+                    : 'I could not find a match in the searchable encrypted records.')
+                + '${turn.indexIncomplete ? ' Some records could not be searched.' : ''}',
           );
         case zk_private_chat.ZkLocalChatDisposition.unsupportedAction:
           answer = _Msg(

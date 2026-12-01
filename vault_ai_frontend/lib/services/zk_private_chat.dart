@@ -185,6 +185,14 @@ class ZkLocalChatRouter {
     r'(?:the\s+)?(?:recording|audio|voice\s+memo)[?.!]*$',
     caseSensitive: false,
   );
+  static final RegExp _findRecordingWithSavedText = RegExp(
+    r'^(?:please\s+)?(?:find|show|locate|search\s+for)\s+(?:me\s+)?'
+    r'(?:(?:my|the|a)\s+)?'
+    r'(?:audio\s+recording|voice\s+recording|recording|audio|voice\s+memo)\s+'
+    r'(?:(?:where|in\s+which)\s+i\s+(?:said|say)|of\s+me\s+saying|saying)\s+'
+    r'(.{1,120}?)[?.!]*$',
+    caseSensitive: false,
+  );
   static final RegExp _askAboutSelectedText = RegExp(
     r'^what\s+does\s+(?:it|that|this)\s+say\s+about\s+'
     r'(.{1,120}?)[?.!]*$',
@@ -214,6 +222,11 @@ class ZkLocalChatRouter {
       _askAboutSelectedText.hasMatch(prompt.trim()) ||
       _relatedCue.hasMatch(prompt) ||
       _ordinalFollowUp.hasMatch(prompt);
+
+  /// A spoken-content request needs saved, client-decrypted audio text. A
+  /// matching filename or user description is not evidence of spoken words.
+  static bool searchesSavedRecordingText(String prompt) =>
+      _findRecordingWithSavedText.hasMatch(prompt.trim());
   static const Set<String> _stop = {
     'a',
     'an',
@@ -390,6 +403,42 @@ class ZkLocalChatRouter {
         ZkLocalChatDisposition.found,
         matches: [previous],
         selection: previous,
+      );
+    }
+    final spokenSearch = _findRecordingWithSavedText.firstMatch(query);
+    if (spokenSearch != null) {
+      final phrase = spokenSearch.group(1)!.trim();
+      final matching = files
+          .where((file) {
+            if (file.kind != ZkLocalChatKind.file ||
+                file.mediaKind != ZkLocalMediaKind.audio ||
+                file.requiresLegacyProof ||
+                file.readableText == null) {
+              return false;
+            }
+            return localFileTextMatchExcerpt(
+                  file,
+                  phrase,
+                  contextCharacters: 0,
+                ) !=
+                null;
+          })
+          .toList(growable: false);
+      if (matching.isEmpty) {
+        return ZkLocalChatResult(
+          ZkLocalChatDisposition.notFound,
+          action: ZkLocalChatAction.findText,
+          textQuery: phrase,
+        );
+      }
+      return ZkLocalChatResult(
+        matching.length == 1
+            ? ZkLocalChatDisposition.found
+            : ZkLocalChatDisposition.ambiguous,
+        matches: matching,
+        selection: matching.length == 1 ? matching.single : null,
+        action: ZkLocalChatAction.findText,
+        textQuery: phrase,
       );
     }
     final hasMy = _myCue.hasMatch(query);

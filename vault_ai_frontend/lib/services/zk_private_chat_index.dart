@@ -256,6 +256,9 @@ class ZkPrivateChatIndexLoader {
     var contentIndexedFiles = 0;
     final searchPixels = visualQuery != null &&
         ZkVisualColorQuery.tryParse(visualQuery!) != null;
+    final searchSavedAudioText =
+        visualQuery != null &&
+        ZkLocalChatRouter.searchesSavedRecordingText(visualQuery!);
     var visualFiles = 0;
     var visualBytes = 0;
     await for (final row in fileRows()) {
@@ -312,6 +315,15 @@ class ZkPrivateChatIndexLoader {
           } else {
             incomplete = true;
           }
+        }
+        // A speech-content question cannot be answered from the recording's
+        // name or description. Report this scan as partial when its saved
+        // text is missing, even though metadata can still be displayed.
+        if (searchSavedAudioText &&
+            mediaKindFor(manifest.contentType, manifest.displayName) ==
+                ZkLocalMediaKind.audio &&
+            !fullTextRead) {
+          incomplete = true;
         }
         final description = manifest.userDescription ?? '';
         if (fullTextRead || description.isNotEmpty) contentIndexedFiles++;
@@ -384,6 +396,12 @@ class ZkPrivateChatIndexLoader {
         }
         if (knownIds.add(file.id)) {
           files.add(file);
+          if (searchSavedAudioText &&
+              file.mediaKind == ZkLocalMediaKind.audio) {
+            // Proof-readable older metadata has no verified V2 saved-text
+            // source, even if its filename resembles the requested phrase.
+            incomplete = true;
+          }
           if (searchPixels && file.mediaKind == ZkLocalMediaKind.photo) {
             // Proof-readable legacy metadata does not provide a verified V2
             // byte path for the bounded pixel scanner.

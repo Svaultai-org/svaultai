@@ -228,6 +228,91 @@ void main() {
     expect(missing.mayOfferProviderEvidence, isFalse);
   });
 
+  test('spoken-content lookup uses saved V2 audio text, not metadata', () {
+    const matched = ZkLocalChatRecord(
+      kind: ZkLocalChatKind.file,
+      id: 'v2-audio-match',
+      title: 'untitled.m4a',
+      mediaKind: ZkLocalMediaKind.audio,
+      readableText: 'At noon I said the vault is ready.',
+    );
+    const metadataOnly = ZkLocalChatRecord(
+      kind: ZkLocalChatKind.file,
+      id: 'v2-audio-metadata',
+      title: 'vault is ready.m4a',
+      searchText: 'vault is ready',
+      mediaKind: ZkLocalMediaKind.audio,
+    );
+    const legacy = ZkLocalChatRecord(
+      kind: ZkLocalChatKind.file,
+      id: 'legacy-audio',
+      title: 'legacy.m4a',
+      mediaKind: ZkLocalMediaKind.audio,
+      readableText: 'vault is ready',
+      requiresLegacyProof: true,
+    );
+    const video = ZkLocalChatRecord(
+      kind: ZkLocalChatKind.file,
+      id: 'video',
+      title: 'beach.mp4',
+      mediaKind: ZkLocalMediaKind.video,
+      readableText: 'vault is ready',
+    );
+    for (final prompt in [
+      'find my recording where I said vault is ready',
+      'find me a recording of me saying vault is ready',
+      'Find the audio recording of me saying vault is ready',
+    ]) {
+      expect(ZkLocalChatRouter.searchesSavedRecordingText(prompt), isTrue);
+      final result = ZkLocalChatRouter.resolve(
+        prompt: prompt,
+        savedItems: const [],
+        files: const [metadataOnly, legacy, video, matched],
+      );
+      expect(result.selection?.id, matched.id, reason: prompt);
+      expect(result.textQuery, 'vault is ready');
+      expect(result.action, ZkLocalChatAction.findText);
+      expect(result.maySendToGeneralAi, isFalse);
+      expect(result.mayOfferProviderEvidence, isFalse);
+    }
+  });
+
+  test('spoken-content miss and multiple matches stay private', () {
+    const first = ZkLocalChatRecord(
+      kind: ZkLocalChatKind.file,
+      id: 'first-audio',
+      title: 'first.m4a',
+      mediaKind: ZkLocalMediaKind.audio,
+      readableText: 'The launch is complete.',
+    );
+    const second = ZkLocalChatRecord(
+      kind: ZkLocalChatKind.file,
+      id: 'second-audio',
+      title: 'second.m4a',
+      mediaKind: ZkLocalMediaKind.audio,
+      readableText: 'I said the launch is complete yesterday.',
+    );
+    final several = ZkLocalChatRouter.resolve(
+      prompt: 'find my recording where I said launch is complete',
+      savedItems: const [],
+      files: const [first, second],
+    );
+    expect(several.disposition, ZkLocalChatDisposition.ambiguous);
+    expect(several.matches.map((file) => file.id), [
+      'first-audio',
+      'second-audio',
+    ]);
+    expect(several.mayOfferProviderEvidence, isFalse);
+    final missed = ZkLocalChatRouter.resolve(
+      prompt: 'find my recording where I said private phrase',
+      savedItems: const [],
+      files: const [first, second],
+    );
+    expect(missed.disposition, ZkLocalChatDisposition.notFound);
+    expect(missed.maySendToGeneralAi, isFalse);
+    expect(missed.mayOfferProviderEvidence, isFalse);
+  });
+
   test('private miss does not fall through to general AI', () {
     final result = ZkLocalChatRouter.resolve(
       prompt: 'Where is my passport?',

@@ -361,6 +361,61 @@ void main() {
     expect(generalCalls, 0);
   });
 
+  test(
+    'spoken-content lookup rebuilds audio index and binds follow-up to ID',
+    () async {
+      var current = const <ZkLocalChatRecord>[
+        ZkLocalChatRecord(
+          kind: ZkLocalChatKind.file,
+          id: 'voice-1',
+          title: 'first-name.m4a',
+          mediaKind: ZkLocalMediaKind.audio,
+          readableText: 'Launch complete at noon.',
+        ),
+      ];
+      var indexLoads = 0;
+      var generalCalls = 0;
+      final flow = ZkPrivateChatFlow(
+        accessIsCurrent: () => true,
+        loadIndex: () async {
+          indexLoads++;
+          return ZkPrivateChatIndex(
+            savedItems: const [],
+            files: current,
+            incomplete: false,
+          );
+        },
+        sendGeneral: (_, __) async {
+          generalCalls++;
+          return 'unexpected network reply';
+        },
+      );
+      final found = await flow.run(
+        'find my recording where I said launch complete',
+      );
+      expect(found.local.selection?.id, 'voice-1');
+      expect(found.local.action, ZkLocalChatAction.findText);
+      expect(found.local.mayOfferProviderEvidence, isFalse);
+      current = const [
+        ZkLocalChatRecord(
+          kind: ZkLocalChatKind.file,
+          id: 'voice-1',
+          title: 'renamed.m4a',
+          mediaKind: ZkLocalMediaKind.audio,
+          readableText: 'Launch complete at noon.',
+        ),
+      ];
+      final shown = await flow.run('play it');
+      expect(shown.local.selection?.title, 'renamed.m4a');
+      current = const [];
+      final removed = await flow.run('play it');
+      expect(removed.local.disposition, ZkLocalChatDisposition.notFound);
+      expect(removed.local.selection, isNull);
+      expect(indexLoads, 3);
+      expect(generalCalls, 0);
+    },
+  );
+
   test('ordinal follow-up refreshes proof mode for each listed choice',
       () async {
     var generalCalls = 0;

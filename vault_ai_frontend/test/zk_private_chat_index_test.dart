@@ -182,7 +182,7 @@ void main() {
     expect(video.selection?.id, 'video-1');
 
     final audio = ZkLocalChatRouter.resolve(
-      prompt: 'Find the audio recording of me saying hello',
+      prompt: 'Find the audio recording named hello',
       savedItems: index.savedItems,
       files: index.files,
     );
@@ -290,6 +290,81 @@ void main() {
         'launch complete at noon');
     expect(transcript.mayOfferProviderEvidence, isFalse);
   });
+
+  test(
+    'speech lookup marks audio without saved V2 text as incomplete',
+    () async {
+      final manifests = <String, Map<String, dynamic>>{
+        'audio-with-text': await _fileManifest(
+          id: 'audio-with-text',
+          name: 'untitled.m4a',
+          mime: 'audio/mp4',
+          size: 0,
+          extractedText: 'launch complete at noon',
+        ),
+        'audio-without-text': await _fileManifest(
+          id: 'audio-without-text',
+          name: 'launch complete.m4a',
+          mime: 'audio/mp4',
+          size: 0,
+          userDescription: 'launch complete',
+        ),
+      };
+      final requested = <String>[];
+      final index = await ZkPrivateChatIndexLoader(
+        mvk: _mvk,
+        includeSavedItems: false,
+        visualQuery: 'find my recording where I said launch complete',
+        accessIsCurrent: () => true,
+        loadAdditionalFiles: () async => const [
+          ZkLocalChatRecord(
+            kind: ZkLocalChatKind.file,
+            id: 'older-audio',
+            title: 'launch complete older.m4a',
+            mediaKind: ZkLocalMediaKind.audio,
+            requiresLegacyProof: true,
+          ),
+        ],
+        get: (path) async {
+          requested.add(path);
+          if (path == '/vault/file-v2') {
+            return {
+              'files': [
+                for (final id in manifests.keys)
+                  {
+                    'file_id': id,
+                    'verification_state': 'client_verified',
+                    'lifecycle_state': 'legacy_migration_retired',
+                  },
+              ],
+            };
+          }
+          if (path.endsWith('/manifest')) {
+            return manifests[path.split('/')[3]];
+          }
+          fail('Unexpected private GET: $path');
+        },
+      ).load();
+      expect(index.incomplete, isTrue);
+      expect(index.files, hasLength(3));
+      expect(
+        index.files
+            .singleWhere((file) => file.id == 'audio-without-text')
+            .readableText,
+        isNull,
+      );
+      final result = ZkLocalChatRouter.resolve(
+        prompt: 'find my recording where I said launch complete',
+        savedItems: index.savedItems,
+        files: index.files,
+      );
+      expect(result.selection?.id, 'audio-with-text');
+      expect(result.mayOfferProviderEvidence, isFalse);
+      expect(requested.every((path) => !path.contains('/chunk/')), isTrue);
+      expect(requested.join(' '), isNot(contains('launch complete')));
+      expect(requested.join(' '), isNot(contains('older-audio')));
+    },
+  );
 
   test('user-written private file description is searchable on device',
       () async {
