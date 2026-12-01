@@ -10,6 +10,12 @@ void main() {
     expect(app.kPrivateWalletFeatureParityReady, expectReady);
   });
 
+  test('backup source cannot retire before the V2 reader has a UI', () {
+    expect(app.kWalletBackupV2UiReaderWired, isFalse);
+    expect(app.kEnableSensitiveWalletBackupItemRetire, isFalse);
+    expect(app.kPrivateWalletFeatureParityReady, isFalse);
+  });
+
   test('strict PIN-free release refuses incomplete wallet access', () async {
     expect(app.kZkPrivateOnlyClientReady, isTrue);
     expect(app.kPrivateWalletFeatureParityReady, isFalse);

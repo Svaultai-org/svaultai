@@ -1432,13 +1432,18 @@ const bool kEnableWalletBackupV2Read = bool.fromEnvironment(
   'VAULTAI_ENABLE_WALLET_BACKUP_V2_READ',
   defaultValue: false,
 );
+// The authenticated V2 reader exists, but no user-facing wallet-backup
+// reveal flow calls it yet. A build flag alone must not claim that an owner
+// can recover a retired seed phrase, private key, or recovery phrase.
+const bool kWalletBackupV2UiReaderWired = false;
 // Generic saved-item retirement also reaches old seed phrases and keys.
 // Keep that conversion separately off until the dedicated V2 backup copy and
 // its reader have been reviewed for a full owner cutover.
 const bool kEnableSensitiveWalletBackupItemRetire = bool.fromEnvironment(
   'VAULTAI_ENABLE_SENSITIVE_WALLET_BACKUP_ITEM_RETIRE',
   defaultValue: false,
-) && kEnableWalletBackupV2Preparation && kEnableWalletBackupV2Read;
+) && kEnableWalletBackupV2Preparation && kEnableWalletBackupV2Read &&
+    kWalletBackupV2UiReaderWired;
 
 // A strict build must never fall back to a PIN-derived wallet callback. Keep
 // this gate tied to the actual wallet and backup capabilities rather than a
@@ -1452,6 +1457,7 @@ const bool kPrivateWalletFeatureParityReady =
     kEnableWalletV2UiRetirement &&
     kEnableWalletBackupV2Preparation &&
     kEnableWalletBackupV2Read &&
+    kWalletBackupV2UiReaderWired &&
     kEnableSensitiveWalletBackupItemRetire &&
     kEnablePrivateLegacyStageOnDemand &&
     kEnableLegacyStageRecovery &&
