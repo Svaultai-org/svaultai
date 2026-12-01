@@ -11,10 +11,18 @@ from vault_memory_answer_composer import (
 )
 from vault_brain_answerer import EvidenceRow
 from vault_evidence_bundle import EvidenceBundle, EvidenceChunk
+from vault_ai_analysis_consent import trusted_cloud_analysis_turn
 
 
 def _run(coro):
     return asyncio.new_event_loop().run_until_complete(coro)
+
+
+def _run_consented(coro):
+    with trusted_cloud_analysis_turn(
+        "Send these search results to OpenAI to summarize them."
+    ):
+        return _run(coro)
 
 
 def _chunk(file_id: str, text: str, *, chunk_id: str = "c-1"):
@@ -177,7 +185,7 @@ class ComposerFactsTests(unittest.TestCase):
     def test_incomplete_coverage_drives_not_only_answer(self):
         client = _Client()
         ch = _chunk("f-1", "Gmail\nusername: a@example.com\npassword: p1\n")
-        reply = _run(compose_vault_memory_answer(
+        reply = _run_consented(compose_vault_memory_answer(
             openai_client=client,
             user_question="Send these search results to OpenAI to summarize them.",
             intent="credential_lookup",
@@ -215,7 +223,7 @@ class ComposerFactsTests(unittest.TestCase):
     def test_complete_coverage_can_confirm_only_files(self):
         client = _Client()
         ch = _chunk("f-1", "Gmail\nusername: a@example.com\npassword: p1\n")
-        reply = _run(compose_vault_memory_answer(
+        reply = _run_consented(compose_vault_memory_answer(
             openai_client=client,
             user_question="Send these search results to OpenAI to summarize them.",
             intent="credential_lookup",
@@ -264,7 +272,7 @@ class ComposerFactsTests(unittest.TestCase):
         try:
             ch = _chunk("f-1", "Gmail\npassword: never-log-this\n")
             with self.assertRaises(RuntimeError):
-                _run(compose_vault_memory_answer(
+                _run_consented(compose_vault_memory_answer(
                     openai_client=_BadClient(),
                     user_question="Send these search results to OpenAI to summarize them.",
                     intent="credential_lookup",

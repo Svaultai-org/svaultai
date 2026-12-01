@@ -188,9 +188,9 @@ async def compose_file_read_answer(
 
     from vault_ai_analysis_consent import (
         cloud_analysis_instruction,
-        cloud_analysis_consent_target,
+        trusted_cloud_analysis_consented,
     )
-    if cloud_analysis_consent_target(user_question) != "file":
+    if not trusted_cloud_analysis_consented("file"):
         # Keep the search/read action useful without forwarding any private
         # evidence to a provider. The already-unlocked client receives the
         # result through the normal encrypted chat response.

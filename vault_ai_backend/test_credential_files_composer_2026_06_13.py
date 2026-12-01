@@ -312,19 +312,23 @@ class TestComposerRoundTrip(unittest.TestCase):
                 record_count=7,
                 safe_service_names=["AOL"],
             )
-            text = asyncio.run(compose_credential_files_answer(
-                user_question="Send these search results to OpenAI to summarize them.",
-                vault_id="v",
-                verified_matches=[row],
-                scanned_count=194,
-                not_scanned_count=215,
-                is_partial=True,
-                coverage_extra={
-                    "total": 425, "scanned": 194, "pending": 215,
-                    "unsupported": 40, "failed": 37,
-                },
-                authorized_unlocked=True,
-            ))
+            from vault_ai_analysis_consent import trusted_cloud_analysis_turn
+            with trusted_cloud_analysis_turn(
+                "Send these search results to OpenAI to summarize them."
+            ):
+                text = asyncio.run(compose_credential_files_answer(
+                    user_question="Send these search results to OpenAI to summarize them.",
+                    vault_id="v",
+                    verified_matches=[row],
+                    scanned_count=194,
+                    not_scanned_count=215,
+                    is_partial=True,
+                    coverage_extra={
+                        "total": 425, "scanned": 194, "pending": 215,
+                        "unsupported": 40, "failed": 37,
+                    },
+                    authorized_unlocked=True,
+                ))
 
                                                             
         self.assertIn("messages", captured)

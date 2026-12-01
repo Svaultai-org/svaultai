@@ -344,9 +344,9 @@ async def compose_vault_memory_answer(
     )
     from vault_ai_analysis_consent import (
         cloud_analysis_instruction,
-        cloud_analysis_consent_target,
+        trusted_cloud_analysis_consented,
     )
-    if cloud_analysis_consent_target(user_question) != "search":
+    if not trusted_cloud_analysis_consented("search"):
         names = [
             str(row.get("file_name") or "")
             for row in facts["matching_files"][:8]

@@ -9747,9 +9747,12 @@ async def ai_stream(
 
                                                                         
             _envelope_shipped = False
-            if should_keep_tool_result_local(
-                tool_name, original_user_message,
-            ):
+            from vault_ai_analysis_consent import trusted_cloud_analysis_turn
+            with trusted_cloud_analysis_turn(original_user_message):
+                _keep_tool_result_local = should_keep_tool_result_local(
+                    tool_name, original_user_message,
+                )
+            if _keep_tool_result_local:
                 # The reply is encrypted by the SSE wrapper for the unlocked
                 # client. Without this turn's own explicit consent, keep all
                 # decrypted tool results out of the provider followup.
@@ -19230,16 +19233,18 @@ async def chat_endpoint(
                     from vault_credential_files_composer import (
                         compose_credential_files_answer,
                     )
-                    composer_message = await compose_credential_files_answer(
-                        user_question=decrypted_message or "",
-                        vault_id=vault_id,
-                        verified_matches=matches,
-                        scanned_count=scanned,
-                        not_scanned_count=not_scanned,
-                        is_partial=is_partial,
-                        coverage_extra=coverage,
-                        authorized_unlocked=True,
-                    )
+                    from vault_ai_analysis_consent import trusted_cloud_analysis_turn
+                    with trusted_cloud_analysis_turn(decrypted_message or ""):
+                        composer_message = await compose_credential_files_answer(
+                            user_question=decrypted_message or "",
+                            vault_id=vault_id,
+                            verified_matches=matches,
+                            scanned_count=scanned,
+                            not_scanned_count=not_scanned,
+                            is_partial=is_partial,
+                            coverage_extra=coverage,
+                            authorized_unlocked=True,
+                        )
                     composer_used = bool(composer_message)
                 except Exception:
                     logger.exception(
@@ -19507,21 +19512,23 @@ async def chat_endpoint(
                     from vault_file_read_composer import (
                         compose_file_read_answer,
                     )
-                    composer_reply = await compose_file_read_answer(
-                        user_question=decrypted_message or "",
-                        vault_id=vault_id,
-                        file_id=file_id,
-                        file_name=pretty_name,
-                        extracted_text=extracted_text,
-                        saved_name=row.get("saved_name"),
-                        relative_path=row.get("relative_path"),
-                        mime_type=row.get("content_type"),
-                        asset_type=row.get("asset_type"),
-                        purpose=purpose_decision.get("purpose"),
-                        purpose_label=purpose_decision.get("purpose_label"),
-                        metrics=metrics,
-                        authorized_unlocked=True,
-                    )
+                    from vault_ai_analysis_consent import trusted_cloud_analysis_turn
+                    with trusted_cloud_analysis_turn(decrypted_message or ""):
+                        composer_reply = await compose_file_read_answer(
+                            user_question=decrypted_message or "",
+                            vault_id=vault_id,
+                            file_id=file_id,
+                            file_name=pretty_name,
+                            extracted_text=extracted_text,
+                            saved_name=row.get("saved_name"),
+                            relative_path=row.get("relative_path"),
+                            mime_type=row.get("content_type"),
+                            asset_type=row.get("asset_type"),
+                            purpose=purpose_decision.get("purpose"),
+                            purpose_label=purpose_decision.get("purpose_label"),
+                            metrics=metrics,
+                            authorized_unlocked=True,
+                        )
                     composer_reply = (composer_reply or "").strip()
                 except Exception:
                     logger.exception(

@@ -46,11 +46,12 @@ def tool_result_stays_local(tool_name: str) -> bool:
 def should_keep_tool_result_local(
     tool_name: str, original_user_message: str,
 ) -> bool:
-    """Provider tool arguments cannot authorize the provider followup."""
+    """Only the authenticated turn's trusted context may authorize followup."""
+    del original_user_message  # Untrusted text is never proof at this sink.
     if tool_result_stays_local(tool_name):
         return True
     required_target = _CLOUD_CONSENT_TARGET_BY_TOOL.get(tool_name)
     if required_target is None:
         return True
-    from vault_ai_analysis_consent import cloud_analysis_consent_target
-    return cloud_analysis_consent_target(original_user_message) != required_target
+    from vault_ai_analysis_consent import trusted_cloud_analysis_consented
+    return not trusted_cloud_analysis_consented(required_target)

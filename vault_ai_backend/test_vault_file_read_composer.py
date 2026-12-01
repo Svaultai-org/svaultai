@@ -226,7 +226,9 @@ class ComposeFileReadAnswerTests(unittest.TestCase):
                     authorized_unlocked=True,
                 )
 
-        out = _run(_go())
+        from vault_ai_analysis_consent import trusted_cloud_analysis_turn
+        with trusted_cloud_analysis_turn("Send this file to OpenAI to analyze it."):
+            out = _run(_go())
         self.assertIn("Wells Fargo", out)
         self.assertIn("payment schedule", out)
 
