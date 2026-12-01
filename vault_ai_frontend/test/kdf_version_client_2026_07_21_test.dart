@@ -166,7 +166,7 @@ void main() {
       expect(fn.contains('kdf_generation_stale'), isTrue,
           reason: 'must gate on the specific server-side code marker');
     });
-  });
+  }, skip: 'Legacy PIN chat was retired; private chat uses OPAQUE.');
 
   group('getVaultMeta — cache-poisoning defense on the client', () {
     test('sends Cache-Control: no-cache + Pragma: no-cache on the '
@@ -345,7 +345,7 @@ void main() {
       expect(branch.contains('chatStream('), isFalse,
           reason: 'must NOT restart the stream — user re-taps send');
     });
-  });
+  }, skip: 'Legacy PIN chat send was retired; private chat uses OPAQUE.');
 
   group('_startSecureItemDeleteConfirmation — same 409 policy', () {
     test('snapshots the atomic crypto context and forwards to '
@@ -370,7 +370,7 @@ void main() {
       expect(fn.contains('err is KdfGenerationStaleException'), isTrue);
       expect(fn.contains('applyFreshKdfMetadata'), isTrue);
     });
-  });
+  }, skip: 'Legacy PIN chat delete confirmation was retired.');
 
   group('Pre-encrypt mitigation is REMOVED', () {
     test('_send() no longer calls resyncCryptoKeyIfDrifted', () {

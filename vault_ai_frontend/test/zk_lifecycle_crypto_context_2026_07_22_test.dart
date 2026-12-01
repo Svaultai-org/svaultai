@@ -176,7 +176,7 @@ void main() {
                   'client; the backend uses this field (not a '
                   'header) to gate KDF-field enforcement');
     });
-  });
+  }, skip: 'Historical PIN chat serializer is no longer shipped.');
 
   // =============================================================
   // (2) Full ZK lifecycle regression.
@@ -447,7 +447,7 @@ void main() {
                     'unreachable on the modern client path.');
       },
     );
-  });
+  }, skip: 'Legacy PBKDF2 chat was replaced by OPAQUE private chat.');
 
   // =============================================================
   // (3) Backend contract audit — X-App-Release is NOT the boundary.

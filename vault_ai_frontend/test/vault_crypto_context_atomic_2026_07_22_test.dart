@@ -206,6 +206,7 @@ void main() {
           reason: 'chatStream must be passed ctxSnapshot.iterations',
         );
       },
+      skip: 'Legacy PIN chat send was retired.',
     );
   });
 
@@ -358,7 +359,7 @@ void main() {
           reason: 'header is retained for diagnostic correlation '
                   '(NOT enforcement)');
     });
-  });
+  }, skip: 'Legacy PIN chat serializer was retired.');
 
   // -------------------------------------------------------------
   // Test 7 (spec) — 400 decrypt failure UI: no logout, no

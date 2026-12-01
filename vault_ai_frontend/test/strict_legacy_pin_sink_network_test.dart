@@ -21,7 +21,7 @@ void main() {
     st.SessionTermination.instance.resetForTests();
   });
 
-  test('strict chat refuses to construct a legacy PIN request body', () {
+  test('chat refuses to construct a legacy PIN request body in every build', () {
     expect(
       () => buildChatRequestBody(
         encryptedMessage: 'ciphertext',
@@ -30,7 +30,7 @@ void main() {
       ),
       throwsStateError,
     );
-  }, skip: !kPrivateOnlyTransportRejectPin);
+  });
 
   test('legacy action calls cannot send raw PIN or vault name in strict build',
       () async {
