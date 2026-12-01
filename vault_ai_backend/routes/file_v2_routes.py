@@ -19,7 +19,7 @@ from storage_quota import (
 from vault_core import MAX_VAULT_BYTES
 
 router = APIRouter()
-MAX_FILE_BYTES = 64 * 1024 * 1024
+MAX_FILE_BYTES = 512 * 1024 * 1024
 MAX_CHUNK_BYTES = 1024 * 1024
 MAX_CHUNKS = 4096
 MAX_MANIFEST_CIPHERTEXT_BYTES = 64 * 1024

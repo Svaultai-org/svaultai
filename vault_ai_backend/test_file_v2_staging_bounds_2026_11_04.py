@@ -219,6 +219,18 @@ def test_manifest_caps_are_enforced(field, value):
         route.Manifest(**payload)
 
 
+@pytest.mark.parametrize("size", [65 * 1024 * 1024, 512 * 1024 * 1024])
+def test_manifest_accepts_large_files_with_bounded_chunks(size):
+    manifest = route.Manifest(
+        file_id="synthetic", crypto_version="client_mvk_v2",
+        manifest_ciphertext="AQID", total_bytes=size,
+        chunk_size=route.MAX_CHUNK_BYTES,
+        chunk_count=size // route.MAX_CHUNK_BYTES,
+    )
+    assert manifest.total_bytes == size
+    assert manifest.chunk_count <= route.MAX_CHUNKS
+
+
 def test_manifest_requires_exact_chunk_count():
     with pytest.raises(ValidationError, match="file_v2_chunk_count_mismatch"):
         route.Manifest(

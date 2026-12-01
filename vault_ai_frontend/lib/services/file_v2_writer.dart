@@ -15,16 +15,25 @@ class PreparedNewFileV2 {
   final String fileId;
   final int totalBytes;
   final int chunkSize;
+  final int chunkCount;
   final String manifestCiphertext;
+  // Eager ciphertext is retained only for small files. A larger file keeps
+  // fixed random nonces and hashes, then encrypts one chunk at a time.
   final List<String> chunkCiphertexts;
+  final List<Uint8List> _chunkNonces;
+  final List<Uint8List> _chunkHashes;
 
   const PreparedNewFileV2({
     required this.fileId,
     required this.totalBytes,
     required this.chunkSize,
+    required this.chunkCount,
     required this.manifestCiphertext,
     required this.chunkCiphertexts,
-  });
+    List<Uint8List> chunkNonces = const [],
+    List<Uint8List> chunkHashes = const [],
+  }) : _chunkNonces = chunkNonces,
+       _chunkHashes = chunkHashes;
 
   Map<String, Object> toManifestBody() => <String, Object>{
         'file_id': fileId,
@@ -32,7 +41,7 @@ class PreparedNewFileV2 {
         'manifest_ciphertext': manifestCiphertext,
         'total_bytes': totalBytes,
         'chunk_size': chunkSize,
-        'chunk_count': chunkCiphertexts.length,
+        'chunk_count': chunkCount,
         'migrating_legacy': false,
       };
 
@@ -41,11 +50,50 @@ class PreparedNewFileV2 {
         'chunk_index': index,
         'ciphertext': chunkCiphertexts[index],
       };
+
+  Future<Map<String, Object>> chunkBodyForBytes(
+    int index, Uint8List originalBytes, SecretKey contentKey,
+  ) async {
+    if (index < 0 || index >= chunkCount ||
+        originalBytes.length != totalBytes) {
+      throw const FormatException('Private file chunk identity changed');
+    }
+    if (_chunkNonces.isEmpty) return chunkBody(index);
+    final start = index * chunkSize;
+    final end = min(start + chunkSize, totalBytes);
+    final plain = Uint8List.sublistView(originalBytes, start, end);
+    final hash = await Sha256().hash(plain);
+    final expected = _chunkHashes[index];
+    if (!_sameBytes(hash.bytes, expected)) {
+      throw StateError('Private file changed during upload');
+    }
+    final box = await AesGcm.with256bits().encrypt(
+      plain, secretKey: contentKey, nonce: _chunkNonces[index],
+    );
+    return <String, Object>{
+      'file_id': fileId,
+      'chunk_index': index,
+      'ciphertext': b64urlEncode(<int>[
+        1, ...box.nonce, ...box.cipherText, ...box.mac.bytes,
+      ]),
+    };
+  }
+}
+
+bool _sameBytes(List<int> left, List<int> right) {
+  if (left.length != right.length) return false;
+  var difference = 0;
+  for (var i = 0; i < left.length; i++) {
+    difference |= left[i] ^ right[i];
+  }
+  return difference == 0;
 }
 
 class FileV2Writer {
   static const int maxFileBytes = FileV2Reader.maxDownloadBytes;
   static const int defaultChunkSize = 256 * 1024;
+  static const int largeChunkSize = 1024 * 1024;
+  static const int lazyCiphertextThresholdBytes = 64 * 1024 * 1024;
 
   final SecretKey mvk;
 
@@ -65,15 +113,21 @@ class FileV2Writer {
     String? savedName,
     String? contentType,
     String? relativePath,
-    int chunkSize = defaultChunkSize,
+    int? chunkSize,
+    int lazyThresholdBytes = lazyCiphertextThresholdBytes,
   }) async {
+    final selectedChunkSize = chunkSize ??
+        (bytes.length > lazyCiphertextThresholdBytes
+            ? largeChunkSize : defaultChunkSize);
     if (!RegExp(r'^v2-[A-Za-z0-9_-]{27}$').hasMatch(fileId) ||
         fileName.trim().isEmpty ||
         fileName.length > 255 ||
         (savedName?.length ?? 0) > 255 ||
         bytes.length > maxFileBytes ||
-        chunkSize <= 0 ||
-        chunkSize > defaultChunkSize ||
+        selectedChunkSize <= 0 ||
+        selectedChunkSize > largeChunkSize ||
+        (bytes.length + selectedChunkSize - 1) ~/ selectedChunkSize > 4096 ||
+        lazyThresholdBytes < 0 ||
         (contentType?.length ?? 0) > 255) {
       throw const FormatException('Invalid private file upload');
     }
@@ -93,30 +147,48 @@ class FileV2Writer {
         'relative_path_ciphertext': await wrapMetadata(privatePath),
     };
     final chunks = <String>[];
-    for (var offset = 0; offset < bytes.length; offset += chunkSize) {
-      final end = min(offset + chunkSize, bytes.length);
-      chunks.add(b64urlEncode(await aesGcmWrap(
-        contentKey,
-        bytes.sublist(offset, end),
-      )));
+    final nonces = <Uint8List>[];
+    final hashes = <Uint8List>[];
+    final lazy = bytes.length > lazyThresholdBytes;
+    final random = lazy ? Random.secure() : null;
+    final seenNonces = <String>{};
+    for (var offset = 0; offset < bytes.length; offset += selectedChunkSize) {
+      final end = min(offset + selectedChunkSize, bytes.length);
+      final plain = Uint8List.sublistView(bytes, offset, end);
+      if (lazy) {
+        late Uint8List nonce;
+        do {
+          nonce = Uint8List.fromList(
+            List<int>.generate(12, (_) => random!.nextInt(256)),
+          );
+        } while (!seenNonces.add(b64urlEncode(nonce)));
+        nonces.add(nonce);
+        hashes.add(Uint8List.fromList((await Sha256().hash(plain)).bytes));
+      } else {
+        chunks.add(b64urlEncode(await aesGcmWrap(contentKey, plain)));
+      }
     }
+    final count = (bytes.length + selectedChunkSize - 1) ~/ selectedChunkSize;
     final manifest = <String, Object?>{
       'schema': 'vaultai.file.migrated.v1',
       'file_id': fileId,
       'file_size': bytes.length,
       'content_type': null,
-      'chunk_size': chunkSize,
-      'chunk_count': chunks.length,
+      'chunk_size': selectedChunkSize,
+      'chunk_count': count,
       'encrypted_metadata': encryptedMetadata,
     };
     return PreparedNewFileV2(
       fileId: fileId,
       totalBytes: bytes.length,
-      chunkSize: chunkSize,
+      chunkSize: selectedChunkSize,
+      chunkCount: count,
       manifestCiphertext: b64urlEncode(
         await aesGcmWrap(metadataKey, utf8.encode(jsonEncode(manifest))),
       ),
       chunkCiphertexts: List<String>.unmodifiable(chunks),
+      chunkNonces: List<Uint8List>.unmodifiable(nonces),
+      chunkHashes: List<Uint8List>.unmodifiable(hashes),
     );
   }
 
@@ -126,16 +198,19 @@ class FileV2Writer {
     required FileV2Get get,
   }) async {
     try {
-      final downloaded =
-          await FileV2Reader(mvk: mvk, get: get).download(prepared.fileId);
-      final bytes = downloaded.bytes;
-      if (bytes.length != originalBytes.length ||
-          bytes.length != prepared.totalBytes) {
+      final reader = FileV2Reader(mvk: mvk, get: get);
+      final manifest = await reader.readManifest(prepared.fileId);
+      if (originalBytes.length != prepared.totalBytes ||
+          manifest.totalBytes != prepared.totalBytes ||
+          manifest.chunkSize != prepared.chunkSize ||
+          manifest.chunkCount != prepared.chunkCount) {
         return false;
       }
-      for (var i = 0; i < bytes.length; i++) {
-        if (bytes[i] != originalBytes[i]) {
-          return false;
+      for (var index = 0; index < prepared.chunkCount; index++) {
+        final plain = await reader.readChunk(manifest, index);
+        final start = index * prepared.chunkSize;
+        for (var offset = 0; offset < plain.length; offset++) {
+          if (plain[offset] != originalBytes[start + offset]) return false;
         }
       }
       return true;

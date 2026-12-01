@@ -5720,22 +5720,28 @@ class VaultAIClient {
             prepared.manifestCiphertext ||
         existingManifest['total_bytes'] != prepared.totalBytes ||
         existingManifest['chunk_size'] != prepared.chunkSize ||
-        existingManifest['chunk_count'] != prepared.chunkCiphertexts.length) {
+        existingManifest['chunk_count'] != prepared.chunkCount) {
       throw const FormatException('Private file upload differs from server');
     }
-    for (var index = 0; index < prepared.chunkCiphertexts.length; index++) {
+    final contentKey = await vault_key_hierarchy.VaultKeyHierarchy(mvk)
+        .fileContentKey();
+    for (var index = 0; index < prepared.chunkCount; index++) {
+      checkAccess();
+      final expectedChunk = await prepared.chunkBodyForBytes(
+        index, originalBytes, contentKey,
+      );
       final chunkPath = '/vault/file-v2/$encodedId/chunk/$index';
       final existing = await getOptional(chunkPath);
       if (existing == null) {
         await mutate('PUT', '/vault/file-v2/chunk',
-            prepared.chunkBody(index));
+            expectedChunk);
       } else if (existing['file_id'] != prepared.fileId ||
           existing['chunk_index'] != index ||
-          existing['ciphertext'] != prepared.chunkCiphertexts[index]) {
+          existing['ciphertext'] != expectedChunk['ciphertext']) {
         throw const FormatException('Private file chunk differs from server');
       }
       onProgress?.call((index + 1) /
-          (prepared.chunkCiphertexts.length + 2));
+          (prepared.chunkCount + 2));
     }
     final writer = FileV2Writer(mvk);
     final verified = await writer.verifyReadback(

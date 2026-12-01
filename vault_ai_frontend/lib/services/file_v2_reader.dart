@@ -71,7 +71,7 @@ class FileV2Download {
 }
 
 class FileV2Reader {
-  static const int maxDownloadBytes = 64 * 1024 * 1024;
+  static const int maxDownloadBytes = 512 * 1024 * 1024;
 
   final SecretKey mvk;
   final FileV2Get get;
@@ -133,8 +133,10 @@ class FileV2Reader {
         total > maxDownloadBytes ||
         chunkSize is! int ||
         chunkSize <= 0 ||
+        chunkSize > 1024 * 1024 ||
         chunkCount is! int ||
         chunkCount < 0 ||
+        chunkCount > 4096 ||
         chunkCount != (total + chunkSize - 1) ~/ chunkSize) {
       throw const FormatException('Invalid V2 file framing');
     }
@@ -271,28 +273,10 @@ class FileV2Reader {
       requireRetired: requireRetired,
       requireReady: requireReady,
     );
-    final key = await VaultKeyHierarchy(mvk).fileContentKey();
     final out = Uint8List(manifest.totalBytes);
     var offset = 0;
     for (var i = 0; i < manifest.chunkCount; i++) {
-      final response = await get(
-        '/vault/file-v2/${Uri.encodeComponent(fileId)}/chunk/$i',
-      );
-      if (response['file_id'] != fileId ||
-          response['chunk_index'] != i ||
-          response['ciphertext'] is! String) {
-        throw const FormatException('Invalid V2 file chunk');
-      }
-      final plain = await aesGcmUnwrap(
-        key,
-        b64urlDecode(response['ciphertext'] as String),
-      );
-      final expectedLength = i == manifest.chunkCount - 1
-          ? manifest.totalBytes - offset
-          : manifest.chunkSize;
-      if (plain.length != expectedLength) {
-        throw const FormatException('V2 file chunk length mismatch');
-      }
+      final plain = await readChunk(manifest, i);
       out.setRange(offset, offset + plain.length, plain);
       offset += plain.length;
     }
@@ -300,6 +284,33 @@ class FileV2Reader {
       throw const FormatException('V2 file length mismatch');
     }
     return FileV2Download(manifest: manifest, bytes: out);
+  }
+
+  Future<Uint8List> readChunk(FileV2Manifest manifest, int index) async {
+    if (index < 0 || index >= manifest.chunkCount) {
+      throw const FormatException('Invalid V2 file chunk index');
+    }
+    final response = await get(
+      '/vault/file-v2/${Uri.encodeComponent(manifest.fileId)}/chunk/$index',
+    );
+    final encoded = response['ciphertext'];
+    if (response['file_id'] != manifest.fileId ||
+        response['chunk_index'] != index ||
+        encoded is! String ||
+        encoded.length > ((1024 * 1024 + 29) * 4 ~/ 3) + 8) {
+      throw const FormatException('Invalid V2 file chunk');
+    }
+    final key = await VaultKeyHierarchy(mvk).fileContentKey();
+    final plain = await aesGcmUnwrap(
+      key, b64urlDecode(encoded),
+    );
+    final expectedLength = index == manifest.chunkCount - 1
+        ? manifest.totalBytes - index * manifest.chunkSize
+        : manifest.chunkSize;
+    if (plain.length != expectedLength) {
+      throw const FormatException('V2 file chunk length mismatch');
+    }
+    return plain;
   }
 }
 

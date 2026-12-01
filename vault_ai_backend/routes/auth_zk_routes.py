@@ -1286,7 +1286,7 @@ def _pin_free_ready_v2_files_consistent(conn, vault_id: str) -> bool:
                           OR u.relative_path IS NOT NULL
                           OR r.crypto_version <> 'client_mvk_v2'
                           OR LENGTH(r.file_id) > 128
-                          OR r.total_bytes > 67108864
+                          OR r.total_bytes > 536870912
                           OR r.chunk_size > 1048576
                           OR r.chunk_count > 4096
                           OR (r.lifecycle_state = 'legacy_migration_retired')

@@ -68,6 +68,7 @@ void main() {
       relativePath: 'Private/Photos/synthetic-private.txt',
       bytes: plain,
       chunkSize: 8,
+      lazyThresholdBytes: 1,
     );
     final writes = <http.Request>[];
     final chunks = <int, String>{};
@@ -206,7 +207,7 @@ void main() {
     expect(writes.where((r) => r.url.path == '/vault/file-v2/manifest'),
         hasLength(1));
     expect(writes.where((r) => r.url.path == '/vault/file-v2/chunk'),
-        hasLength(prepared.chunkCiphertexts.length));
+        hasLength(prepared.chunkCount));
     expect(publishCalls, 2);
     final listed = await client.listZkVaultFilesWithRetiredV2(
       authToken: 'synthetic-session',

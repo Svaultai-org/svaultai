@@ -15706,7 +15706,9 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
     final initialChatTiming = Stopwatch()..start();
     _uploadQueue = UploadQueueController(
       action: _runUploadAction,
-      maxConcurrency: 3,
+      // A V2 upload retains its source bytes for retry. Limit concurrent
+      // large uploads so several 512 MiB sources cannot exhaust mobile RAM.
+      maxConcurrency: kEnableNewFileV2Upload ? 1 : 3,
       maxAttempts: 3,
       onDuplicate: _resolveUploadDuplicate,
       onNameConflict: _resolveNameConflict,
@@ -17464,6 +17466,12 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
     final app = context.read<AppState>();
     final cap = app.uploadSafetyCapBytes;
 
+    if (kEnableNewFileV2Upload &&
+        zk_mvk_store.ZkActiveMvk.current() != null &&
+        sizeBytes > FileV2Writer.maxFileBytes) {
+      return 'Private file uploads currently support up to 512 MiB per file.';
+    }
+
     if (app.isBillingLoaded) {
       final limit = app.effectiveStorageLimitBytes;
       final remaining = (limit - app.storageUsedBytes).clamp(0, limit);
@@ -18211,6 +18219,10 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
         v2Mvk == null &&
         app.vaultHandle?.isNotEmpty == true) {
       throw StateError('Vault encryption key changed. Unlock and try again.');
+    }
+    if (v2Mvk != null && freshAttachments.any(
+        (attachment) => attachment.size > FileV2Writer.maxFileBytes)) {
+      throw StateError('Private file uploads currently support up to 512 MiB per file.');
     }
     final allowCloudAnalysis = v2Mvk == null &&
         await _chooseCloudAnalysisForLegacyUpload(freshAttachments.length);
