@@ -2972,6 +2972,37 @@ class VaultAIClient {
     return jsonDecode(response.body) as Map<String, dynamic>;
   }
 
+  /// Read the revision before explicitly replacing a previously staged
+  /// private package. A missing stage is normal on first preparation.
+  Future<int?> linkedOldInheritanceStageRevision({
+    required String authToken,
+    required int linkId,
+    void Function()? accessGuard,
+  }) async {
+    if (linkId <= 0) throw ArgumentError('Invalid inheritance link');
+    accessGuard?.call();
+    final response = await _sessionHttpWithGuard(accessGuard).get(
+      Uri.parse('$baseUrl/inheritance/old-link-v2/$linkId/readback'),
+      headers: _defaultHeaders(authToken: authToken),
+    );
+    accessGuard?.call();
+    if (response.statusCode == 404) return null;
+    if (response.statusCode != 200) {
+      _throwIfAuthExpired(response.statusCode, response.body);
+      _throwIfDeviceNotTrusted(response.statusCode, response.body);
+      throw StateError('Private inheritance stage unavailable');
+    }
+    final decoded = jsonDecode(response.body);
+    if (decoded is! Map<String, dynamic> ||
+        decoded['beneficiary_link_id'] != linkId ||
+        decoded['state'] != 'staged' ||
+        decoded['stage_revision'] is! int ||
+        (decoded['stage_revision'] as int) <= 0) {
+      throw const FormatException('Invalid private inheritance stage');
+    }
+    return decoded['stage_revision'] as int;
+  }
+
   /// Stage a PIN-free owner MVK envelope beside an unchanged linked old link.
   /// The caller supplies a separately confirmed beneficiary fingerprint and
   /// a fresh local OPAQUE action proof. This does not switch the old link.
@@ -2981,7 +3012,7 @@ class VaultAIClient {
     required int linkId,
     required String ownerVaultId,
     required SecretKey ownerMvk,
-    SecretKey? ownerLegacyKey,
+    required SecretKey ownerLegacyKey,
     required String confirmedBeneficiaryFingerprint,
     required String zkProofToken,
     int? expectedStageRevision,

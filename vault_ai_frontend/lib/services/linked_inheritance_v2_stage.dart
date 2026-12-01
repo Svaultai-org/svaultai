@@ -38,7 +38,7 @@ Future<StagedLinkedInheritanceV2> stageLinkedOldInheritanceV2({
   required int linkId,
   required String ownerVaultId,
   required SecretKey ownerMvk,
-  SecretKey? ownerLegacyKey,
+  required SecretKey ownerLegacyKey,
   required String confirmedBeneficiaryFingerprint,
   required String zkProofToken,
   int? expectedStageRevision,

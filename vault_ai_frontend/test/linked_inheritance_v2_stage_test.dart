@@ -87,6 +87,7 @@ void main() {
         linkId: 57,
         ownerVaultId: 'synthetic-owner',
         ownerMvk: SecretKey(List<int>.filled(32, 29)),
+        ownerLegacyKey: SecretKey(List<int>.filled(32, 31)),
         confirmedBeneficiaryFingerprint: '0' * 64,
         zkProofToken: 'synthetic-proof',
         fetchPubkey: (_) async => <String, dynamic>{
@@ -118,6 +119,7 @@ void main() {
         linkId: 57,
         ownerVaultId: 'synthetic-owner',
         ownerMvk: SecretKey(List<int>.filled(32, 29)),
+        ownerLegacyKey: SecretKey(List<int>.filled(32, 31)),
         confirmedBeneficiaryFingerprint: fingerprint,
         zkProofToken: 'synthetic-proof',
         fetchPubkey: (_) async => <String, dynamic>{

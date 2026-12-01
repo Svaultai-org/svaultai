@@ -91,6 +91,7 @@ import 'services/content_hash.dart';
 import 'services/vault_local_file_lookup.dart';
 import 'services/saved_file_rename.dart';
 import 'services/zk_action_proof_prompt.dart';
+import 'services/zk_proof_token_guard.dart';
 import 'services/vault_local_content_command.dart';
 import 'services/memory_title_identity.dart';
 import 'services/zk_private_memory_recall.dart' as zk_memory_recall;
@@ -1031,6 +1032,23 @@ const bool kEnableZkBeneficiaryV2Pairing = bool.fromEnvironment(
 // uses only OPAQUE proof and remains off in normal releases.
 const bool kEnableZkPendingBeneficiaryUpgrade = bool.fromEnvironment(
   'VAULTAI_ENABLE_ZK_PENDING_BENEFICIARY_UPGRADE',
+  defaultValue: false,
+) && kEnableZkBeneficiaryProof && kEnableZkBeneficiaryV2Pairing &&
+    kSignedBeneficiaryClientEnabled;
+
+// The old link remains active while its private replacement is prepared.
+const bool kEnableLinkedOldInheritancePrepare = bool.fromEnvironment(
+  'VAULTAI_ENABLE_LINKED_INHERITANCE_PREPARE',
+  defaultValue: false,
+) && kEnableZkBeneficiaryProof && kEnableZkBeneficiaryV2Pairing &&
+    kSignedBeneficiaryClientEnabled &&
+    bool.fromEnvironment(
+      'VAULTAI_ENABLE_LINKED_INHERITANCE_READBACK_PROOF',
+      defaultValue: false,
+    );
+
+const bool kEnableLinkedOldInheritanceKeyCheck = bool.fromEnvironment(
+  'VAULTAI_ENABLE_LINKED_INHERITANCE_KEYCHECK',
   defaultValue: false,
 ) && kEnableZkBeneficiaryProof && kEnableZkBeneficiaryV2Pairing &&
     kSignedBeneficiaryClientEnabled;
@@ -11356,6 +11374,142 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
     }
   }
 
+  Future<void> _prepareLinkedOldPrivateAccess({
+    required int linkId,
+    required String beneficiaryLabel,
+  }) async {
+    if (!kEnableLinkedOldInheritancePrepare) return;
+    final app = context.read<AppState>();
+    final token = app.sessionToken;
+    final vaultId = app.vaultId;
+    final mvk = zk_mvk_store.ZkActiveMvk.current();
+    if (token == null || vaultId == null || mvk == null ||
+        !_privateBeneficiarySession(app, token) ||
+        zk_mvk_store.ZkActiveMvk.currentVaultId() != vaultId) {
+      _showSnack('Unlock your private vault before preparing access.');
+      return;
+    }
+    final fingerprintCtrl = TextEditingController();
+    String? fingerprint;
+    try {
+      fingerprint = await showDialog<String>(
+        context: context,
+        builder: (dialogCtx) => AlertDialog(
+          backgroundColor: VaultColors.surfaceElevated,
+          title: Text('Prepare private access for $beneficiaryLabel'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text('Ask the beneficiary for the key fingerprint shown '
+                  'in their vault and confirm every character through a '
+                  'separate channel. The older inheritance link stays saved.'),
+              const SizedBox(height: 12),
+              TextField(
+                key: Key('inheritance_linked_fingerprint_$linkId'),
+                controller: fingerprintCtrl,
+                autocorrect: false,
+                enableSuggestions: false,
+                autofillHints: const <String>[],
+                decoration: const InputDecoration(
+                    labelText: 'Beneficiary key fingerprint'),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(dialogCtx),
+                child: const Text('Cancel')),
+            FilledButton(onPressed: () => Navigator.pop(
+                dialogCtx, fingerprintCtrl.text.trim()),
+                child: const Text('Prepare private copy')),
+          ],
+        ),
+      );
+    } finally {
+      fingerprintCtrl.clear();
+      fingerprintCtrl.dispose();
+    }
+    if (fingerprint == null || !mounted) return;
+    if (!RegExp(r'^[0-9a-fA-F]{64}$').hasMatch(
+        fingerprint.replaceAll(RegExp(r'[\s-]'), ''))) {
+      _showSnack('Enter the full beneficiary key fingerprint.');
+      return;
+    }
+    final epoch = app._sessionEpoch;
+    bool current() => mounted && app.unlocked && app._sessionForeground &&
+        !app.sessionVerificationBlocked &&
+        app._isCurrentSession(token, epoch) && app.vaultId == vaultId &&
+        identical(zk_mvk_store.ZkActiveMvk.current(), mvk) &&
+        zk_mvk_store.ZkActiveMvk.currentVaultId() == vaultId;
+    if (!current()) return;
+    final client = VaultAIClient(baseUrl: backendBaseUrl);
+    try {
+      final firstPin = await _promptForActionPin(
+          context, 'Verify private inheritance preparation');
+      if (firstPin == null || !current()) return;
+      final stageProof = rejectPinShapedZkProof(
+          await _zkActionProof(app, token, firstPin));
+      if (!current()) throw StateError('Owner vault access changed');
+      final meta = await client.getVaultMeta(
+          vaultName: app.vaultName ?? '', authToken: token);
+      if (!current() || meta['vault_id'] != vaultId ||
+          meta['pin_salt'] is! String ||
+          meta['kdf_iterations'] is! int ||
+          (meta['kdf_iterations'] as int) < 100000 ||
+          (meta['kdf_iterations'] as int) > 2000000) {
+        throw StateError('Owner legacy key metadata changed');
+      }
+      final ownerLegacyKey = await _deriveVaultPbkdf2Key(
+        pin: firstPin,
+        pinSaltBase64: meta['pin_salt'] as String,
+        iterations: meta['kdf_iterations'] as int,
+      );
+      if (!current()) throw StateError('Owner vault access changed');
+      final previousRevision = await client.linkedOldInheritanceStageRevision(
+        authToken: token,
+        linkId: linkId,
+        accessGuard: () {
+          if (!current()) throw StateError('Owner vault access changed');
+        },
+      );
+      if (!current()) throw StateError('Owner vault access changed');
+      final staged = await client.stageLinkedOldInheritanceV2(
+        authToken: token,
+        linkId: linkId,
+        ownerVaultId: vaultId,
+        ownerMvk: mvk,
+        ownerLegacyKey: ownerLegacyKey,
+        confirmedBeneficiaryFingerprint: fingerprint,
+        zkProofToken: stageProof,
+        expectedStageRevision: previousRevision,
+        responseIsCurrent: current,
+      );
+      if (!current()) return;
+      final secondPin = await _promptForActionPin(
+          context, 'Verify private inheritance readback');
+      if (secondPin == null || !current()) {
+        _showSnack('Private copy saved. Finish verification later.');
+        return;
+      }
+      final verifierProof = rejectPinShapedZkProof(
+          await _zkActionProof(app, token, secondPin));
+      if (!current()) throw StateError('Owner vault access changed');
+      await client.registerLinkedOldInheritanceReadbackVerifier(
+        authToken: token,
+        staged: staged,
+        ownerVaultId: vaultId,
+        ownerMvk: mvk,
+        zkProofToken: verifierProof,
+        responseIsCurrent: current,
+      );
+      if (!current()) return;
+      _showSnack('Private inheritance copy prepared.');
+      await _loadBeneficiaries();
+    } catch (e) {
+      if (app.handleApiException(e)) return;
+      if (mounted) _showSnack('Private inheritance preparation paused.');
+    }
+  }
+
   Future<void> _showAddBeneficiaryDialog() async {
     final labelCtrl = TextEditingController();
     final formKey = GlobalKey<FormState>();
@@ -12881,6 +13035,51 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
     }
   }
 
+  Future<void> _beneficiaryVerifyLinkedOldKey({
+    required int linkId,
+    required String passerLabel,
+  }) async {
+    if (!kEnableLinkedOldInheritanceKeyCheck) return;
+    final app = context.read<AppState>();
+    final token = app.sessionToken;
+    final vaultId = app.vaultId;
+    final sk = zk_sk_store.ZkActiveSkVault.current();
+    if (token == null || vaultId == null || sk == null ||
+        !_privateBeneficiarySession(app, token) ||
+        zk_sk_store.ZkActiveSkVault.currentVaultId() != vaultId) {
+      _showSnack('Unlock your private vault before checking this link.');
+      return;
+    }
+    final epoch = app._sessionEpoch;
+    bool current() => mounted && app.unlocked && app._sessionForeground &&
+        !app.sessionVerificationBlocked &&
+        app._isCurrentSession(token, epoch) && app.vaultId == vaultId &&
+        identical(zk_sk_store.ZkActiveSkVault.current(), sk) &&
+        zk_sk_store.ZkActiveSkVault.currentVaultId() == vaultId;
+    final entered = await _promptForActionPin(
+        context, 'Check private access from $passerLabel');
+    if (entered == null || !current()) return;
+    try {
+      final proof = rejectPinShapedZkProof(
+          await _zkActionProof(app, token, entered));
+      if (!current()) throw StateError('Beneficiary access changed');
+      await VaultAIClient(baseUrl: backendBaseUrl)
+          .verifyLinkedOldInheritanceBeneficiaryKey(
+        authToken: token,
+        linkId: linkId,
+        beneficiaryVaultId: vaultId,
+        beneficiaryPrivateKey: sk,
+        zkProofToken: proof,
+        responseIsCurrent: current,
+      );
+      if (!current()) return;
+      _showSnack('Private inheritance key verified.');
+    } catch (e) {
+      if (app.handleApiException(e)) return;
+      if (mounted) _showSnack('Private key check is unavailable.');
+    }
+  }
+
   Future<void> _beneficiaryRequestAccess({
     required int linkId,
     required String passerLabel,
@@ -14008,6 +14207,23 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
                                 ),
                               ],
                               if (isLinked) ...[
+                                if (kEnableLinkedOldInheritancePrepare &&
+                                    !isZkV2 && credentialsSaved &&
+                                    pairingState == 'credentials_saved' &&
+                                    _privateBeneficiarySession(
+                                        context.read<AppState>(),
+                                        context.read<AppState>().sessionToken ?? ''))
+                                  OutlinedButton.icon(
+                                    key: Key('inheritance_linked_prepare_$id'),
+                                    onPressed: () =>
+                                        _prepareLinkedOldPrivateAccess(
+                                      linkId: id,
+                                      beneficiaryLabel: label,
+                                    ),
+                                    icon: const Icon(Icons.security_outlined,
+                                        size: 18),
+                                    label: const Text('Prepare private copy'),
+                                  ),
                                 const SizedBox(height: 10),
                                 Container(
                                   key: Key('inheritance_credentials_row_$id'),
@@ -14423,6 +14639,22 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
                                       ],
                                     ),
                                   ),
+                                  if (kEnableLinkedOldInheritanceKeyCheck &&
+                                      !isZkV2 && credentialsSaved &&
+                                      _privateBeneficiarySession(
+                                          app, app.sessionToken ?? ''))
+                                    TextButton.icon(
+                                      key: Key('inheritance_linked_keycheck_$id'),
+                                      onPressed: () =>
+                                          _beneficiaryVerifyLinkedOldKey(
+                                        linkId: id,
+                                        passerLabel: label,
+                                      ),
+                                      icon: const Icon(
+                                          Icons.verified_user_outlined,
+                                          size: 18),
+                                      label: const Text('Check private key'),
+                                    ),
                                   if (showRequest)
                                     FilledButton.icon(
                                       key: Key(
@@ -14518,7 +14750,11 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
                                   ),
                                 ),
                               ],
-                              if (isZkV2)
+                              if (isZkV2 ||
+                                  (kEnableLinkedOldInheritanceKeyCheck &&
+                                      !isZkV2 && credentialsSaved &&
+                                      _privateBeneficiarySession(
+                                          app, app.sessionToken ?? '')))
                                 TextButton.icon(
                                   onPressed: _showBeneficiaryKeyFingerprint,
                                   icon: const Icon(Icons.verified_user_outlined, size: 16),

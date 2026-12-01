@@ -86,6 +86,7 @@ void main() {
       linkId: 41,
       ownerVaultId: 'synthetic-owner',
       ownerMvk: ownerMvk,
+      ownerLegacyKey: SecretKey(List<int>.filled(32, 31)),
       confirmedBeneficiaryFingerprint: fingerprint,
       zkProofToken: 'synthetic-one-use-proof',
     );
@@ -101,5 +102,28 @@ void main() {
     expect(decoded.ownerVaultId, 'synthetic-owner');
     expect(
         await decoded.ownerMvk.extractBytes(), await ownerMvk.extractBytes());
+  });
+
+  test('owner reads exact staged revision before an explicit retry', () async {
+    var guardCalls = 0;
+    final client = VaultAIClient(
+      baseUrl: 'https://synthetic.example',
+      httpClient: MockClient((request) async {
+        expect(request.method, 'GET');
+        expect(request.url.path, '/inheritance/old-link-v2/41/readback');
+        expect(request.body, isEmpty);
+        return http.Response(jsonEncode(<String, dynamic>{
+          'beneficiary_link_id': 41,
+          'state': 'staged',
+          'stage_revision': 2,
+        }), 200);
+      }),
+    );
+    expect(await client.linkedOldInheritanceStageRevision(
+      authToken: 'synthetic-session',
+      linkId: 41,
+      accessGuard: () => guardCalls++,
+    ), 2);
+    expect(guardCalls, greaterThanOrEqualTo(2));
   });
 }
