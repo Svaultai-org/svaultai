@@ -122,6 +122,7 @@ import 'perf/frontend_cache.dart' as perf_cache;
 import 'storage_page.dart';
 import 'media_player.dart';
 import 'pdf_preview.dart';
+import 'native_pdf_preview.dart';
 import 'file_downloader.dart';
 import 'video_recorder.dart';
 
@@ -21032,7 +21033,8 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
     bool allowAnalysis = false,
   }) async {
     final previewer = VaultPdfPreviewer();
-    final canPreview = previewer.available && kIsWeb;
+    final nativePreview = !kIsWeb && canPreviewNativePdf(bytes);
+    final canPreview = nativePreview || (previewer.available && kIsWeb);
     if (!canPreview) {
       await _showPdfPreviewFailureDialog(
         fileName: fileName,
@@ -21041,7 +21043,7 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
       return false;
     }
     final viewType = 'vault-pdf-${DateTime.now().microsecondsSinceEpoch}';
-    final registered = previewer.register(
+    final registered = nativePreview || previewer.register(
       viewType: viewType,
       bytes: bytes,
     );
@@ -21054,6 +21056,17 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
       return false;
     }
 
+    final previewReady = ValueNotifier<bool>(!nativePreview);
+    var dialogActive = true;
+    final previewWidget = nativePreview
+        ? buildNativePdfPreview(
+            bytes: bytes,
+            sourceName: viewType,
+            onLoadFinished: (succeeded) {
+              if (dialogActive) previewReady.value = succeeded;
+            },
+          )
+        : HtmlElementView(viewType: viewType);
     final ask = await showDialog<bool>(
       context: context,
       builder: (ctx) {
@@ -21076,10 +21089,18 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
                   title: Text(fileName),
                   actions: [
                     if (allowAnalysis)
-                      IconButton(
-                        tooltip: 'Ask SVaultAI about this PDF',
-                        onPressed: () => Navigator.pop(ctx, true),
-                        icon: const Icon(Icons.auto_awesome),
+                      ValueListenableBuilder<bool>(
+                        valueListenable: previewReady,
+                        builder: (context, ready, child) => IconButton(
+                          key: const Key('pdf_preview_ask'),
+                          tooltip: ready
+                              ? 'Ask SVaultAI about this PDF'
+                              : 'Wait for the PDF to load',
+                          onPressed: ready
+                              ? () => Navigator.pop(ctx, true)
+                              : null,
+                          icon: const Icon(Icons.auto_awesome),
+                        ),
                       ),
                     IconButton(
                       tooltip: 'Download',
@@ -21114,7 +21135,7 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
                   ],
                 ),
                 Expanded(
-                  child: HtmlElementView(viewType: viewType),
+                  child: previewWidget,
                 ),
               ],
             ),
@@ -21122,6 +21143,8 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
         );
       },
     );
+    dialogActive = false;
+    previewReady.dispose();
     previewer.dispose();
     return ask == true;
   }
