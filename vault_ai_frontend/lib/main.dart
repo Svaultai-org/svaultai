@@ -1356,7 +1356,12 @@ const bool kPrivateMemoryFeatureParityReady = kSignedMemoryClientEnabled &&
     kEnableLegacyMemoryV2StageConfirm &&
     kEnableLegacyMemoryV2OnDemandAccess;
 
+// A strict build advertises PIN-free behavior for every OPAQUE vault. Local
+// chat alone cannot replace the older media and deep-answer routes: request
+// the signed chat offer only after its complete local readers are present.
 const bool kZkPrivateOnlyClientReady = kEnableZkPrivateChat &&
+    kSignedPrivateChatClientEnabled &&
+    kSignedPrivateChatLocalReadersReady &&
     kPrivateMemoryFeatureParityReady &&
     kVerifierFreeZkRegistration &&
     kEnableFileV2UiRead &&
@@ -1509,15 +1514,20 @@ void debugAuthFailureTrace(
   debugPrintStack(label: '[$tag] stack', stackTrace: stack);
 }
 
-Future<void> main() async {
+@visibleForTesting
+void requirePrivateOnlyClientReadiness() {
   if (kPrivateOnlyUnlockEnabled && !kZkPrivateOnlyClientReady) {
     throw StateError(
-      'Private-only unlock requires private chat, owner-opened Memory, '
-      'V2 file read/upload, '
+      'Private-only unlock requires signed private chat with complete local '
+      'readers, owner-opened Memory, V2 file read/upload, '
       'keyless saved-item read/write/edit/delete, and PIN-free action routes '
       'in the same build.',
     );
   }
+}
+
+Future<void> main() async {
+  requirePrivateOnlyClientReadiness();
   if (kPrivateOnlyUnlockEnabled && !kPrivateWalletFeatureParityReady) {
     throw StateError(
       'Private-only unlock requires PIN-free wallet access for every '
