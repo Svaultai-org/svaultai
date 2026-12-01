@@ -4842,7 +4842,7 @@ class VaultAIClient {
       if (zk_mvk_store.ZkActiveMvk.current() == null) {
         throw StateError('Vault encryption key is unavailable');
       }
-      final result = await listZkFileMetadata(
+      final result = await listZkVaultFilesWithRetiredV2(
         authToken: authToken,
         requireLegacyComplete: true,
       );
@@ -5178,11 +5178,19 @@ class VaultAIClient {
 
   Future<Map<String, dynamic>> listZkVaultFilesWithRetiredV2({
     required String authToken,
+    bool requireLegacyComplete = false,
   }) async {
-    final inventory = await listZkFileMetadata(authToken: authToken);
+    final inventory = await listZkFileMetadata(
+      authToken: authToken,
+      requireLegacyComplete: requireLegacyComplete,
+    );
     final files = (inventory['files'] as List)
         .map((row) => Map<String, dynamic>.from(row as Map))
         .toList();
+    if (requireLegacyComplete && !files.any((row) =>
+        row['v2_retired'] == true || row['v2_ready'] == true)) {
+      return inventory;
+    }
     final retired = await listReadyV2Files(authToken: authToken);
     final byId = <String, Map<String, dynamic>>{
       for (final row in retired) row['id'] as String: row,
@@ -5196,6 +5204,9 @@ class VaultAIClient {
         throw const FormatException('Retired file copy is unavailable');
       }
       merged.add(v2 == null ? row : <String, dynamic>{...row, ...v2});
+    }
+    if (requireLegacyComplete && byId.isNotEmpty) {
+      throw const FormatException('Private file inventory changed');
     }
     merged.addAll(byId.values);
     return <String, dynamic>{'files': merged};

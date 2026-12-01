@@ -13,6 +13,7 @@ import psycopg2
 import pytest
 
 from routes import auth_zk_routes, zk_metadata_inventory_routes
+from auth_local import PIN_FREE_FILE_LIST_OFFER
 
 
 @pytest.mark.skipif(
@@ -234,5 +235,113 @@ def test_file_list_offer_rejects_missing_labels_and_new_v2(monkeypatch):
         assert auth_zk_routes._pin_free_legacy_file_download_ready(
             conn, vault_id,
         ) is False
+    finally:
+        conn.close()
+
+
+@pytest.mark.skipif(
+    not os.getenv("TEST_DATABASE_URL"), reason="disposable PostgreSQL required",
+)
+def test_signed_mixed_v2_file_offer_requires_consistent_ready_marker(monkeypatch):
+    conn = psycopg2.connect(os.environ["TEST_DATABASE_URL"])
+    vault_id = str(uuid.uuid4())
+    try:
+        with conn.cursor() as cur:
+            cur.execute("""
+                CREATE TEMP TABLE uploaded_files (
+                    id text PRIMARY KEY, vault_id uuid, file_size bigint,
+                    storage_mode text, upload_status text, chunk_size integer,
+                    chunk_count integer, needs_naming boolean,
+                    autosaved_secret boolean, encrypted_file_data text,
+                    created_at timestamptz, file_name text, saved_name text,
+                    content_type text, detected_type text,
+                    detected_service text, asset_type text, relative_path text,
+                    cloud_ai_analysis_consent_at timestamptz,
+                    file_name_ciphertext bytea, saved_name_ciphertext bytea,
+                    content_type_ciphertext bytea, detected_type_ciphertext bytea,
+                    detected_service_ciphertext bytea, asset_type_ciphertext bytea
+                )
+            """)
+            cur.execute("""
+                CREATE TEMP TABLE file_v2_records (
+                    file_id text, vault_id text, crypto_version text,
+                    total_bytes bigint, chunk_size integer,
+                    chunk_count integer, lifecycle_state text,
+                    verification_state text, migrating_legacy boolean,
+                    saved_name_override_ciphertext bytea,
+                    name_version integer
+                )
+            """)
+            cur.execute("""
+                INSERT INTO uploaded_files
+                    (id, vault_id, file_size, storage_mode, upload_status,
+                     encrypted_file_data, file_name_ciphertext, created_at)
+                VALUES ('older-file', %s::uuid, 14, 'inline', 'complete',
+                        'legacy-ciphertext', %s, NOW()),
+                       ('v2-file', %s::uuid, 14, 'inline', 'complete',
+                        NULL, NULL, NOW())
+            """, (vault_id, b"encrypted-label", vault_id))
+            cur.execute("""
+                INSERT INTO file_v2_records
+                    (file_id, vault_id, crypto_version, total_bytes,
+                     chunk_size, chunk_count, lifecycle_state,
+                     verification_state, migrating_legacy, name_version)
+                VALUES ('v2-file', %s, 'client_mvk_v2', 14, 14, 1,
+                        'client_v2_ready', 'client_verified', false, 0)
+            """, (vault_id,))
+        conn.commit()
+
+        # An older client or disabled V2 route must retain the old gate.
+        assert not auth_zk_routes._pin_free_legacy_file_list_ready(conn, vault_id)
+        assert not auth_zk_routes._pin_free_legacy_file_download_ready(conn, vault_id)
+        assert auth_zk_routes._pin_free_legacy_file_list_ready(
+            conn, vault_id, allow_ready_v2=True,
+        )
+        assert auth_zk_routes._pin_free_legacy_file_download_ready(
+            conn, vault_id, allow_ready_v2=True,
+        )
+
+        with conn.cursor() as cur:
+            cur.execute("UPDATE file_v2_records SET total_bytes=15")
+        assert not auth_zk_routes._pin_free_legacy_file_list_ready(
+            conn, vault_id, allow_ready_v2=True,
+        )
+        assert not auth_zk_routes._pin_free_legacy_file_download_ready(
+            conn, vault_id, allow_ready_v2=True,
+        )
+        conn.rollback()
+
+        monkeypatch.setenv("VAULTAI_ZK_METADATA_INVENTORY_ENABLED", "true")
+        monkeypatch.setattr(auth_zk_routes, "pin_free_v2_file_reader_enabled",
+                            lambda: True)
+        monkeypatch.setattr(zk_metadata_inventory_routes,
+                            "is_vault_zk_adopted", lambda _id: True)
+        class _NonClosing:
+            def cursor(self, **kwargs):
+                return conn.cursor(**kwargs)
+
+            def close(self):
+                pass
+
+        monkeypatch.setattr(zk_metadata_inventory_routes,
+                            "get_db", lambda: _NonClosing())
+        result = zk_metadata_inventory_routes.file_metadata_inventory(
+            after_file_id="", limit=100, require_legacy_complete=True,
+            principal={"vault_id": vault_id,
+                       "file_v2_reader_capable": True,
+                       "pin_free_read_offers": PIN_FREE_FILE_LIST_OFFER},
+        )
+        assert {row["file_id"] for row in result["records"]} == {
+            "older-file", "v2-file",
+        }
+        conn.rollback()
+        with pytest.raises(zk_metadata_inventory_routes.HTTPException) as exc:
+            zk_metadata_inventory_routes.file_metadata_inventory(
+                after_file_id="", limit=100, require_legacy_complete=True,
+                principal={"vault_id": vault_id,
+                           "file_v2_reader_capable": False,
+                           "pin_free_read_offers": PIN_FREE_FILE_LIST_OFFER},
+            )
+        assert exc.value.status_code == 409
     finally:
         conn.close()

@@ -230,11 +230,13 @@ def test_negotiated_live56_login_signs_exact_offers_and_fails_closed(
         for key in ("FILE_V2_READ_ENABLED", "FILE_V2_WRITE_ENABLED",
                     "VAULTAI_ZK_NEW_FILE_V2_ENABLED"):
             monkeypatch.setenv(key, "true")
+        list_ready = mock.Mock(return_value=True)
         monkeypatch.setattr(routes, "_pin_free_legacy_file_list_ready",
-                            lambda _conn, _vault_id: True)
+                            list_ready)
         monkeypatch.setattr(routes, "_pin_free_legacy_file_download_ready",
                             lambda _conn, _vault_id, **_kwargs: True)
         offered = run_finalizer(finalizer, signed=True, create=True, reader=True)
+        assert list_ready.call_args.kwargs["allow_ready_v2"] is True
         assert offered.pin_free_read_offers_signed is True
         assert offered.pin_free_file_create_signed is True
         assert offered.pin_free_v2_file_upload is True
@@ -248,6 +250,7 @@ def test_negotiated_live56_login_signs_exact_offers_and_fails_closed(
         assert degraded.pin_free_v2_file_upload is False
         assert auth_local._parse_token_claims(degraded.session_token)[1] == 15
         old_client = run_finalizer(finalizer)
+        assert list_ready.call_args.kwargs["allow_ready_v2"] is False
         assert old_client.session_token == old
         assert old_client.pin_free_read_offers_signed is False
         assert old_client.pin_free_file_create_signed is False
@@ -293,7 +296,7 @@ def test_file_offers_require_trusted_finalize_and_enabled_routes(
     monkeypatch.setenv("VAULTAI_ZK_LEGACY_EXPORT_ENABLED", "true")
     monkeypatch.setenv("VAULTAI_ZK_LEGACY_CHUNK_MANIFEST_ENABLED", "true")
     monkeypatch.setattr(routes, "_pin_free_legacy_file_list_ready",
-                        lambda _conn, _vault_id: True)
+                        lambda _conn, _vault_id, **_kwargs: True)
     monkeypatch.setattr(routes, "_pin_free_legacy_file_download_ready",
                         lambda _conn, _vault_id, **_kwargs: True)
     offered = run_finalizer(finalizer)

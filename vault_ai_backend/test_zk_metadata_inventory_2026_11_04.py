@@ -164,7 +164,7 @@ def test_offered_file_list_rechecks_after_another_device_changes_files(monkeypat
     client, db = _client(monkeypatch)
     monkeypatch.setattr(
         auth_zk_routes, "_pin_free_legacy_file_list_ready",
-        lambda _conn, _vault_id: False,
+        lambda _conn, _vault_id, **_kwargs: False,
     )
     blocked = client.get(
         "/vault/files/metadata?require_legacy_complete=true",
@@ -175,7 +175,7 @@ def test_offered_file_list_rechecks_after_another_device_changes_files(monkeypat
     db.queries.clear()
     monkeypatch.setattr(
         auth_zk_routes, "_pin_free_legacy_file_list_ready",
-        lambda _conn, _vault_id: True,
+        lambda _conn, _vault_id, **_kwargs: True,
     )
     current = client.get(
         "/vault/files/metadata?require_legacy_complete=true",
