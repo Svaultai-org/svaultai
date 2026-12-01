@@ -89,10 +89,10 @@ Bare metal / systemd:
 
 ```bash
 uvicorn main:app \
-  --host 0.0.0.0 \
+  --host 127.0.0.1 \
   --port 8000 \
   --proxy-headers \
-  --forwarded-allow-ips "*" \
+  --forwarded-allow-ips "127.0.0.1" \
   --workers 2
 ```
 
@@ -146,9 +146,9 @@ alembic upgrade head
 ```
 
 The migration chain lives at
-`vault_ai_backend/migrations/versions/`. `0019_dev_wipe_deletion_reason.py`
-is the latest revision and covers the deletion-reason widening for
-the dev-only wipe script (which itself refuses to run in prod).
+`vault_ai_backend/migrations/versions/`. Verify that `alembic current`
+matches the source tree's `alembic heads` before switching traffic. Rehearse
+the upgrade against a restored production backup before applying it live.
 
 ---
 
@@ -158,12 +158,13 @@ the dev-only wipe script (which itself refuses to run in prod).
 
 ```bash
 cd vault_ai_frontend
-flutter build web --release \
-  --dart-define=BACKEND_BASE_URL=https://api.svaultai.com
+./scripts/build-web-release.sh
 ```
 
-Output goes to `vault_ai_frontend/build/web/`. That directory is
-what you upload to your static host.
+The script checks the release baseline and matched backend contract, applies
+the reviewed production feature matrices, and writes `release.json`. Output
+goes to `vault_ai_frontend/build/web/`; promote that exact bundle only after
+the backend advertises the same release contract.
 
 The frontend has a **hard rail** in
 `vault_ai_frontend/lib/main.dart` (~L595): a release build that is
@@ -232,7 +233,7 @@ config touches that path.
       pooler config that enforces SSL server-side).
 - [ ] Alembic migrations run cleanly: `alembic upgrade head`.
 - [ ] `SELECT COUNT(*) FROM alembic_version;` returns `1` and the
-      row matches `0019_dev_wipe_deletion_reason` or later.
+      row matches `alembic heads` from the deployed source.
 - [ ] Backups enabled (nightly minimum; PITR preferred).
 - [ ] **Restore procedure verified** on a staging copy at least
       once — untested backups do not exist.
