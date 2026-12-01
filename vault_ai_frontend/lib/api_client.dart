@@ -2006,22 +2006,14 @@ class VaultAIClient {
     String? pin,
     String? zkProofToken,
   }) async {
-    final proofOnly = kEnableZkPrivateOnlyUnlock ||
-        signedAuthDeviceOfferedForToken(authToken);
-    if (proofOnly &&
-        (pin != null || zkProofToken == null || zkProofToken.isEmpty)) {
+    if (pin != null || zkProofToken == null || zkProofToken.isEmpty) {
       throw StateError('Private device approval requires an OPAQUE proof.');
     }
-    final uri = Uri.parse(proofOnly
-        ? '$baseUrl/devices/request-self-approval-proof'
-        : '$baseUrl/devices/request-self-approval');
+    final uri = Uri.parse('$baseUrl/devices/request-self-approval-proof');
     final response = await _sessionHttp.post(
       uri,
       headers: _defaultHeaders(authToken: authToken, json: true),
-      body: jsonEncode(_pinOrZkProofBody(
-        pin: pin,
-        zkProofToken: zkProofToken,
-      )),
+      body: jsonEncode({'zk_proof_token': zkProofToken}),
     );
     if (response.statusCode != 200) {
       _throwIfAuthExpired(response.statusCode, response.body);
@@ -2046,22 +2038,14 @@ class VaultAIClient {
     String? pin,
     String? zkProofToken,
   }) async {
-    final proofOnly = kEnableZkPrivateOnlyUnlock ||
-        signedAuthDeviceOfferedForToken(authToken);
-    if (proofOnly &&
-        (pin != null || zkProofToken == null || zkProofToken.isEmpty)) {
+    if (pin != null || zkProofToken == null || zkProofToken.isEmpty) {
       throw StateError('Private device approval requires an OPAQUE proof.');
     }
-    final uri = Uri.parse(proofOnly
-        ? '$baseUrl/devices/finalize-self-approval-proof'
-        : '$baseUrl/devices/finalize-self-approval');
+    final uri = Uri.parse('$baseUrl/devices/finalize-self-approval-proof');
     final response = await _sessionHttp.post(
       uri,
       headers: _defaultHeaders(authToken: authToken, json: true),
-      body: jsonEncode(_pinOrZkProofBody(
-        pin: pin,
-        zkProofToken: zkProofToken,
-      )),
+      body: jsonEncode({'zk_proof_token': zkProofToken}),
     );
     if (response.statusCode != 200) {
       _throwIfAuthExpired(response.statusCode, response.body);

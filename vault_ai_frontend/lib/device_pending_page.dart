@@ -17,7 +17,7 @@ import 'main.dart' show AppState, backendBaseUrl,
 
 const bool kEnableZkPendingDeviceProof = bool.fromEnvironment(
   'VAULTAI_ENABLE_ZK_PENDING_DEVICE_PROOF',
-  defaultValue: false,
+  defaultValue: true,
 );
 
 

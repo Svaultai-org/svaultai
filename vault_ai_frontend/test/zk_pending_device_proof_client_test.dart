@@ -121,12 +121,8 @@ void main() {
       expect(body.containsKey('pin'), isFalse);
       expect(request.body, isNot(contains('synthetic-pin-only')));
     }
-    expect(sent.first.url.path, kEnableZkPrivateOnlyUnlock
-        ? '/devices/request-self-approval-proof'
-        : '/devices/request-self-approval');
-    expect(sent.last.url.path, kEnableZkPrivateOnlyUnlock
-        ? '/devices/finalize-self-approval-proof'
-        : '/devices/finalize-self-approval');
+    expect(sent.first.url.path, '/devices/request-self-approval-proof');
+    expect(sent.last.url.path, '/devices/finalize-self-approval-proof');
     setApiClientDeviceId('');
   });
 
@@ -223,7 +219,7 @@ void main() {
     setApiClientDeviceId('');
   });
 
-  test('legacy self-approval still uses PIN when explicitly selected', () async {
+  test('self-approval rejects a PIN before transport', () async {
     final sent = <http.Request>[];
     final client = VaultAIClient(
       baseUrl: 'https://example.invalid',
@@ -232,17 +228,14 @@ void main() {
         return http.Response('{"status":"cooldown"}', 200);
       }),
     );
-    await client.requestSelfApproval(
+    await expectLater(client.requestSelfApproval(
       authToken: 'synthetic-bearer',
       pin: 'synthetic-legacy-pin',
-    );
-    final body = jsonDecode(sent.single.body) as Map<String, dynamic>;
-    expect(body, {'pin': 'synthetic-legacy-pin'});
-    expect(body.containsKey('vault_name'), isFalse);
-    expect(() => client.requestSelfApproval(
+    ), throwsStateError);
+    await expectLater(client.finalizeSelfApproval(
       authToken: 'synthetic-bearer',
       pin: 'synthetic-legacy-pin',
-      zkProofToken: 'synthetic-proof',
-    ), throwsArgumentError);
-  }, skip: kEnableZkPrivateOnlyUnlock);
+    ), throwsStateError);
+    expect(sent, isEmpty);
+  });
 }

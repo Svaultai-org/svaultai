@@ -281,7 +281,7 @@ def _verifier_free_registration_enabled() -> bool:
 
 def pending_device_proof_enabled() -> bool:
     return os.getenv(
-        "VAULTAI_ZK_PENDING_DEVICE_PROOF_ENABLED", "false",
+        "VAULTAI_ZK_PENDING_DEVICE_PROOF_ENABLED", "true",
     ).strip().lower() == "true"
 
 
