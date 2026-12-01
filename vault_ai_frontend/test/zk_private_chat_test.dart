@@ -74,6 +74,73 @@ void main() {
     expect(localFileTextExcerpt(login), isNull);
   });
 
+  test('selected-file phrase lookup returns only bounded client text', () {
+    const file = ZkLocalChatRecord(
+      kind: ZkLocalChatKind.file,
+      id: 'synthetic-agreement',
+      title: 'agreement.txt',
+      searchText: 'metadata with cancellation',
+      readableText: 'Private introduction. Cancellation requires notice. '
+          'Private conclusion.',
+    );
+    for (final prompt in [
+      'what does it say about cancellation?',
+      'find cancellation in it',
+      'search for cancellation in the file',
+    ]) {
+      final result = ZkLocalChatRouter.resolve(
+        prompt: prompt,
+        savedItems: const [],
+        files: const [file],
+        previousSelection: file,
+      );
+      expect(result.selection, same(file));
+      expect(result.action, ZkLocalChatAction.findText);
+      expect(result.textQuery, 'cancellation');
+      expect(result.maySendToGeneralAi, isFalse);
+      expect(result.mayOfferProviderEvidence, isFalse);
+      expect(
+        localFileTextMatchExcerpt(result.selection!, result.textQuery!,
+            contextCharacters: 8),
+        contains('Cancellation require'),
+      );
+      expect(localFileTextMatchExcerpt(result.selection!, result.textQuery!,
+          contextCharacters: 8)!.length, lessThan(50));
+    }
+    expect(localFileTextMatchExcerpt(file, 'no matching phrase'), isNull);
+    expect(localFileTextMatchExcerpt(file, 'cancellation',
+        contextCharacters: 501), isNull);
+    expect(
+      ZkLocalChatRouter.resolve(
+        prompt: 'find cancellation in it',
+        savedItems: const [],
+        files: const [file],
+      ).disposition,
+      ZkLocalChatDisposition.notFound,
+    );
+  });
+
+  test('phrase lookup never treats legacy metadata as readable file text', () {
+    const legacy = ZkLocalChatRecord(
+      kind: ZkLocalChatKind.file,
+      id: 'synthetic-legacy',
+      title: 'older-agreement.txt',
+      searchText: 'Cancellation requires notice',
+      requiresLegacyProof: true,
+    );
+    final result = ZkLocalChatRouter.resolve(
+      prompt: 'what does it say about cancellation?',
+      savedItems: const [],
+      files: const [legacy],
+      previousSelection: legacy,
+    );
+    expect(result.action, ZkLocalChatAction.findText);
+    expect(result.maySendToGeneralAi, isFalse);
+    expect(result.mayOfferProviderEvidence, isFalse);
+    expect(localFileTextMatchExcerpt(result.selection!, result.textQuery!),
+        isNull);
+  });
+
   test('private miss does not fall through to general AI', () {
     final result = ZkLocalChatRouter.resolve(
       prompt: 'Where is my passport?',

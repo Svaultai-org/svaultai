@@ -23353,6 +23353,28 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
                   )
                 : _Msg('assistant', reply);
           } else if (selected.kind == zk_private_chat.ZkLocalChatKind.file &&
+              local.action == zk_private_chat.ZkLocalChatAction.findText) {
+            final passage = zk_private_chat.localFileTextMatchExcerpt(
+              selected, local.textQuery ?? '',
+            );
+            final reply = selected.readableText?.trim().isNotEmpty != true
+                ? 'Text from “${selected.title}” is not available in private chat yet.'
+                : passage == null
+                    ? 'I could not find “${local.textQuery}” in the text I could read from “${selected.title}”.'
+                    : 'From “${selected.title}”:\n$passage';
+            answer = kZkChatFileCardsEnabled
+                ? _Msg(
+                    'assistant', reply,
+                    kind: ChatMessage.kVaultFile,
+                    fileId: selected.id,
+                    fileName: selected.title,
+                    mimeType: selected.mimeType,
+                    payload: selected.requiresLegacyProof
+                        ? const {'pin_free_chat_file': true}
+                        : const {'zk_private_chat_v2': true},
+                  )
+                : _Msg('assistant', reply);
+          } else if (selected.kind == zk_private_chat.ZkLocalChatKind.file &&
               kZkChatFileCardsEnabled) {
             answer = _Msg(
               'assistant',

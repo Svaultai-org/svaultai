@@ -23,7 +23,7 @@ enum ZkLocalChatDisposition {
   unsupportedAction,
 }
 
-enum ZkLocalChatAction { none, readText }
+enum ZkLocalChatAction { none, readText, findText }
 
 class ZkLocalChatRecord {
   final ZkLocalChatKind kind;
@@ -63,16 +63,18 @@ class ZkLocalChatResult {
   final List<ZkLocalChatRecord> matches;
   final ZkLocalChatRecord? selection;
   final ZkLocalChatAction action;
+  final String? textQuery;
 
   const ZkLocalChatResult(
     this.disposition, {
     this.matches = const [],
     this.selection,
     this.action = ZkLocalChatAction.none,
+    this.textQuery,
   });
 
   bool get maySendToGeneralAi => disposition == ZkLocalChatDisposition.general;
-  bool get mayOfferProviderEvidence => action != ZkLocalChatAction.readText;
+  bool get mayOfferProviderEvidence => action == ZkLocalChatAction.none;
 }
 
 String? localFileTextExcerpt(
@@ -85,6 +87,34 @@ String? localFileTextExcerpt(
   final runes = text.runes;
   if (runes.length <= maxCharacters) return text;
   return '${String.fromCharCodes(runes.take(maxCharacters))}\n\nExcerpt shown.';
+}
+
+/// Returns only a short passage around an exact match in client-decrypted V2
+/// text. A saved name, annotation, or proof-only legacy record is not treated
+/// as document content.
+String? localFileTextMatchExcerpt(
+  ZkLocalChatRecord record,
+  String query, {
+  int contextCharacters = 180,
+}) {
+  final needle = query.trim();
+  final text = record.readableText;
+  if (record.kind != ZkLocalChatKind.file ||
+      text == null ||
+      text.isEmpty ||
+      needle.isEmpty ||
+      needle.length > 120 ||
+      contextCharacters < 0 ||
+      contextCharacters > 500) {
+    return null;
+  }
+  final match = RegExp(RegExp.escape(needle), caseSensitive: false)
+      .firstMatch(text);
+  if (match == null) return null;
+  final start = (match.start - contextCharacters).clamp(0, text.length);
+  final end = (match.end + contextCharacters).clamp(0, text.length);
+  return '${start > 0 ? '…' : ''}${text.substring(start, end).trim()}'
+      '${end < text.length ? '…' : ''}';
 }
 
 class ZkChatDispatchResult {
@@ -139,6 +169,16 @@ class ZkLocalChatRouter {
     r'what\s+is\s+written\s+in\s+(?:it|that|this))[?.!]*$',
     caseSensitive: false,
   );
+  static final RegExp _findTextInSelection = RegExp(
+    r'^(?:find|search\s+for)\s+(.{1,120}?)\s+in\s+'
+    r'(?:it|that|this|the\s+file)[?.!]*$',
+    caseSensitive: false,
+  );
+  static final RegExp _askAboutSelectedText = RegExp(
+    r'^what\s+does\s+(?:it|that|this)\s+say\s+about\s+'
+    r'(.{1,120}?)[?.!]*$',
+    caseSensitive: false,
+  );
   static final RegExp _contextReference = RegExp(
     r'\b(it|its|that|this|these|those|one|ones|same)\b',
     caseSensitive: false,
@@ -157,6 +197,8 @@ class ZkLocalChatRouter {
   static bool referencesPreviousPrivateResult(String prompt) =>
       _contextReference.hasMatch(prompt) ||
       _readTextFollowUp.hasMatch(prompt.trim()) ||
+      _findTextInSelection.hasMatch(prompt.trim()) ||
+      _askAboutSelectedText.hasMatch(prompt.trim()) ||
       _relatedCue.hasMatch(prompt) ||
       _ordinalFollowUp.hasMatch(prompt);
   static const Set<String> _stop = {
@@ -290,6 +332,24 @@ class ZkLocalChatRouter {
         matches: [current.single],
         selection: current.single,
         action: ZkLocalChatAction.readText,
+      );
+    }
+    final textSearch = _findTextInSelection.firstMatch(query) ??
+        _askAboutSelectedText.firstMatch(query);
+    if (textSearch != null) {
+      final previous = previousSelection;
+      final current = previous == null || previous.kind != ZkLocalChatKind.file
+          ? <ZkLocalChatRecord>[]
+          : files.where((file) => file.id == previous.id).toList();
+      if (current.length != 1) {
+        return const ZkLocalChatResult(ZkLocalChatDisposition.notFound);
+      }
+      return ZkLocalChatResult(
+        ZkLocalChatDisposition.found,
+        matches: [current.single],
+        selection: current.single,
+        action: ZkLocalChatAction.findText,
+        textQuery: textSearch.group(1)!.trim(),
       );
     }
     if (_followUp.hasMatch(query)) {

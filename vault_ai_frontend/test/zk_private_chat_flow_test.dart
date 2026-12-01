@@ -275,6 +275,50 @@ void main() {
     expect(generalCalls, 0);
   });
 
+  test('phrase follow-up uses fresh V2 text and fails closed when removed',
+      () async {
+    const stale = ZkLocalChatRecord(
+      kind: ZkLocalChatKind.file,
+      id: 'agreement',
+      title: 'old-agreement.txt',
+      readableText: 'The STALE cancellation policy.',
+    );
+    var current = const <ZkLocalChatRecord>[
+      ZkLocalChatRecord(
+        kind: ZkLocalChatKind.file,
+        id: 'agreement',
+        title: 'agreement.txt',
+        readableText: 'The CURRENT cancellation policy.',
+      ),
+    ];
+    var generalCalls = 0;
+    final flow = ZkPrivateChatFlow(
+      accessIsCurrent: () => true,
+      loadIndex: () async => ZkPrivateChatIndex(
+        savedItems: const [], files: current, incomplete: false,
+      ),
+      sendGeneral: (_, __) async {
+        generalCalls++;
+        return 'unexpected network reply';
+      },
+    );
+    flow.rememberLocalSelection(stale);
+    final found = await flow.run('what does it say about cancellation?');
+    expect(found.local.action, ZkLocalChatAction.findText);
+    expect(found.local.selection?.title, 'agreement.txt');
+    expect(localFileTextMatchExcerpt(
+        found.local.selection!, found.local.textQuery!),
+        contains('CURRENT'));
+    expect(localFileTextMatchExcerpt(
+        found.local.selection!, found.local.textQuery!),
+        isNot(contains('STALE')));
+    expect(found.local.mayOfferProviderEvidence, isFalse);
+    current = const [];
+    final removed = await flow.run('find cancellation in it');
+    expect(removed.local.disposition, ZkLocalChatDisposition.notFound);
+    expect(generalCalls, 0);
+  });
+
   test('ordinal follow-up refreshes proof mode for each listed choice',
       () async {
     var generalCalls = 0;
