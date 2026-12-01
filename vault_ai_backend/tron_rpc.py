@@ -213,7 +213,8 @@ def _post_tron_json(
         with urllib.request.urlopen(
             request, timeout=timeout,
         ) as resp:
-            raw = resp.read()
+            from provider_response_limits import read_urllib_response
+            raw = read_urllib_response(resp, limit=1_048_576)
 
     except urllib.error.HTTPError as http_err:
         status = int(getattr(http_err, "code", 0) or 0)
@@ -244,6 +245,13 @@ def _post_tron_json(
         parsed = json.loads(raw.decode("utf-8"))
     except Exception:
         raise TronRpcError(REASON_TRON_PROVIDER_ERROR)
+    from provider_response_limits import (
+        ProviderResponseTooLarge, validate_json_shape,
+    )
+    try:
+        validate_json_shape(parsed)
+    except ProviderResponseTooLarge as exc:
+        raise TronRpcError(REASON_TRON_PROVIDER_ERROR) from exc
     return parsed
 
 

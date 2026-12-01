@@ -352,20 +352,26 @@ def _http_get(url: str, *, params: dict[str, Any]) -> dict[str, Any]:
 
     try:
         with httpx.Client(timeout=_TIMEOUT_SECS) as client:
-            resp = client.get(url, params=params)
+            from provider_response_limits import read_httpx_response
+            status_code, raw_response = read_httpx_response(
+                client, "GET", url, params=params, limit=2_097_152,
+            )
     except httpx.TimeoutException:
         logger.warning("[TX-INDEXER] upstream_timeout")
         raise TxIndexerError("upstream_timeout")
-    except (httpx.HTTPError, OSError):
+    except (httpx.HTTPError, OSError, ValueError):
         logger.warning("[TX-INDEXER] upstream_io")
         raise TxIndexerError("upstream_io")
-    if resp.status_code != 200:
+    if status_code != 200:
         logger.warning(
-            "[TX-INDEXER] upstream_http status=%s", resp.status_code,
+            "[TX-INDEXER] upstream_http status=%s", status_code,
         )
         raise TxIndexerError("upstream_http")
     try:
-        body = resp.json()
+        import json
+        from provider_response_limits import validate_json_shape
+        body = json.loads(raw_response)
+        validate_json_shape(body)
     except (ValueError, TypeError):
         logger.warning("[TX-INDEXER] upstream_json")
         raise TxIndexerError("upstream_json")

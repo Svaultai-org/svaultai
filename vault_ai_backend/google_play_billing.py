@@ -327,33 +327,56 @@ class GooglePlayPublisherClient:
             path=path,
             body=body,
         )
-        post = self._bridge_post or httpx.post
+        headers = {
+            "Content-Type": "application/json",
+            BRIDGE_TIMESTAMP_HEADER: timestamp,
+            BRIDGE_NONCE_HEADER: nonce,
+            BRIDGE_SIGNATURE_HEADER: signature,
+        }
         try:
-            response = post(
-                f"{base_url}{path}",
-                content=body,
-                headers={
-                    "Content-Type": "application/json",
-                    BRIDGE_TIMESTAMP_HEADER: timestamp,
-                    BRIDGE_NONCE_HEADER: nonce,
-                    BRIDGE_SIGNATURE_HEADER: signature,
-                },
-                timeout=20,
-            )
+            from provider_response_limits import ProviderResponseTooLarge
+            if self._bridge_post is not None:
+                # The injection path is used by deterministic tests. Enforce
+                # the same bound even though its fake response is preloaded.
+                response = self._bridge_post(
+                    f"{base_url}{path}", content=body, headers=headers,
+                    timeout=20,
+                )
+                response_body = bytes(response.content)
+                if len(response_body) > 65_536:
+                    raise ProviderResponseTooLarge("bridge response too large")
+                response_status = int(response.status_code)
+                response_headers = response.headers
+            else:
+                with httpx.Client(timeout=20) as client:
+                    with client.stream(
+                        "POST", f"{base_url}{path}", content=body,
+                        headers=headers,
+                    ) as response:
+                        declared = response.headers.get("content-length")
+                        if declared is not None and declared.isdecimal() and int(declared) > 65_536:
+                            raise ProviderResponseTooLarge("bridge response too large")
+                        chunks = bytearray()
+                        for chunk in response.iter_bytes():
+                            if len(chunks) + len(chunk) > 65_536:
+                                raise ProviderResponseTooLarge("bridge response too large")
+                            chunks.extend(chunk)
+                        response_body = bytes(chunks)
+                        response_status = int(response.status_code)
+                        response_headers = response.headers
         except Exception as exc:
             raise GooglePlayTransientError(
                 "Google Play bridge is temporarily unavailable"
             ) from exc
 
-        response_body = bytes(response.content)
         supplied_response_signature = str(
-            response.headers.get(BRIDGE_RESPONSE_SIGNATURE_HEADER, "")
+            response_headers.get(BRIDGE_RESPONSE_SIGNATURE_HEADER, "")
         )
         expected_response_signature = self._response_signature(
             secret=secret,
             timestamp=timestamp,
             nonce=nonce,
-            status=int(response.status_code),
+            status=response_status,
             body=response_body,
         )
         if not hmac.compare_digest(
@@ -364,6 +387,8 @@ class GooglePlayPublisherClient:
             )
         try:
             decoded = json.loads(response_body.decode("utf-8"))
+            from provider_response_limits import validate_json_shape
+            validate_json_shape(decoded, max_nodes=2000, max_string=16_384)
         except Exception as exc:
             raise GooglePlayVerificationError(
                 "invalid Google Play bridge response"
@@ -372,7 +397,7 @@ class GooglePlayPublisherClient:
             raise GooglePlayVerificationError(
                 "invalid Google Play bridge response"
             )
-        status = int(response.status_code)
+        status = response_status
         error_code = str(decoded.get("error") or "")
         if status == 404 and error_code == "purchase_not_found":
             raise GooglePlayPurchaseNotFoundError(
@@ -432,8 +457,15 @@ class GooglePlayPublisherClient:
             f"applications/{quote(package, safe='')}/purchases/"
             f"subscriptionsv2/tokens/{quote(purchase_token, safe='')}"
         )
-        response = self._authorized_session().get(url, timeout=20)
+        session = self._authorized_session()
+        try:
+            response = session.get(url, timeout=20, stream=True)
+        except TypeError:
+            # Deterministic injected sessions can predate streaming support.
+            response = session.get(url, timeout=20)
         if response.status_code != 200:
+            if hasattr(response, "close"):
+                response.close()
             if response.status_code in {401, 403}:
                 raise GooglePlayConfigurationError(
                     "Android Publisher credentials are not authorized"
@@ -450,7 +482,15 @@ class GooglePlayPublisherClient:
                 f"Android Publisher verification failed ({response.status_code})"
             )
         try:
-            payload = response.json()
+            if hasattr(response, "iter_content"):
+                from provider_response_limits import (
+                    read_requests_response, validate_json_shape,
+                )
+                raw = read_requests_response(response, limit=65_536)
+                payload = json.loads(raw)
+                validate_json_shape(payload, max_nodes=2000, max_string=16_384)
+            else:
+                payload = response.json()
         except Exception as exc:
             raise GooglePlayVerificationError(
                 "invalid Android Publisher response"
@@ -477,7 +517,13 @@ class GooglePlayPublisherClient:
             f"{quote(product_id, safe='')}/tokens/"
             f"{quote(purchase_token, safe='')}:acknowledge"
         )
-        response = self._authorized_session().post(url, json={}, timeout=20)
+        session = self._authorized_session()
+        try:
+            response = session.post(url, json={}, timeout=20, stream=True)
+        except TypeError:
+            response = session.post(url, json={}, timeout=20)
+        if hasattr(response, "close"):
+            response.close()
         if response.status_code not in {200, 204}:
             raise GooglePlayTransientError(
                 f"Google Play acknowledgement failed ({response.status_code})"

@@ -105,7 +105,8 @@ def _post_json_rpc(
         with urllib.request.urlopen(
             request, timeout=timeout,
         ) as resp:
-            raw = resp.read()
+            from provider_response_limits import read_urllib_response
+            raw = read_urllib_response(resp, limit=1_048_576)
     except urllib.error.URLError:
         raise SolanaRpcError(REASON_RPC_UNREACHABLE)
     except TimeoutError:
@@ -120,6 +121,13 @@ def _post_json_rpc(
         raise SolanaRpcError(REASON_RPC_ERROR)
     if "error" in parsed:
         raise SolanaRpcError(REASON_RPC_ERROR)
+    from provider_response_limits import (
+        ProviderResponseTooLarge, validate_json_shape,
+    )
+    try:
+        validate_json_shape(parsed)
+    except ProviderResponseTooLarge as exc:
+        raise SolanaRpcError(REASON_RPC_ERROR) from exc
     return parsed
 
 

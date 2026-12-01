@@ -591,31 +591,37 @@ class RpcLowLevelClassification(unittest.TestCase):
         client_ctx.__enter__ = mock.MagicMock(return_value=client_ctx)
         client_ctx.__exit__ = mock.MagicMock(return_value=False)
         if isinstance(side_effect_or_resp, BaseException):
-            client_ctx.post = mock.MagicMock(
+            client_ctx.stream = mock.MagicMock(
                 side_effect=side_effect_or_resp,
             )
         elif callable(side_effect_or_resp) and (
             not isinstance(side_effect_or_resp, mock.MagicMock)
         ):
-            client_ctx.post = side_effect_or_resp
+            client_ctx.stream = side_effect_or_resp
         else:
-            client_ctx.post = mock.MagicMock(
-                return_value=side_effect_or_resp,
-            )
+            stream_ctx = mock.MagicMock()
+            stream_ctx.__enter__ = mock.MagicMock(return_value=side_effect_or_resp)
+            stream_ctx.__exit__ = mock.MagicMock(return_value=False)
+            client_ctx.stream = mock.MagicMock(return_value=stream_ctx)
         return client_ctx
 
     def _fake_resp(self, status_code, body_bytes=None, body_json=None):
         r = mock.MagicMock()
         r.status_code = status_code
         if body_bytes is not None:
+            r.iter_bytes = mock.MagicMock(return_value=iter([body_bytes]))
             def _raise():
                 import json as _json
                 raise _json.JSONDecodeError("boom", "x", 0)
             r.json = mock.MagicMock(side_effect=_raise)
         elif body_json is not None:
+            import json as _json
+            r.iter_bytes = mock.MagicMock(return_value=iter([_json.dumps(body_json).encode()]))
             r.json = mock.MagicMock(return_value=body_json)
         else:
+            r.iter_bytes = mock.MagicMock(return_value=iter([b'{"result":"0x1"}']))
             r.json = mock.MagicMock(return_value={"result": "0x1"})
+        r.headers = {}
         return r
 
     def _emit(self, side_effect_or_resp):

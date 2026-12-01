@@ -8,6 +8,9 @@ import re
 from typing import Optional
 
 import httpx
+from provider_response_limits import (
+    ProviderResponseTooLarge, read_httpx_response, validate_json_shape,
+)
 
 
 logger = logging.getLogger("evm_rpc")
@@ -122,8 +125,8 @@ def _emit_rpc_at_url(rpc_url: str, method: str, params: list) -> dict:
     }
     try:
         with httpx.Client(timeout=_TIMEOUT_SECS) as client:
-            resp = client.post(
-                rpc_url, json=payload,
+            status_code, raw_response = read_httpx_response(
+                client, "POST", rpc_url, limit=1_048_576, json=payload,
                 headers={
                     "content-type": "application/json",
                     "accept":       "application/json",
@@ -138,26 +141,27 @@ def _emit_rpc_at_url(rpc_url: str, method: str, params: list) -> dict:
         # non-delivery. Conservative: treat every timeout as ambiguous.
         logger.warning("[EVM-RPC] upstream_timeout method=%s", method)
         raise EvmRpcError("upstream_timeout", is_ambiguous=True)
-    except (httpx.HTTPError, OSError):
+    except (httpx.HTTPError, OSError, ProviderResponseTooLarge):
         # Includes ConnectionError, ProtocolError, ReadError,
         # ConnectionResetError. The request bytes may have been
         # written to the socket and received by the upstream before
         # the response was lost -- ambiguous.
         logger.warning("[EVM-RPC] upstream_io method=%s", method)
         raise EvmRpcError("upstream_io", is_ambiguous=True)
-    if resp.status_code != 200:
+    if status_code != 200:
         # HTTP != 200: the upstream (or an intermediary) responded with
         # a non-success status. 5xx especially can happen AFTER the
         # request reached the RPC node -- we cannot prove the node
         # did not process the raw tx. Conservative: ambiguous.
         logger.warning(
             "[EVM-RPC] upstream_http method=%s status=%s",
-            method, resp.status_code,
+            method, status_code,
         )
         raise EvmRpcError("upstream_http", is_ambiguous=True)
     try:
-        body = resp.json()
-    except (json.JSONDecodeError, ValueError):
+        body = json.loads(raw_response)
+        validate_json_shape(body)
+    except (json.JSONDecodeError, ValueError, ProviderResponseTooLarge):
         # HTTP 200 + unparseable body. Node responded but the body is
         # corrupt/truncated -- we don't know the outcome.
         logger.warning("[EVM-RPC] upstream_json method=%s", method)
@@ -214,14 +218,17 @@ def emit_readonly_rpc_batch_at_url(rpc_url: str, calls: list[tuple[str, list]]) 
                for i, (method, params) in enumerate(calls, 1)]
     try:
         with httpx.Client(timeout=_TIMEOUT_SECS) as client:
-            response = client.post(rpc_url, json=payload,
-                                   headers={"content-type": "application/json", "accept": "application/json"})
-        if response.status_code != 200:
+            status_code, raw_response = read_httpx_response(
+                client, "POST", rpc_url, limit=1_048_576, json=payload,
+                headers={"content-type": "application/json", "accept": "application/json"},
+            )
+        if status_code != 200:
             raise EvmRpcError("upstream_http")
-        body = response.json()
+        body = json.loads(raw_response)
+        validate_json_shape(body)
     except httpx.TimeoutException:
         raise EvmRpcError("upstream_timeout") from None
-    except (httpx.HTTPError, OSError):
+    except (httpx.HTTPError, OSError, ProviderResponseTooLarge):
         raise EvmRpcError("upstream_io") from None
     except (ValueError, json.JSONDecodeError):
         raise EvmRpcError("upstream_json") from None
