@@ -48,6 +48,7 @@ import 'services/legacy_saved_item_replacement.dart' as legacy_item_replace;
 import 'services/legacy_saved_item_deletion.dart' as legacy_item_delete;
 import 'services/legacy_content_migration_stager.dart' as legacy_stage;
 import 'services/legacy_content_retirement_coordinator.dart' as legacy_retire;
+import 'services/pin_verifier_retirement.dart' as verifier_retire;
 import 'services/legacy_private_migration_transport.dart' as private_stage;
 import 'services/legacy_stage_pin_lease.dart';
 import 'services/zk_pin_gate_migration_handoff.dart';
@@ -892,6 +893,17 @@ const bool kEnablePrivateLegacyRetireOnDemand = bool.fromEnvironment(
   'VAULTAI_ENABLE_PRIVATE_LEGACY_RETIRE_ON_DEMAND',
   defaultValue: false,
 );
+
+// An irreversible, separately enabled final step. Keep this off until the
+// strict backend gate and every signed private feature are deployed together.
+const bool kEnablePinVerifierRetirement = bool.fromEnvironment(
+  'VAULTAI_ENABLE_ZK_PIN_VERIFIER_RETIRE',
+  defaultValue: false,
+) && kPrivateOnlyUnlockEnabled && kEnablePrivateLegacyRetireOnDemand &&
+    kSignedReadOffersClientEnabled && kSignedFileCreateClientEnabled &&
+    kSignedFileMutationClientEnabled && kSignedPasswordAnalysisClientEnabled &&
+    kSignedBeneficiaryClientEnabled && kSignedPrivateChatClientEnabled &&
+    kSignedPrivateChatLocalReadersReady;
 
 const bool kEnableLegacyMemoryV2ActiveMutation = bool.fromEnvironment(
   'VAULTAI_ENABLE_LEGACY_MEMORY_V2_ACTIVE_MUTATION',
@@ -5773,6 +5785,16 @@ Future<Map<String, dynamic>> _zkHttpPost(
       privateOnlyBuild: kPrivateOnlyUnlockEnabled,
       clientReady:
           kZkPrivateOnlyClientReady && kPrivateWalletFeatureParityReady,
+    ));
+  }
+  if (path == '/auth/zk-pin-verifier-retire') {
+    if (!kEnablePinVerifierRetirement || !kZkPrivateOnlyClientReady ||
+        !kPrivateWalletFeatureParityReady) {
+      throw StateError('PIN verifier retirement is unavailable');
+    }
+    headers.addAll(strictPinFreeClientHeaders(
+      privateOnlyBuild: kPrivateOnlyUnlockEnabled,
+      clientReady: kZkPrivateOnlyClientReady && kPrivateWalletFeatureParityReady,
     ));
   }
   final deviceId = apiClientDeviceId();
@@ -15735,6 +15757,8 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
       _showSnack('Unlock your vault to prepare older content.');
       return;
     }
+    final sessionToken = app.sessionToken!;
+    final vaultId = app.vaultId;
     setState(() => _privateLegacyStageBusy = true);
     var ownerStarted = false;
     var itemsVerified = 0;
@@ -15785,6 +15809,67 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
           : 'Switched ${retired.itemsRetired} saved items and '
               '${retired.filesRetired} files to private access. '
               '${retired.receiptsExpired} verification receipts expired.';
+      var verifierText = '';
+      if (kEnablePinVerifierRetirement && retired != null) {
+        if (!verifier_retire.localPinVerifierRetirementReady(result, retired)) {
+          verifierText = ' PIN protection still needs another upgrade pass.';
+        } else {
+          final approved = await showDialog<bool>(
+            context: context,
+            builder: (dialogContext) => AlertDialog(
+              title: const Text('Finish PIN protection'),
+              content: const Text('The verified older copies are ready. '
+                  'Remove the obsolete PIN verifier for this vault? This '
+                  'cannot be undone. The server will refuse if any older '
+                  'PIN-based records remain.'),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(dialogContext, false),
+                  child: const Text('Later'),
+                ),
+                FilledButton(
+                  onPressed: () => Navigator.pop(dialogContext, true),
+                  child: const Text('Finish protection'),
+                ),
+              ],
+            ),
+          );
+          if (!mounted) return;
+          if (approved == true) {
+            try {
+              await verifier_retire.PinVerifierRetirement(
+                enabled: true,
+                accessIsCurrent: () => app.unlocked &&
+                    app.sessionToken == sessionToken &&
+                    app.vaultId == vaultId,
+                freshProof: () async {
+                  final proof = await requestZkDeviceActionProof(
+                    context, app, sessionToken, 'Finish PIN protection',
+                  );
+                  if (proof == null) {
+                    throw StateError('Owner verification was cancelled');
+                  }
+                  return proof;
+                },
+                post: (body) => _zkHttpPost(
+                  '/auth/zk-pin-verifier-retire', body,
+                  bearerToken: sessionToken,
+                ),
+              ).complete(staged: result, retired: retired,
+                  ownerInitiated: true);
+              verifierText = ' The obsolete PIN verifier was removed.';
+            } catch (_) {
+              // A lost response could also follow a successful commit.
+              verifierText = ' PIN verifier retirement could not be '
+                  'confirmed. Sign in again to check its status. Your saved '
+                  'vault data is preserved.';
+            }
+          } else {
+            verifierText = ' PIN verifier retirement remains pending.';
+          }
+        }
+      }
+      if (!mounted) return;
       await showDialog<void>(
         context: context,
         builder: (dialogContext) => AlertDialog(
@@ -15792,9 +15877,9 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
                   kEnablePrivateLegacyRetireOnDemand
               ? 'Older content upgrade' : 'Older content preparation'),
           content: Text(deferred == 0
-              ? '$summary $completionText'
+              ? '$summary $completionText$verifierText'
               : '$summary $deferred items or files still need a later '
-                  'upgrade pass. $completionText'),
+                  'upgrade pass. $completionText$verifierText'),
           actions: [TextButton(
             onPressed: () => Navigator.pop(dialogContext),
             child: const Text('Done'),
