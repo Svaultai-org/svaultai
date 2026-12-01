@@ -25,10 +25,10 @@ class DeviceGateExemptionTests(unittest.TestCase):
         self.assertIn("/auth/logout", ROUTES_EXEMPT_FROM_DEVICE_GATE)
 
                                                                         
-    def test_device_register_is_exempt(self):
+    def test_device_register_requires_trusted_session(self):
                                                                   
                                                                  
-        self.assertIn("/devices/register", ROUTES_EXEMPT_FROM_DEVICE_GATE)
+        self.assertNotIn("/devices/register", ROUTES_EXEMPT_FROM_DEVICE_GATE)
 
     def test_devices_me_is_exempt(self):
                                                                       
@@ -101,7 +101,6 @@ class DeviceGateExemptionTests(unittest.TestCase):
                 "/auth/login",
                 "/auth/me",
                 "/auth/logout",
-                "/devices/register",
                 "/devices/me",
                 "/devices/diagnose-trust",
                 "/devices/dev/cleanup-pending",

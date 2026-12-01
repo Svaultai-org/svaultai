@@ -13,6 +13,7 @@ import pytest
 from fastapi import HTTPException, Request
 
 import auth_local
+import device_gate
 import device_monitor
 from routes import auth_routes, auth_zk_routes, device_routes
 
@@ -87,20 +88,42 @@ def test_register_cannot_undo_manual_revocation_with_bound_bearer():
     assert device_check.endswith("FOR UPDATE")
 
 
-def test_legacy_unbound_current_session_binds_once_under_lock():
+def test_stolen_unbound_session_cannot_bind_device_under_lock():
     conn = mock.MagicMock()
     conn.cursor.return_value.fetchone.side_effect = [
         {"vault_id": VAULT}, current_session(device_id=None),
     ]
-    outcome = {"revoked_other_count": 1, "created": True}
     with mock.patch.object(device_monitor, "get_db", return_value=conn), \
-         mock.patch.object(device_monitor, "apply_login_device_takeover", return_value=outcome) as takeover:
-        assert register() == {"status": "trusted", "is_first_device": False, "created": True}
+         mock.patch.object(device_monitor, "apply_login_device_takeover") as takeover:
+        with pytest.raises(HTTPException) as err:
+            register()
+    assert err.value.status_code == 403
+    assert err.value.detail["code"] == "device_reauth_required"
     calls = conn.cursor.return_value.execute.call_args_list
-    assert "UPDATE auth_sessions SET device_id" in calls[2].args[0]
-    assert calls[2].args[1] == (DEVICE, TOKEN)
-    assert takeover.call_args.args[0] is conn.cursor.return_value
-    conn.commit.assert_called_once()
+    assert len(calls) == 2
+    takeover.assert_not_called()
+    conn.commit.assert_not_called()
+    conn.rollback.assert_called_once()
+
+
+def test_register_gate_rejects_unbound_bearer_before_device_lookup():
+    with mock.patch.object(device_gate, "_lookup_device_status") as lookup:
+        with pytest.raises(HTTPException) as err:
+            asyncio.run(device_gate.verify_trusted_device(
+                request(), {"vault_id": VAULT, "token_id": TOKEN,
+                            "device_id": None},
+            ))
+    assert err.value.status_code == 403
+    assert err.value.detail["code"] == "device_session_mismatch"
+    lookup.assert_not_called()
+
+
+def test_register_gate_allows_credential_bound_trusted_device():
+    principal = {"vault_id": VAULT, "token_id": TOKEN, "device_id": DEVICE}
+    with mock.patch.object(device_gate, "_lookup_device_status", return_value="trusted"):
+        assert asyncio.run(device_gate.verify_trusted_device(
+            request(), principal,
+        )) is principal
 
 
 def test_issuer_device_failure_rolls_back_before_token_is_built():

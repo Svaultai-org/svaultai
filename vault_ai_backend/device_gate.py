@@ -25,7 +25,6 @@ ROUTES_EXEMPT_FROM_DEVICE_GATE = frozenset({
     "/auth/logout",
 
                                                                    
-    "/devices/register",
     "/devices/me",
     "/devices/diagnose-trust",
     "/devices/dev/cleanup-pending",

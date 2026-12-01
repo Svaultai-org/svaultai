@@ -26,10 +26,11 @@ class _FakeCursor:
     # record the SQL for assertions and return sensible fetchall/one
     # values.
 
-    def __init__(self, sql_log, revoked_ids, prior_row):
+    def __init__(self, sql_log, revoked_ids, prior_row, session_device_id=None):
         self.sql_log = sql_log
         self._revoked_ids = revoked_ids
         self._prior_row = prior_row
+        self._session_device_id = session_device_id
         self._pending: list = []
 
     def execute(self, sql, _params=None):
@@ -45,7 +46,7 @@ class _FakeCursor:
             self._pending = [{"vault_id": "fixture-vault"}]
         elif stripped.startswith("SELECT DEVICE_ID, REVOKED_AT, REVOKED_REASON"):
             self._pending = [{
-                "device_id": None, "revoked_at": None,
+                "device_id": self._session_device_id, "revoked_at": None,
                 "revoked_reason": None, "unexpired": True,
             }]
         else:
@@ -61,7 +62,7 @@ class _FakeCursor:
 
 
 class FakeConnection:
-    def __init__(self, revoked_ids=None, prior_row=None):
+    def __init__(self, revoked_ids=None, prior_row=None, session_device_id=None):
         self._revoked_ids = revoked_ids or []
         self._prior_row = prior_row
         self.sql_log: list[str] = []
@@ -69,6 +70,7 @@ class FakeConnection:
         self.rolled_back = False
         self._cursor = _FakeCursor(
             self.sql_log, self._revoked_ids, self._prior_row,
+            session_device_id,
         )
 
     def cursor(self, *_args, **_kwargs):
@@ -203,7 +205,8 @@ class RegisterOrRefreshDelegatesToPrimitiveTests(unittest.TestCase):
     # front-end code that reads ``result['status']`` keeps working.
 
     def test_new_device_returns_trusted(self):
-        conn = FakeConnection(revoked_ids=[], prior_row=None)
+        conn = FakeConnection(revoked_ids=[], prior_row=None,
+                              session_device_id="dev-new")
         original = _swap_get_db(conn)
         try:
             result = device_monitor.register_or_refresh(
@@ -225,7 +228,8 @@ class RegisterOrRefreshDelegatesToPrimitiveTests(unittest.TestCase):
         self.assertTrue(result["is_first_device"])
 
     def test_existing_device_still_returns_trusted(self):
-        conn = FakeConnection(revoked_ids=[], prior_row={"status": "trusted"})
+        conn = FakeConnection(revoked_ids=[], prior_row={"status": "trusted"},
+                              session_device_id="dev-existing")
         original = _swap_get_db(conn)
         try:
             result = device_monitor.register_or_refresh(
@@ -250,7 +254,8 @@ class RegisterOrRefreshDelegatesToPrimitiveTests(unittest.TestCase):
         # protected endpoint pending an approval from another device.
         for prior in (None, {"status": "pending"}, {"status": "trusted"}):
             with self.subTest(prior=prior):
-                conn = FakeConnection(revoked_ids=[], prior_row=prior)
+                conn = FakeConnection(revoked_ids=[], prior_row=prior,
+                                      session_device_id="dev-any")
                 original = _swap_get_db(conn)
                 try:
                     result = device_monitor.register_or_refresh(

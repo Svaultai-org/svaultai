@@ -184,9 +184,10 @@ def register_or_refresh(
 ) -> dict:
     """Refresh only the still-current session's device, never pivot a bearer.
 
-    A pre-existing session without a device binding may bind once. Subsequent
-    requests must match that binding. Revalidation under the issuer's vault
-    lock prevents an old request from undoing a newer login's takeover.
+    Registration refreshes only the device bound by a credential-verified
+    login. An unbound bearer cannot name a new trusted device. Revalidation
+    under the issuer's vault lock prevents an old request from undoing a
+    newer login's takeover.
     """
     conn = get_db()
     try:
@@ -194,23 +195,19 @@ def register_or_refresh(
         session = lock_and_validate_current_session(
             cur, vault_id=vault_id, session_token_id=session_token_id,
         )
-        if session["device_id"] and session["device_id"] != device_id:
-            raise HTTPException(status_code=403, detail={"code": "device_session_mismatch"})
-        if session["device_id"]:
-            cur.execute(
-                "SELECT status FROM trusted_devices WHERE vault_id = %s AND device_id = %s FOR UPDATE",
-                (vault_id, device_id),
-            )
-            device = cur.fetchone()
-            if device and device["status"] == "revoked":
-                # Explicit revocation requires a fresh credential-verified
-                # login; possession of the old bearer cannot undo it.
-                raise HTTPException(status_code=403, detail={"code": "device_revoked"})
         if not session["device_id"]:
-            cur.execute(
-                "UPDATE auth_sessions SET device_id = %s WHERE token_id = %s",
-                (device_id, session_token_id),
-            )
+            raise HTTPException(status_code=403, detail={"code": "device_reauth_required"})
+        if session["device_id"] != device_id:
+            raise HTTPException(status_code=403, detail={"code": "device_session_mismatch"})
+        cur.execute(
+            "SELECT status FROM trusted_devices WHERE vault_id = %s AND device_id = %s FOR UPDATE",
+            (vault_id, device_id),
+        )
+        device = cur.fetchone()
+        if device and device["status"] == "revoked":
+            # Explicit revocation requires a fresh credential-verified
+            # login; possession of the old bearer cannot undo it.
+            raise HTTPException(status_code=403, detail={"code": "device_revoked"})
         outcome = apply_login_device_takeover(
             cur, vault_id=vault_id, device_id=device_id, label=label,
             user_agent_brand=user_agent_brand, ip_prefix=ip_prefix,
