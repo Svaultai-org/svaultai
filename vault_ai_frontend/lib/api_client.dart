@@ -999,12 +999,9 @@ class MemorySaveReadbackException implements Exception {
 /// encrypted request.
 const int kCryptoProtocolVersion = 2;
 
-/// Pure function that builds the JSON map sent as the /chat request
-/// body. Exposed at top level so tests can call it directly with a
-/// null-origin scenario (the pre-fix ZK-path shape) and prove the
-/// KDF fields are absent — the concrete evidence the review gate
-/// asked for. Never touches HTTP, sessions, crypto state, or
-/// singletons; every input is a parameter.
+/// The legacy chat request shape contained a raw PIN. Keep this entry point
+/// for older callers, but reject it before any request can be constructed.
+/// OPAQUE sessions use the private chat path instead.
 Map<String, dynamic> buildChatRequestBody({
   required String encryptedMessage,
   required String vaultName,
@@ -1015,24 +1012,7 @@ Map<String, dynamic> buildChatRequestBody({
   String? kdfSaltUsed,
   int? kdfIterationsUsed,
 }) {
-  if (kPrivateOnlyTransportRejectPin) {
-    throw StateError('Older PIN-based chat is unavailable in private mode.');
-  }
-  return <String, dynamic>{
-    'encrypted_message': encryptedMessage,
-    'vault_name': '',
-    'pin': pin,
-    'uploaded_file_ids': uploadedFileIds ?? const <String>[],
-    // Client-declared protocol version. Backend uses THIS (not a
-    // header) to gate whether the KDF fields are mandatory.
-    'crypto_protocol_version': kCryptoProtocolVersion,
-    if (appLocale != null && appLocale.isNotEmpty) 'app_locale': appLocale,
-    if (selectionHint != null && selectionHint.isNotEmpty)
-      'selection_hint': selectionHint,
-    if (kdfSaltUsed != null && kdfSaltUsed.isNotEmpty)
-      'kdf_salt_used': kdfSaltUsed,
-    if (kdfIterationsUsed != null) 'kdf_iterations_used': kdfIterationsUsed,
-  };
+  throw StateError('Older PIN-based chat is unavailable. Use private chat.');
 }
 
 /// Server returned 400 "Invalid PIN or corrupted data" from
