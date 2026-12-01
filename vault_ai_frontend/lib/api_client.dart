@@ -35,6 +35,8 @@ import 'services/linked_inheritance_v2_readback_proof.dart'
     as linked_inh_proof;
 import 'services/linked_inheritance_v2_item_import.dart'
     as linked_inh_items;
+import 'services/linked_inheritance_v2_legacy_item_import.dart'
+    as linked_inh_legacy_items;
 import 'services/zk_active_sk_vault.dart' as zk_sk_store;
 import 'services/private_content_pin_guard.dart' as private_content_guard;
 
@@ -3463,6 +3465,93 @@ class VaultAIClient {
       },
     );
   }
+
+  /// Copy older saved-item ciphertext after release. The beneficiary device
+  /// decrypts with the released old key and encrypts under its own MVK; no
+  /// PIN, old key, or plaintext saved-item payload is posted to the server.
+  Future<linked_inh_legacy_items.LinkedV2LegacySavedItemImport>
+      importLinkedOldInheritanceV2LegacySavedItems({
+    required String authToken,
+    required String beneficiaryVaultId,
+    required SecretKey beneficiaryMvk,
+    required linked_inh_release.ReleasedLinkedInheritanceV2 released,
+    required linked_inh_proof.LinkedReadbackReceipt readbackReceipt,
+    bool Function()? responseIsCurrent,
+  }) async {
+    const enabled = bool.fromEnvironment(
+      'VAULTAI_ENABLE_LINKED_INHERITANCE_LEGACY_ITEM_IMPORT',
+      defaultValue: false,
+    );
+    if (!enabled) {
+      throw StateError('Linked legacy item import is unavailable');
+    }
+    void checkAccess() {
+      _requireSavedItemKey(beneficiaryMvk);
+      if (zk_mvk_store.ZkActiveMvk.currentVaultId() !=
+              beneficiaryVaultId ||
+          !identical(zk_mvk_store.ZkActiveMvk.current(), beneficiaryMvk) ||
+          responseIsCurrent?.call() == false) {
+        throw StateError('Beneficiary vault access changed');
+      }
+    }
+
+    Future<Map<String, dynamic>> request(
+      String method, Uri uri, [Map<String, dynamic>? body]
+    ) async {
+      checkAccess();
+      final transport = _sessionHttpWithGuard(checkAccess);
+      final response = method == 'POST'
+          ? await transport.post(
+              uri,
+              headers: _defaultHeaders(authToken: authToken, json: true),
+              body: jsonEncode(body ?? <String, dynamic>{}),
+            )
+          : await transport.get(
+              uri, headers: _defaultHeaders(authToken: authToken),
+            );
+      checkAccess();
+      if (response.statusCode != 200) {
+        _throwIfAuthExpired(response.statusCode, response.body);
+        _throwIfDeviceNotTrusted(response.statusCode, response.body);
+        throw StateError('Inherited legacy item copy unavailable');
+      }
+      final decoded = jsonDecode(response.body);
+      if (decoded is! Map<String, dynamic>) {
+        throw const FormatException('Invalid inherited legacy item response');
+      }
+      return decoded;
+    }
+
+    checkAccess();
+    return linked_inh_legacy_items.importReleasedLinkedLegacyItems(
+      released: released,
+      readbackReceipt: readbackReceipt,
+      beneficiaryVaultId: beneficiaryVaultId,
+      beneficiaryMvk: beneficiaryMvk,
+      fetchExport: (id) => request(
+        'GET', Uri.parse(
+          '$baseUrl/inheritance/old-link-v2/$id/legacy-vault-items',
+        ),
+      ),
+      copyItem: (body) => request(
+        'POST', Uri.parse('$baseUrl/inheritance/old-link-v2/legacy-item-copy'),
+        body,
+      ),
+      readbackCopies: (id, digest) => request(
+        'GET', Uri.parse('$baseUrl/inheritance/old-link-v2/$id/legacy-item-copies')
+            .replace(queryParameters: {'source_inventory_sha256': digest}),
+      ),
+      accessIsCurrent: () {
+        try {
+          checkAccess();
+          return true;
+        } catch (_) {
+          return false;
+        }
+      },
+    );
+  }
+
 
   Future<Map<String, dynamic>> saveInheritanceCredentials({
     required Map<String, dynamic> body,
