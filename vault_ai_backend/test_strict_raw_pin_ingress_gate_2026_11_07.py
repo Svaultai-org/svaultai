@@ -47,7 +47,7 @@ def _concrete_path(template: str) -> str:
             .replace("{job_id}", "synthetic-job"))
 
 
-async def _probe(app, method: str, path: str, *, headers=(),
+async def _probe(app, method: str, path: str, *, headers=(), query_string=b"",
                  body_payload=b'{"pin":"synthetic-pin"}'):
     reads = []
     starts = []
@@ -68,7 +68,7 @@ async def _probe(app, method: str, path: str, *, headers=(),
         "type": "http", "method": method, "path": path,
         "root_path": "", "scheme": "https", "http_version": "1.1",
         "server": ("synthetic.example", 443), "client": ("127.0.0.1", 12345),
-        "query_string": b"", "headers": list(headers),
+        "query_string": query_string, "headers": list(headers),
     }
     await app(scope, receive, send)
     return reads, starts, b"".join(bodies)
