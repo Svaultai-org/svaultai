@@ -84,6 +84,55 @@ def trusted_cloud_analysis_consented(*targets: str) -> bool:
     return target is not None and (not targets or target in targets)
 
 
+def file_cloud_analysis_allowed(vault_id: str, file_id: str) -> bool:
+    """Fail closed unless this exact legacy file belongs to the vault."""
+    if not vault_id or not file_id:
+        return False
+    try:
+        from vault_core import get_db, is_vault_zk_adopted
+        if is_vault_zk_adopted(vault_id):
+            return False
+        conn = get_db()
+        try:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """SELECT 1 FROM uploaded_files
+                       WHERE vault_id=%s AND id=%s
+                         AND upload_status='complete'
+                         AND file_name_ciphertext IS NULL
+                         AND cloud_ai_analysis_consent_at IS NOT NULL
+                         AND EXISTS (
+                           SELECT 1 FROM vaults v
+                           WHERE v.vault_id = uploaded_files.vault_id
+                             AND v.vault_handle IS NULL
+                         )
+                       LIMIT 1""",
+                    (vault_id, file_id),
+                )
+                return cur.fetchone() is not None
+        finally:
+            conn.close()
+    except Exception:
+        return False
+
+
+@contextmanager
+def trusted_file_cloud_analysis_turn(
+    vault_id: str, file_id: str, target: str,
+):
+    """Authorize a queued file job only from its owner-bound DB row."""
+    if target not in {"file", "media", "search"} or not file_cloud_analysis_allowed(
+        vault_id, file_id,
+    ):
+        yield False
+        return
+    token = _TRUSTED_TURN_CONSENT.set(target)
+    try:
+        yield True
+    finally:
+        _TRUSTED_TURN_CONSENT.reset(token)
+
+
 def cloud_analysis_instruction(
     item: str, *, command: str = "Send this file to OpenAI to analyze it."
 ) -> str:

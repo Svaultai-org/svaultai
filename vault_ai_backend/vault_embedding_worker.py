@@ -31,21 +31,19 @@ def drain_file_embedding(
 
     if max_jobs <= 0:
         return _empty_report()
-    from vault_ai_analysis_consent import trusted_cloud_analysis_consented
-    if (
-        ve.uses_default_cloud_embedding_engine()
-        and not trusted_cloud_analysis_consented("file")
-    ):
-        # The queued job has no durable, file-bound provider consent. Leave it
-        # pending; a future local engine or consent-aware job can process it.
-        return _empty_report()
+    from vault_ai_analysis_consent import trusted_file_cloud_analysis_turn
+    cloud_engine = ve.uses_default_cloud_embedding_engine()
 
     succeeded = 0
     failed = 0
 
     for _ in range(max_jobs):
         try:
-            job = va.claim_next_analysis_job(vault_id=vault_id)
+            claim_args = {"vault_id": vault_id}
+            if cloud_engine:
+                claim_args["require_file_cloud_consent"] = True
+                claim_args["stage"] = _HANDLED_STAGE
+            job = va.claim_next_analysis_job(**claim_args)
         except Exception:
             logger.exception(
                 "[embedding-drain] claim failed vault=%s",
@@ -58,9 +56,20 @@ def drain_file_embedding(
             _release_unhandled_job(job)
             continue
 
-        ok = _process_one_embedding_job(
-            job=job, vault_id=vault_id, key=key,
-        )
+        if cloud_engine:
+            with trusted_file_cloud_analysis_turn(
+                vault_id, job["file_id"], "file",
+            ) as allowed:
+                if not allowed:
+                    _release_unhandled_job(job)
+                    break
+                ok = _process_one_embedding_job(
+                    job=job, vault_id=vault_id, key=key,
+                )
+        else:
+            ok = _process_one_embedding_job(
+                job=job, vault_id=vault_id, key=key,
+            )
         if ok:
             succeeded += 1
         else:

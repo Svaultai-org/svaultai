@@ -585,6 +585,7 @@ class _UploadContext {
   final String? accompanyingText;
   final bool isBatchUpload;
   final bool zkImportSessionOnly;
+  final bool allowCloudAnalysis;
   final int uploadSafetyCapBytes;
 
   final String? importId;
@@ -600,6 +601,7 @@ class _UploadContext {
     required this.accompanyingText,
     required this.isBatchUpload,
     this.zkImportSessionOnly = false,
+    this.allowCloudAnalysis = false,
     required this.uploadSafetyCapBytes,
     this.importId,
   });
@@ -720,6 +722,7 @@ class _VaultStoredFile {
   final bool needsNaming;
   final bool v2Retired;
   final bool v2Ready;
+  final bool cloudAnalysisAllowed;
 
   bool get v2Available => v2Retired || v2Ready;
 
@@ -735,6 +738,7 @@ class _VaultStoredFile {
     this.needsNaming = false,
     this.v2Retired = false,
     this.v2Ready = false,
+    this.cloudAnalysisAllowed = false,
     this.relativePath,
   });
 
@@ -749,6 +753,7 @@ class _VaultStoredFile {
       needsNaming: json['needs_naming'] == true,
       v2Retired: json['v2_retired'] == true,
       v2Ready: json['v2_ready'] == true,
+      cloudAnalysisAllowed: json['cloud_analysis_allowed'] == true,
       relativePath: json['relative_path']?.toString(),
     );
   }
@@ -10516,6 +10521,7 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
   _VaultLocalDeleteTarget? _pendingLocalDelete;
   final Set<String> _fileDeletesInFlight = <String>{};
   final Set<String> _fileRenamesInFlight = <String>{};
+  final Set<String> _fileAnalysisChoicesInFlight = <String>{};
   bool _fileRenameDialogOpen = false;
   int _savedFileLabelMutationGeneration = 0;
 
@@ -15648,6 +15654,19 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
       throw Exception('Upload succeeded but no file_id was returned.');
     }
 
+    String? cloudAnalysisWarning;
+    if (ctx.allowCloudAnalysis) {
+      try {
+        await ctx.client.setFileCloudAnalysisConsent(
+          authToken: ctx.authToken, fileId: fileId, allow: true,
+        );
+      } catch (_) {
+        // The upload is already committed. Never repeat it to retry consent.
+        cloudAnalysisWarning = 'File saved. Open Files to check whether '
+            'OpenAI analysis was enabled.';
+      }
+    }
+
     final requestedDisplayName = job.displayName?.trim();
     var displayNameCommitted = false;
     String? displayNameWarning;
@@ -15686,7 +15705,7 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
     return UploadResult(
       fileId: fileId,
       autoNamed: result['auto_named'] == true || displayNameCommitted,
-      message: displayNameWarning ??
+      message: cloudAnalysisWarning ?? displayNameWarning ??
           (displayNameCommitted
               ? 'Saved "$requestedDisplayName".'
               : result['message']?.toString()),
@@ -16442,6 +16461,62 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
     }
   }
 
+  Future<void> _setSavedFileCloudAnalysisChoice(_VaultStoredFile file) async {
+    if (!mounted || file.v2Available) return;
+    final app = context.read<AppState>();
+    final token = app.sessionToken;
+    final vaultId = app.vaultId;
+    if (token == null || vaultId == null ||
+        app.vaultHandle?.isNotEmpty == true) return;
+    final allow = !file.cloudAnalysisAllowed;
+    final label = file.savedName?.trim().isNotEmpty == true
+        ? file.savedName!.trim() : file.fileName;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(allow ? 'Allow OpenAI analysis?' : 'Turn off OpenAI analysis?'),
+        content: Text(allow
+            ? 'Allow OpenAI to receive the name, extracted text, and any '
+              'audio or video needed to analyze “$label” for search and '
+              'transcription? This choice applies only to this file.'
+            : 'Stop future OpenAI analysis of “$label”? Any analysis already '
+              'sent cannot be recalled.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: Text(allow ? 'Allow for this file' : 'Turn off'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted || app.sessionToken != token ||
+        app.vaultId != vaultId ||
+        !_fileAnalysisChoicesInFlight.add(file.id)) return;
+    setState(() {});
+    try {
+      await VaultAIClient(baseUrl: backendBaseUrl).setFileCloudAnalysisConsent(
+        authToken: token, fileId: file.id, allow: allow,
+      );
+      if (!mounted || app.sessionToken != token || app.vaultId != vaultId) return;
+      await _loadVaultFiles();
+      if (mounted) _showSnack(allow
+          ? 'OpenAI analysis allowed for this file.'
+          : 'Future OpenAI analysis turned off for this file.');
+    } catch (e) {
+      if (mounted && app.sessionToken == token && app.vaultId == vaultId &&
+          !app.handleApiException(e)) {
+        _showSnack('Could not update this file’s OpenAI analysis choice.');
+      }
+    } finally {
+      _fileAnalysisChoicesInFlight.remove(file.id);
+      if (mounted) setState(() {});
+    }
+  }
+
   void _askBrainAboutFile(_VaultStoredFile file) {
     if (!mounted) return;
 
@@ -16544,6 +16619,7 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
               fileSize: file.fileSize, needsNaming: false,
               v2Retired: file.v2Retired,
               v2Ready: file.v2Ready,
+              cloudAnalysisAllowed: file.cloudAnalysisAllowed,
               relativePath: file.relativePath,
             )
           else file,
@@ -16961,6 +17037,35 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
     _showSnack('Upload cancelled.');
   }
 
+  Future<bool> _chooseCloudAnalysisForLegacyUpload(int fileCount) async {
+    if (!mounted) return false;
+    return await showDialog<bool>(
+          context: context,
+          barrierDismissible: false,
+          builder: (dialogContext) => AlertDialog(
+            title: const Text('Analyze with OpenAI?'),
+            content: Text(
+              'You are saving ${fileCount == 1 ? 'one file' : '$fileCount files'}. '
+              'Keep private saves without cloud AI analysis. If you allow '
+              'analysis, the selected file names, extracted text, and '
+              'audio or video may be sent to OpenAI for search and transcription. '
+              'You can turn off future analysis in Files.',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(dialogContext).pop(false),
+                child: const Text('Keep private'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.of(dialogContext).pop(true),
+                child: const Text('Allow for these files'),
+              ),
+            ],
+          ),
+        ) ??
+        false;
+  }
+
   Future<_UploadAttachmentsOutcome> _uploadAttachments({
     required VaultAIClient client,
     required String vaultName,
@@ -17023,6 +17128,13 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
     if (v2Mvk != null &&
         freshAttachments.any((attachment) => attachment.relativePath != null)) {
       throw StateError('Private folder upload is not available yet');
+    }
+    final allowCloudAnalysis = v2Mvk == null &&
+        await _chooseCloudAnalysisForLegacyUpload(freshAttachments.length);
+    if (!mounted) {
+      return _UploadAttachmentsOutcome(
+        uploadedIds: preUploadedIds, autoNamedAny: false,
+      );
     }
     final hasAccompanyingText =
         accompanyingText != null && accompanyingText.isNotEmpty;
@@ -17103,6 +17215,7 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
       accompanyingText: accompanyingText,
       isBatchUpload: isMultiFileBatch,
       zkImportSessionOnly: zkImportSessionOnly,
+      allowCloudAnalysis: allowCloudAnalysis,
       uploadSafetyCapBytes: app.uploadSafetyCapBytes,
       importId: importId,
     );
@@ -22396,11 +22509,16 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
     final label = file.savedName != null && file.savedName!.trim().isNotEmpty
         ? file.savedName!
         : file.fileName;
+    final cloudChoiceAvailable = !file.v2Available &&
+        context.read<AppState>().vaultHandle?.isNotEmpty != true;
 
     final subtitleParts = <String>[
       if (file.assetType != null && file.assetType!.isNotEmpty) file.assetType!,
       _formatBytes(file.fileSize),
       if (file.needsNaming) 'needs naming',
+      if (cloudChoiceAvailable)
+        file.cloudAnalysisAllowed
+            ? 'OpenAI analysis on' : 'OpenAI analysis off',
       if (file.relativePath != null && file.relativePath!.isNotEmpty)
         file.relativePath!,
     ];
@@ -22485,6 +22603,25 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
               ),
             ),
             const SizedBox(width: 12),
+            if (cloudChoiceAvailable)
+              Semantics(
+                container: true,
+                identifier: 'files_file_cloud_analysis_${file.id}',
+                button: true,
+                child: IconButton(
+                  key: ValueKey('files_file_cloud_analysis_${file.id}'),
+                  tooltip: file.cloudAnalysisAllowed
+                      ? 'Turn off future OpenAI analysis'
+                      : 'Allow OpenAI analysis for this file',
+                  onPressed: sending || _pendingLocalDelete != null ||
+                          _fileDeletesInFlight.contains(file.id) ||
+                          _fileAnalysisChoicesInFlight.contains(file.id)
+                      ? null : () => _setSavedFileCloudAnalysisChoice(file),
+                  icon: Icon(file.cloudAnalysisAllowed
+                      ? Icons.auto_awesome : Icons.auto_awesome_outlined),
+                  color: VaultColors.accent,
+                ),
+              ),
             Semantics(
               container: true,
               identifier: 'files_file_rename_${file.id}',

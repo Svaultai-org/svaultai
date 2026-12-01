@@ -4683,6 +4683,33 @@ class VaultAIClient {
     return decoded;
   }
 
+  Future<bool> setFileCloudAnalysisConsent({
+    required String authToken,
+    required String fileId,
+    required bool allow,
+  }) async {
+    final requestScope =
+        st.SessionTermination.instance.captureRequest(authToken);
+    final response = await _sessionHttp.post(
+      Uri.parse('$baseUrl/vault/files/${Uri.encodeComponent(fileId)}/cloud-analysis-consent'),
+      headers: _defaultHeaders(authToken: authToken, json: true),
+      body: jsonEncode({'allow': allow}),
+    );
+    _checkSessionResponse(response.statusCode, response.body, requestScope);
+    if (response.statusCode != 200) {
+      _throwIfAuthExpired(response.statusCode, response.body);
+      _throwIfDeviceNotTrusted(response.statusCode, response.body);
+      throw StateError('Could not update this file\'s OpenAI analysis choice');
+    }
+    final decoded = jsonDecode(response.body);
+    if (decoded is! Map<String, dynamic> ||
+        decoded['file_id'] != fileId ||
+        decoded['cloud_analysis_allowed'] != allow) {
+      throw const FormatException('Invalid file analysis choice response');
+    }
+    return allow;
+  }
+
   Future<Map<String, dynamic>> listVaultFiles({
     required String vaultName,
     required String pin,

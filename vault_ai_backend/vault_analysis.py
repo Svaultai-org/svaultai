@@ -601,6 +601,8 @@ def claim_next_analysis_job(
     vault_id: Optional[str] = None,
     worker: Optional[str] = None,
     stale_lease_seconds: int = DEFAULT_STALE_LEASE_SECONDS,
+    require_file_cloud_consent: bool = False,
+    stage: Optional[str] = None,
 ) -> Optional[dict]:
 
 
@@ -615,9 +617,28 @@ def claim_next_analysis_job(
 
                                                        
     where_clauses_with_stale = list(where_clauses)
+    if stage is not None:
+        where_clauses_with_stale.append("stage = %s")
+        params.append(stage)
     where_clauses_with_stale.append(
         "(locked_at IS NULL OR locked_at < %s)"
     )
+    if require_file_cloud_consent:
+        where_clauses_with_stale.append(
+            """EXISTS (
+                SELECT 1 FROM uploaded_files consented_file
+                 WHERE consented_file.id = vault_analysis_jobs.file_id
+                   AND consented_file.vault_id = vault_analysis_jobs.vault_id
+                   AND consented_file.upload_status = 'complete'
+                   AND consented_file.file_name_ciphertext IS NULL
+                   AND consented_file.cloud_ai_analysis_consent_at IS NOT NULL
+                   AND EXISTS (
+                       SELECT 1 FROM vaults consent_vault
+                       WHERE consent_vault.vault_id = consented_file.vault_id
+                         AND consent_vault.vault_handle IS NULL
+                   )
+            )"""
+        )
     stale_cutoff = now.timestamp() - stale_lease_seconds
     stale_cutoff_dt = datetime.fromtimestamp(stale_cutoff, tz=timezone.utc)
     params.append(stale_cutoff_dt)

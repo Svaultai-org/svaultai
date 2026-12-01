@@ -81,8 +81,9 @@ async def embed_text(openai_client, text: str) -> Optional[list[float]]:
     if not is_enabled() or not text:
         return None
     # Upload, rename, and saved-item routes can enqueue this without any
-    # instruction to share their metadata with OpenAI. A chat-turn opt-in is
-    # the only current authorization; otherwise lexical search remains usable.
+    # instruction to share their metadata with OpenAI. The trusted context
+    # comes from the current chat turn or a durable, owner-bound file choice;
+    # otherwise lexical search remains usable.
     from vault_ai_analysis_consent import trusted_cloud_analysis_consented
     if not trusted_cloud_analysis_consented("search"):
         return None
@@ -114,7 +115,13 @@ async def upsert_uploaded_file_inline(
             return
     except Exception:
         pass
-    vec = await embed_text(openai_client, text)
+    from vault_ai_analysis_consent import trusted_file_cloud_analysis_turn
+    with trusted_file_cloud_analysis_turn(
+        vault_id, file_id, "search",
+    ) as allowed:
+        if not allowed:
+            return
+        vec = await embed_text(openai_client, text)
     if vec is None:
         return
     h = content_hash(text)
@@ -186,7 +193,13 @@ async def _run_uploaded_file_embedding(
                 return
         except Exception:
             pass
-        vec = await embed_text(openai_client, text)
+        from vault_ai_analysis_consent import trusted_file_cloud_analysis_turn
+        with trusted_file_cloud_analysis_turn(
+            vault_id, file_id, "search",
+        ) as allowed:
+            if not allowed:
+                return
+            vec = await embed_text(openai_client, text)
         if vec is None:
             return
         h = content_hash(text)

@@ -32,20 +32,19 @@ def drain_video_transcription(
     if max_jobs <= 0:
         return _empty_report()
     import vault_audio_transcription as at
-    from vault_ai_analysis_consent import trusted_cloud_analysis_consented
-    if (
-        at.uses_default_cloud_transcription_engine()
-        and not trusted_cloud_analysis_consented("media")
-    ):
-        # Extracted video audio uses the same OpenAI transcription engine.
-        return _empty_report()
+    from vault_ai_analysis_consent import trusted_file_cloud_analysis_turn
+    cloud_engine = at.uses_default_cloud_transcription_engine()
 
     succeeded = 0
     failed = 0
 
     for _ in range(max_jobs):
         try:
-            job = va.claim_next_analysis_job(vault_id=vault_id)
+            claim_args = {"vault_id": vault_id}
+            if cloud_engine:
+                claim_args["require_file_cloud_consent"] = True
+                claim_args["stage"] = _HANDLED_STAGE
+            job = va.claim_next_analysis_job(**claim_args)
         except Exception:
             logger.exception(
                 "[video-drain] claim_next_analysis_job failed "
@@ -58,9 +57,20 @@ def drain_video_transcription(
             _release_unhandled_job(job)
             continue
 
-        ok = _process_one_video_job(
-            job=job, vault_id=vault_id, key=key,
-        )
+        if cloud_engine:
+            with trusted_file_cloud_analysis_turn(
+                vault_id, job["file_id"], "media",
+            ) as allowed:
+                if not allowed:
+                    _release_unhandled_job(job)
+                    break
+                ok = _process_one_video_job(
+                    job=job, vault_id=vault_id, key=key,
+                )
+        else:
+            ok = _process_one_video_job(
+                job=job, vault_id=vault_id, key=key,
+            )
         if ok:
             succeeded += 1
         else:

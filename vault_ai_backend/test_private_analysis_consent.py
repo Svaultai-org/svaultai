@@ -10,8 +10,10 @@ import pytest
 from vault_ai_analysis_consent import (
     cloud_analysis_consent_target,
     explicit_cloud_analysis_consent,
+    file_cloud_analysis_allowed,
     trusted_cloud_analysis_consented,
     trusted_cloud_analysis_turn,
+    trusted_file_cloud_analysis_turn,
 )
 from vault_file_read_composer import compose_file_read_answer
 from vault_inspection_tools import read_image_with_vision
@@ -223,9 +225,8 @@ def test_background_cloud_jobs_wait_without_claiming_private_file():
         "vault_embedding.uses_default_cloud_embedding_engine",
         return_value=True,
     ), mock.patch(
-        "vault_analysis.claim_next_analysis_job",
-        side_effect=AssertionError("job claimed before provider consent"),
-    ):
+        "vault_analysis.claim_next_analysis_job", return_value=None,
+    ) as claim:
         assert vault_audio_worker.drain_audio_transcription(
             vault_id="synthetic-vault", key=b"x" * 32,
         )["processed"] == 0
@@ -235,6 +236,203 @@ def test_background_cloud_jobs_wait_without_claiming_private_file():
         assert vault_embedding_worker.drain_file_embedding(
             vault_id="synthetic-vault", key=b"x" * 32,
         )["processed"] == 0
+    assert claim.call_count == 3
+    for call, stage in zip(claim.call_args_list, (
+        "audio_transcription", "video_transcription", "file_embedding",
+    )):
+        assert call.kwargs == {
+            "vault_id": "synthetic-vault",
+            "require_file_cloud_consent": True,
+            "stage": stage,
+        }
+
+
+def test_cloud_claim_sql_filters_stage_and_file_owner_before_lock():
+    import vault_analysis
+
+    conn = mock.Mock()
+    conn.cursor.return_value.fetchone.return_value = None
+    with mock.patch("vault_analysis._get_db", return_value=conn):
+        assert vault_analysis.claim_next_analysis_job(
+            vault_id="owner-vault", stage="audio_transcription",
+            require_file_cloud_consent=True,
+        ) is None
+    sql, params = conn.cursor.return_value.execute.call_args.args
+    assert "stage = %s" in sql
+    assert "consented_file.id = vault_analysis_jobs.file_id" in sql
+    assert "consented_file.vault_id = vault_analysis_jobs.vault_id" in sql
+    assert "consent_vault.vault_handle IS NULL" in sql
+    assert params[0] == "owner-vault"
+    assert params[2] == "audio_transcription"
+
+
+def test_file_consent_check_binds_vault_and_file_and_fails_closed():
+    conn = mock.MagicMock()
+    cur = conn.cursor.return_value.__enter__.return_value
+    cur.fetchone.return_value = (1,)
+    with mock.patch(
+        "vault_core.is_vault_zk_adopted", return_value=False,
+    ), mock.patch("vault_core.get_db", return_value=conn):
+        assert file_cloud_analysis_allowed("owner-vault", "chosen-file")
+    sql, params = cur.execute.call_args.args
+    assert "vault_id=%s AND id=%s" in sql
+    assert "v.vault_handle IS NULL" in sql
+    assert params == ("owner-vault", "chosen-file")
+    with mock.patch(
+        "vault_core.is_vault_zk_adopted", return_value=True,
+    ), mock.patch("vault_core.get_db") as db:
+        assert not file_cloud_analysis_allowed("owner-vault", "chosen-file")
+    db.assert_not_called()
+    with mock.patch(
+        "vault_core.is_vault_zk_adopted", return_value=False,
+    ), mock.patch("vault_core.get_db", return_value=conn):
+        cur.fetchone.return_value = None
+        assert not file_cloud_analysis_allowed("owner-vault", "chosen-file")
+
+
+def test_file_consent_route_updates_only_owner_file_and_enqueues_opted_in():
+    from fastapi import HTTPException
+    from routes.file_cloud_analysis_consent_routes import (
+        FileCloudAnalysisChoice,
+        set_file_cloud_analysis_consent,
+    )
+
+    conn = mock.Mock()
+    cur = conn.cursor.return_value
+    cur.fetchone.return_value = {
+        "id": "chosen-file", "file_name": "synthetic.wav",
+        "content_type": "audio/wav", "asset_type": "audio",
+        "detected_service": None, "has_extracted_text": False,
+        "allowed": True,
+    }
+    with mock.patch(
+        "routes.file_cloud_analysis_consent_routes.is_vault_zk_adopted",
+        return_value=False,
+    ), mock.patch(
+        "routes.file_cloud_analysis_consent_routes.get_db", return_value=conn,
+    ), mock.patch(
+        "vault_analysis.default_stages_for_file",
+        return_value=["audio_transcription"],
+    ), mock.patch(
+        "vault_analysis.enqueue_analysis_job",
+    ) as enqueue, mock.patch(
+        "semantic_embedder.enqueue_uploaded_file_embedding",
+    ), mock.patch("vault_ai_provider.get_chat_client"):
+        result = asyncio.run(set_file_cloud_analysis_consent(
+            "chosen-file", FileCloudAnalysisChoice(allow=True),
+            {"vault_id": "owner-vault"},
+        ))
+    assert result == {
+        "file_id": "chosen-file", "cloud_analysis_allowed": True,
+    }
+    sql, params = cur.execute.call_args.args
+    assert "id = %s AND vault_id = %s" in sql
+    assert "v.vault_handle IS NULL" in sql
+    assert params == (True, "chosen-file", "owner-vault")
+    enqueue.assert_called_once_with(
+        vault_id="owner-vault", file_id="chosen-file",
+        stage="audio_transcription",
+    )
+    conn.commit.assert_called_once()
+
+    cur.fetchone.return_value = {
+        "id": "chosen-file", "allowed": False,
+    }
+    conn.commit.reset_mock()
+    with mock.patch(
+        "routes.file_cloud_analysis_consent_routes.is_vault_zk_adopted",
+        return_value=False,
+    ), mock.patch(
+        "routes.file_cloud_analysis_consent_routes.get_db", return_value=conn,
+    ), mock.patch(
+        "vault_analysis.enqueue_analysis_job",
+    ) as no_enqueue:
+        result = asyncio.run(set_file_cloud_analysis_consent(
+            "chosen-file", FileCloudAnalysisChoice(allow=False),
+            {"vault_id": "owner-vault"},
+        ))
+    assert result["cloud_analysis_allowed"] is False
+    no_enqueue.assert_not_called()
+    conn.commit.assert_called_once()
+
+    cur.fetchone.return_value = None
+    with mock.patch(
+        "routes.file_cloud_analysis_consent_routes.is_vault_zk_adopted",
+        return_value=False,
+    ), mock.patch(
+        "routes.file_cloud_analysis_consent_routes.get_db", return_value=conn,
+    ):
+        with pytest.raises(HTTPException) as exc:
+            asyncio.run(set_file_cloud_analysis_consent(
+                "other-owner-file", FileCloudAnalysisChoice(allow=True),
+                {"vault_id": "owner-vault"},
+            ))
+    assert exc.value.status_code == 404
+    with mock.patch(
+        "routes.file_cloud_analysis_consent_routes.is_vault_zk_adopted",
+        return_value=True,
+    ), mock.patch(
+        "routes.file_cloud_analysis_consent_routes.get_db",
+    ) as db:
+        with pytest.raises(HTTPException) as exc:
+            asyncio.run(set_file_cloud_analysis_consent(
+                "chosen-file", FileCloudAnalysisChoice(allow=True),
+                {"vault_id": "owner-vault"},
+            ))
+    assert exc.value.status_code == 409
+    db.assert_not_called()
+
+
+def test_audio_job_can_use_cloud_only_during_its_consented_file_scope():
+    import vault_audio_worker
+
+    job = {
+        "job_id": "synthetic-job", "file_id": "chosen-file",
+        "stage": "audio_transcription", "vault_id": "owner-vault",
+    }
+
+    def process(**_kwargs):
+        assert trusted_cloud_analysis_consented("media")
+        assert not trusted_cloud_analysis_consented("file")
+        return True
+
+    with mock.patch(
+        "vault_audio_transcription.uses_default_cloud_transcription_engine",
+        return_value=True,
+    ), mock.patch(
+        "vault_analysis.claim_next_analysis_job", side_effect=[job, None],
+    ) as claim, mock.patch(
+        "vault_ai_analysis_consent.file_cloud_analysis_allowed",
+        return_value=True,
+    ) as allowed, mock.patch(
+        "vault_audio_worker._process_one_audio_job", side_effect=process,
+    ) as run:
+        report = vault_audio_worker.drain_audio_transcription(
+            vault_id="owner-vault", key=b"x" * 32, max_jobs=2,
+        )
+    assert report["succeeded"] == 1
+    allowed.assert_called_once_with("owner-vault", "chosen-file")
+    run.assert_called_once()
+    assert claim.call_args_list[0].kwargs["require_file_cloud_consent"]
+    assert not trusted_cloud_analysis_consented()
+
+    with mock.patch(
+        "vault_audio_transcription.uses_default_cloud_transcription_engine",
+        return_value=True,
+    ), mock.patch(
+        "vault_analysis.claim_next_analysis_job", return_value=job,
+    ), mock.patch(
+        "vault_ai_analysis_consent.file_cloud_analysis_allowed",
+        return_value=False,
+    ), mock.patch(
+        "vault_audio_worker._process_one_audio_job",
+    ) as run, mock.patch("vault_audio_worker._release_unhandled_job") as release:
+        report = vault_audio_worker.drain_audio_transcription(
+            vault_id="owner-vault", key=b"x" * 32,
+        )
+    assert report["processed"] == 0
+    run.assert_not_called()
+    release.assert_called_once_with(job)
 
 
 def test_service_metadata_provider_sinks_wait_for_consent():
@@ -254,6 +452,38 @@ def test_service_metadata_provider_sinks_wait_for_consent():
         "private service", client,
     )) is None
     client.chat.completions.create.assert_not_awaited()
+
+
+def test_durable_file_scope_is_owner_bound_and_defaults_private():
+    conn = mock.MagicMock()
+    cursor = conn.cursor.return_value.__enter__.return_value
+    cursor.fetchone.return_value = (1,)
+    with mock.patch("vault_core.is_vault_zk_adopted", return_value=False), mock.patch(
+        "vault_core.get_db", return_value=conn,
+    ):
+        assert file_cloud_analysis_allowed("vault-A", "file-1")
+    query, params = cursor.execute.call_args.args
+    assert "vault_id=%s AND id=%s" in query
+    assert "cloud_ai_analysis_consent_at IS NOT NULL" in query
+    assert params == ("vault-A", "file-1")
+    conn.close.assert_called_once()
+
+    with mock.patch(
+        "vault_ai_analysis_consent.file_cloud_analysis_allowed",
+        return_value=False,
+    ):
+        with trusted_file_cloud_analysis_turn("vault-A", "file-1", "media") as allowed:
+            assert not allowed
+            assert not trusted_cloud_analysis_consented("media")
+    with mock.patch(
+        "vault_ai_analysis_consent.file_cloud_analysis_allowed",
+        return_value=True,
+    ):
+        with trusted_file_cloud_analysis_turn("vault-A", "file-1", "media") as allowed:
+            assert allowed
+            assert trusted_cloud_analysis_consented("media")
+            assert not trusted_cloud_analysis_consented("file")
+    assert not trusted_cloud_analysis_consented()
 
 
 def test_legacy_intent_prompt_omits_saved_chat_memory_values():
