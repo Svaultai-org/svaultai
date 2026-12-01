@@ -93,6 +93,20 @@ def test_extracted_text_backfill_and_atomic_quota(monkeypatch):
         assert totals() == (10, 10)
         cur.execute("SELECT COUNT(*) FROM uploaded_files WHERE id='too_big'")
         assert cur.fetchone()[0] == 0
+
+        # An older write path can leave the auxiliary account counter below
+        # the vault sum if its best-effort ledger bump fails. The trigger must
+        # still reject a derivative that would cross the true quota.
+        cur.execute("SAVEPOINT stale_counter")
+        cur.execute("UPDATE account_storage_totals SET encrypted_bytes=0 "
+                    "WHERE account_id=%s", (account,))
+        with pytest.raises(psycopg2.Error) as stale_exc:
+            cur.execute("INSERT INTO uploaded_files VALUES "
+                        "('stale_counter_attempt', %s, 0, '12345678901')",
+                        (vault,))
+        assert stale_exc.value.pgcode == "23514"
+        cur.execute("ROLLBACK TO SAVEPOINT stale_counter")
+        assert totals() == (10, 10)
     finally:
         conn.rollback()
         conn.close()

@@ -60,6 +60,7 @@ def upgrade() -> None:
             old_total BIGINT;
             new_total BIGINT;
             account_used BIGINT;
+            committed_used BIGINT;
             included_limit BIGINT;
             storage_grant BIGINT := 0;
             paid_limit BIGINT;
@@ -128,6 +129,21 @@ def upgrade() -> None:
                         0),
                         last_recomputed = NOW()
                 RETURNING encrypted_bytes INTO account_used;
+
+                -- Other older write paths may have committed vault bytes
+                -- while their best-effort account-ledger bump failed. Do
+                -- not let that stale auxiliary counter admit new text past
+                -- the true committed vault total. This separate statement
+                -- runs after the ledger row lock has been acquired.
+                SELECT COALESCE(SUM(total_bytes), 0) INTO committed_used
+                  FROM vaults WHERE account_id = owner_account;
+                IF committed_used > account_used THEN
+                    UPDATE account_storage_totals
+                       SET encrypted_bytes = committed_used,
+                           last_recomputed = NOW()
+                     WHERE account_id = owner_account
+                    RETURNING encrypted_bytes INTO account_used;
+                END IF;
 
                 SELECT CASE
                          WHEN storage_bytes_grant_expires_at IS NULL
