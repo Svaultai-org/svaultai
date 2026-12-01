@@ -75,6 +75,7 @@ import 'services/zk_private_media_consent.dart' as zk_media_consent;
 import 'services/zk_private_audio_video_consent.dart' as zk_av_consent;
 import 'services/zk_private_chat_flow.dart' as zk_chat_flow;
 import 'services/zk_private_chat_index.dart' as zk_chat_index;
+import 'services/zk_private_visual_colors.dart' as zk_visual_colors;
 import 'services/zk_private_provider_evidence.dart' as zk_provider_evidence;
 import 'services/zk_private_credential_scan.dart' as zk_credential_scan;
 import 'services/zk_active_sk_vault.dart' as zk_sk_store;
@@ -23220,32 +23221,37 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
         _zkPrivateChatToken != token ||
         _zkPrivateChatVaultId != vaultId ||
         !identical(_zkPrivateChatMvk, mvk)) {
+      Future<zk_chat_index.ZkPrivateChatIndex> loadPrivateIndex(
+        String? visualQuery,
+      ) => zk_chat_index.ZkPrivateChatIndexLoader(
+        mvk: mvk,
+        accessIsCurrent: currentAccess,
+        allowPartialFileListing: true,
+        visualQuery: visualQuery,
+        loadAdditionalFiles:
+            ZkPinFreeFileSession.instance.listOfferedForToken(token) &&
+            ZkPinFreeFileSession.instance.downloadOfferedForToken(token)
+                ? () => _pinFreePrivateChatFileRecords(
+                    client: client,
+                    token: token,
+                    accessIsCurrent: currentAccess,
+                  )
+                : null,
+        get: (path) => client.zkPrivateChatCiphertextGet(
+          authToken: token,
+          path: path,
+          accessGuard: () {
+            if (!currentAccess()) throw StateError('Vault access changed');
+          },
+        ),
+      ).load();
       _zkPrivateChatToken = token;
       _zkPrivateChatVaultId = vaultId;
       _zkPrivateChatMvk = mvk;
       _zkPrivateChatFlow = zk_chat_flow.ZkPrivateChatFlow(
         accessIsCurrent: currentAccess,
-        loadIndex: () => zk_chat_index.ZkPrivateChatIndexLoader(
-          mvk: mvk,
-          accessIsCurrent: currentAccess,
-          allowPartialFileListing: true,
-          loadAdditionalFiles:
-              ZkPinFreeFileSession.instance.listOfferedForToken(token) &&
-              ZkPinFreeFileSession.instance.downloadOfferedForToken(token)
-                  ? () => _pinFreePrivateChatFileRecords(
-                      client: client,
-                      token: token,
-                      accessIsCurrent: currentAccess,
-                    )
-                  : null,
-          get: (path) => client.zkPrivateChatCiphertextGet(
-            authToken: token,
-            path: path,
-            accessGuard: () {
-              if (!currentAccess()) throw StateError('Vault access changed');
-            },
-          ),
-        ).load(),
+        loadIndex: () => loadPrivateIndex(null),
+        loadIndexForPrompt: (prompt) => loadPrivateIndex(prompt),
         sendGeneral: (prompt, history) => _sendApprovedZkGeneralChat(
           client: client, token: token, prompt: prompt, history: history,
           currentAccess: memoryAccessIsCurrent,
@@ -23349,8 +23355,11 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
         case zk_private_chat.ZkLocalChatDisposition.needsPrivateIndex:
           answer = _Msg(
             'assistant',
-            'I could not find that media from its saved name or searchable text. '
-                'Visual and spoken-content search is not available yet.',
+            zk_visual_colors.ZkVisualColorQuery.tryParse(text) != null
+                ? 'I could not confirm a matching color in the photos I could check.'
+                    '${turn.indexIncomplete ? ' Some photos could not be checked.' : ''}'
+                : 'I could not find that media from its saved name or searchable text. '
+                    'Object, scene, and spoken-content search is not available yet.',
           );
         case zk_private_chat.ZkLocalChatDisposition.notFound:
           answer = _Msg(

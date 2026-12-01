@@ -13,6 +13,7 @@ import 'package:cryptography/cryptography.dart';
 import 'file_v2_reader.dart';
 import 'vault_key_hierarchy.dart';
 import 'zk_private_chat.dart';
+import 'zk_private_visual_colors.dart';
 
 typedef ZkPrivateChatGet = Future<Object?> Function(String path);
 
@@ -38,6 +39,8 @@ class ZkPrivateChatIndexLoader {
   static const int maxTextFiles = 16;
   static const int maxTextFileBytes = 128 * 1024;
   static const int maxTotalTextBytes = 512 * 1024;
+  static const int maxVisualFiles = 8;
+  static const int maxTotalVisualBytes = 8 * 1024 * 1024;
 
   final SecretKey mvk;
   final ZkPrivateChatGet get;
@@ -49,6 +52,7 @@ class ZkPrivateChatIndexLoader {
   final int extractedTextByteLimit;
   final int totalTextByteLimit;
   final bool allowPartialFileListing;
+  final String? visualQuery;
 
   /// Locally decrypted, proof-readable file metadata from this same session.
   /// It is never sent to a general AI request.
@@ -65,6 +69,7 @@ class ZkPrivateChatIndexLoader {
     this.extractedTextByteLimit = maxTotalTextBytes,
     this.totalTextByteLimit = maxTotalTextBytes,
     this.allowPartialFileListing = false,
+    this.visualQuery,
     this.loadAdditionalFiles,
   });
 
@@ -121,8 +126,9 @@ class ZkPrivateChatIndexLoader {
           if (payload is! Map) {
             throw const FormatException('Invalid private item');
           }
-          final notes =
-              payload['notes'] is String ? payload['notes'] as String : '';
+          final notes = payload['notes'] is String
+              ? payload['notes'] as String
+              : '';
           final fields = payload['fields'];
           final extra = <String>[];
           if (fields is Map) {
@@ -190,6 +196,11 @@ class ZkPrivateChatIndexLoader {
     var textFiles = 0;
     var textBytes = 0;
     var contentIndexedFiles = 0;
+    final searchPixels =
+        visualQuery != null &&
+        ZkVisualColorQuery.tryParse(visualQuery!) != null;
+    var visualFiles = 0;
+    var visualBytes = 0;
     for (final row in fileRows.take(fileLimit)) {
       _checkAccess();
       if (row is! Map || row['file_id'] is! String) {
@@ -243,15 +254,52 @@ class ZkPrivateChatIndexLoader {
         }
         final description = manifest.userDescription ?? '';
         if (fullTextRead || description.isNotEmpty) contentIndexedFiles++;
+        Set<String> visualColors = const {};
+        var visualAnalyzed = false;
+        if (searchPixels &&
+            mediaKindFor(manifest.contentType, manifest.displayName) ==
+                ZkLocalMediaKind.photo) {
+          if (visualFiles >= maxVisualFiles ||
+              manifest.totalBytes > ZkPrivateVisualColors.maxEncodedBytes ||
+              visualBytes + manifest.totalBytes > maxTotalVisualBytes) {
+            incomplete = true;
+          } else {
+            visualFiles++;
+            visualBytes += manifest.totalBytes;
+            try {
+              final downloaded = await reader.download(manifest.fileId);
+              try {
+                _checkAccess();
+                final found = ZkPrivateVisualColors.analyze(
+                  downloaded.bytes,
+                  mimeType: manifest.contentType,
+                );
+                _checkAccess();
+                if (found == null) {
+                  incomplete = true;
+                } else {
+                  visualColors = found;
+                  visualAnalyzed = true;
+                }
+              } finally {
+                downloaded.bytes.fillRange(0, downloaded.bytes.length, 0);
+              }
+            } catch (_) {
+              _checkAccess();
+              incomplete = true;
+            }
+          }
+        }
         files.add(
           ZkLocalChatRecord(
             kind: ZkLocalChatKind.file,
             id: manifest.fileId,
             title: manifest.displayName,
-            searchText: description.isEmpty
-                ? content : '$description $content',
+            searchText: description.isEmpty ? content : '$description $content',
             mimeType: manifest.contentType,
             mediaKind: mediaKindFor(manifest.contentType, manifest.displayName),
+            visualColors: visualColors,
+            visualAnalyzed: visualAnalyzed,
           ),
         );
       } catch (_) {
@@ -272,7 +320,14 @@ class ZkPrivateChatIndexLoader {
             !additionalIds.add(file.id)) {
           throw const FormatException('Private file metadata is invalid');
         }
-        if (knownIds.add(file.id)) files.add(file);
+        if (knownIds.add(file.id)) {
+          files.add(file);
+          if (searchPixels && file.mediaKind == ZkLocalMediaKind.photo) {
+            // Proof-readable legacy metadata does not provide a verified V2
+            // byte path for the bounded pixel scanner.
+            incomplete = true;
+          }
+        }
       }
     }
     _checkAccess();
@@ -280,8 +335,9 @@ class ZkPrivateChatIndexLoader {
       savedItems: savedItems,
       files: files,
       incomplete: incomplete,
-      totalListedFiles:
-          fileRows.length > files.length ? fileRows.length : files.length,
+      totalListedFiles: fileRows.length > files.length
+          ? fileRows.length
+          : files.length,
       contentIndexedFiles: contentIndexedFiles,
     );
   }

@@ -7,6 +7,8 @@
 /// local results in the vault UI without a network request.
 library;
 
+import 'zk_private_visual_colors.dart';
+
 enum ZkLocalChatKind { savedItem, file }
 
 enum ZkLocalMediaKind { photo, video, audio, document, other }
@@ -29,6 +31,11 @@ class ZkLocalChatRecord {
   final String? mimeType;
   final ZkLocalMediaKind mediaKind;
 
+  /// Pixel-derived broad colors from a bounded, local JPEG/PNG scan. Empty
+  /// means either no prominent color or that the pixels were not analyzed.
+  final Set<String> visualColors;
+  final bool visualAnalyzed;
+
   /// Older files open with a fresh local proof and must never use the V2 card.
   final bool requiresLegacyProof;
 
@@ -39,6 +46,8 @@ class ZkLocalChatRecord {
     this.searchText = '',
     this.mimeType,
     this.mediaKind = ZkLocalMediaKind.other,
+    this.visualColors = const {},
+    this.visualAnalyzed = false,
     this.requiresLegacyProof = false,
   });
 }
@@ -262,7 +271,8 @@ class ZkLocalChatRouter {
     if (_mutationCue.hasMatch(query) && !isHowTo) {
       return const ZkLocalChatResult(ZkLocalChatDisposition.unsupportedAction);
     }
-    final isPrivate = forcePrivate ||
+    final isPrivate =
+        forcePrivate ||
         _privateCue.hasMatch(query) ||
         (hasLookup && (hasMy || hasAsset)) ||
         (hasMy && !isHowTo);
@@ -272,9 +282,20 @@ class ZkLocalChatRouter {
 
     final queryTerms = _terms(query);
     final mediaKind = _requestedMedia(query);
+    final visualQuery = ZkVisualColorQuery.tryParse(query);
     final scored = <(ZkLocalChatRecord, int)>[];
     for (final record in [...savedItems, ...files]) {
       if (mediaKind != null && record.mediaKind != mediaKind) continue;
+      if (visualQuery != null) {
+        // A pixel-color request must be supported by actual decoded pixels.
+        // File names and descriptions alone cannot verify an image's color.
+        if (record.kind == ZkLocalChatKind.file &&
+            record.visualAnalyzed &&
+            record.visualColors.containsAll(visualQuery.colors)) {
+          scored.add((record, visualQuery.colors.length));
+        }
+        continue;
+      }
       final titleScore = _terms(record.title).intersection(queryTerms).length;
       final contentScore = _terms(
         record.searchText,

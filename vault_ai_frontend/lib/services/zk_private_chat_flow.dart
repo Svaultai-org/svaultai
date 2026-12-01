@@ -38,6 +38,7 @@ class ZkPrivateChatTurn {
 
 class ZkPrivateChatFlow {
   final Future<ZkPrivateChatIndex> Function() loadIndex;
+  final Future<ZkPrivateChatIndex> Function(String prompt)? loadIndexForPrompt;
   final Future<String> Function(String, List<ZkGeneralChatTurn>) sendGeneral;
   final bool Function() accessIsCurrent;
   final String? vaultName;
@@ -48,6 +49,7 @@ class ZkPrivateChatFlow {
 
   ZkPrivateChatFlow({
     required this.loadIndex,
+    this.loadIndexForPrompt,
     required this.sendGeneral,
     required this.accessIsCurrent,
     this.vaultName,
@@ -75,8 +77,9 @@ class ZkPrivateChatFlow {
   void rememberLocalMatches(List<ZkLocalChatRecord> records) {
     _checkAccess();
     if (records.length < 2 ||
-        records.any((record) =>
-            record.kind != ZkLocalChatKind.file || record.id.isEmpty) ||
+        records.any(
+          (record) => record.kind != ZkLocalChatKind.file || record.id.isEmpty,
+        ) ||
         records.map((record) => record.id).toSet().length != records.length) {
       throw ArgumentError('Private file choices are unavailable');
     }
@@ -100,12 +103,14 @@ class ZkPrivateChatFlow {
     bool forcePrivate = false,
   }) async {
     _checkAccess();
-    final keepPrivateContext = _lastTurnWasPrivate &&
+    final keepPrivateContext =
+        _lastTurnWasPrivate &&
         ZkLocalChatRouter.referencesPreviousPrivateResult(prompt);
     // The broad local router recognizes vault lookups; it is not an egress
     // policy for arbitrary user text. Only clearly general prompts may leave
     // the device. Ambiguous prompts still get a local index lookup.
-    final effectiveForcePrivate = forcePrivate ||
+    final effectiveForcePrivate =
+        forcePrivate ||
         keepPrivateContext ||
         !isClearlyGeneralChatPrompt(prompt, vaultName: vaultName);
     final preliminary = ZkLocalChatRouter.resolve(
@@ -136,7 +141,7 @@ class ZkPrivateChatFlow {
       return ZkPrivateChatTurn(local: preliminary, generalReply: reply);
     }
 
-    final index = await loadIndex();
+    final index = await (loadIndexForPrompt?.call(prompt) ?? loadIndex());
     _checkAccess();
     // A file can be renamed or move from proof-readable legacy storage to
     // V2 between turns. Resolve references against this lookup's decrypted
@@ -167,7 +172,8 @@ class ZkPrivateChatFlow {
       forcePrivate: effectiveForcePrivate,
     );
     _lastTurnWasPrivate = true;
-    _selection = result.disposition == ZkLocalChatDisposition.found ||
+    _selection =
+        result.disposition == ZkLocalChatDisposition.found ||
             result.disposition == ZkLocalChatDisposition.related
         ? result.selection
         : null;
