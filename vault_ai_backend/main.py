@@ -9016,18 +9016,6 @@ def save_uploaded_file(
     )
 
     bump_vault_total_bytes(vault_id, file_size)
-                                                                 
-                                                                     
-    if _billing_account_id is not None:
-        try:
-            from billing import bump_account_total_bytes
-            bump_account_total_bytes(_billing_account_id, file_size)
-        except Exception:
-            logger.warning(
-                "bump_account_total_bytes failed account=%s delta=%s "
-                "after save_uploaded_file — reconciliation will catch it",
-                _billing_account_id, file_size,
-            )
 
                                                                      
     if background_tasks is not None:

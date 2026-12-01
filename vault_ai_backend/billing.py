@@ -558,12 +558,12 @@ def bump_account_total_bytes(account_id: str, delta_bytes: int) -> None:
             VALUES (%s, GREATEST(%s, 0))
             ON CONFLICT (account_id) DO UPDATE
               SET encrypted_bytes = GREATEST(
-                    account_storage_totals.encrypted_bytes + EXCLUDED.encrypted_bytes,
+                    account_storage_totals.encrypted_bytes + %s,
                     0
                   ),
                   last_recomputed = NOW();
             """,
-            (account_id, int(delta_bytes)),
+            (account_id, int(delta_bytes), int(delta_bytes)),
         )
         conn.commit()
     finally:
