@@ -3548,10 +3548,7 @@ class AppState extends ChangeNotifier {
       if (vaultHandle != null && vaultHandle!.isNotEmpty) {
         stats = await _API.getZkVaultStats(authToken: token);
       } else {
-        final pin = await _VaultCrypto.currentPinOrThrow();
         stats = await _API.getVaultStats(
-          vaultName: currentVaultName,
-          pin: pin,
           authToken: token,
         );
       }
@@ -3878,13 +3875,9 @@ class _API {
   }) => _client.getZkVaultStats(authToken: authToken);
 
   static Future<Map<String, dynamic>> getVaultStats({
-    required String vaultName,
-    required String pin,
     required String authToken,
   }) async {
     return _client.getVaultStats(
-      vaultName: vaultName,
-      pin: pin,
       authToken: authToken,
     );
   }

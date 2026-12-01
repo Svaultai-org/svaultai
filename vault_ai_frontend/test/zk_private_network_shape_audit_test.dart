@@ -4,6 +4,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:vault_ai_frontend/api_client.dart';
+import 'package:vault_ai_frontend/services/private_content_pin_guard.dart'
+    show PrivateContentSearchUnavailable;
 import 'package:vault_ai_frontend/services/session_termination.dart' as st;
 
 void main() {
@@ -16,6 +18,26 @@ void main() {
   });
 
   tearDown(PrivateZkPinTransportSession.clear);
+
+  test('legacy aggregate stats use a bodyless trusted session request',
+      () async {
+    final requests = <http.Request>[];
+    final client = VaultAIClient(
+      baseUrl: 'https://synthetic.invalid',
+      httpClient: MockClient((request) async {
+        requests.add(request);
+        return http.Response(jsonEncode({'file_count': 1}), 200);
+      }),
+    );
+
+    final stats = await client.getVaultStats(authToken: token);
+    expect(stats['file_count'], 1);
+    expect(requests, hasLength(1));
+    expect(requests.single.method, 'GET');
+    expect(requests.single.url.path, '/vault-stats/session');
+    expect(requests.single.body, isEmpty);
+    expect(requests.single.headers['Authorization'], 'Bearer $token');
+  });
 
   test(
       'private session permits read-only wallet metadata and ZK stats, '
@@ -75,7 +97,13 @@ void main() {
           ),
     ];
     for (final action in legacyPinActions) {
-      await expectLater(action(), throwsStateError);
+      await expectLater(
+        action(),
+        throwsA(anyOf(
+          isA<StateError>(),
+          isA<PrivateContentSearchUnavailable>(),
+        )),
+      );
     }
     expect(requests, hasLength(2));
   }, skip: !kEnableZkPrivateOnlyUnlock);

@@ -67,3 +67,22 @@ def test_zk_stats_rejects_legacy_vault(monkeypatch):
         asyncio.run(main.zk_vault_stats_endpoint(principal={"vault_id": "vault-1"}))
     assert error.value.status_code == 404
     assert conn.closed
+
+
+def test_session_stats_allows_legacy_vault_without_pin(monkeypatch):
+    conn = _Connection(zk=False)
+    monkeypatch.setattr(main, "get_db", lambda: conn)
+    monkeypatch.setattr(
+        main,
+        "verify_vault_pin",
+        lambda *_args: (_ for _ in ()).throw(AssertionError("PIN path called")),
+    )
+    monkeypatch.setattr(billing, "get_account_id_for_vault", lambda _v: "acct")
+    monkeypatch.setattr(billing, "get_effective_storage_limit", lambda _a: 1000)
+
+    result = asyncio.run(main.session_vault_stats_endpoint(
+        principal={"vault_id": "vault-1"},
+    ))
+    assert result["storage_used_bytes"] == 123
+    assert result["file_count"] == 3
+    assert conn.closed

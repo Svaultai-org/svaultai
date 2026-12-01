@@ -6174,22 +6174,13 @@ class VaultAIClient {
   }
 
   Future<Map<String, dynamic>> getVaultStats({
-    required String vaultName,
-    required String pin,
     required String authToken,
   }) async {
-    if (kPrivateOnlyTransportRejectPin) {
-      throw StateError('Use private vault stats in private mode.');
-    }
-    final uri = Uri.parse('$baseUrl/vault-stats');
+    final uri = Uri.parse('$baseUrl/vault-stats/session');
 
-    final response = await _sessionHttp.post(
+    final response = await _sessionHttp.get(
       uri,
-      headers: _defaultHeaders(authToken: authToken, json: true),
-      body: jsonEncode({
-        'vault_name': '',
-        'pin': pin,
-      }),
+      headers: _defaultHeaders(authToken: authToken),
     );
 
     if (response.statusCode != 200) {
