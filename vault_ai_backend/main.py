@@ -8,6 +8,7 @@ import logging
 from chat_diagnostic_log import (
     ChatDiagnosticLogger, PrivateChatLogScopeMiddleware,
     discard_legacy_chat_print, install_private_chat_log_guard,
+    response_error_class,
 )
 import base64
 import binascii
@@ -664,7 +665,7 @@ async def _global_exception_handler(request: Request, exc: Exception):
         headers=headers,
         content={
             "detail": "internal_server_error",
-            "error_class": type(exc).__name__,
+            "error_class": response_error_class(exc),
                                                            
                                                              
             "hint": "Server-side error. Please try again later.",

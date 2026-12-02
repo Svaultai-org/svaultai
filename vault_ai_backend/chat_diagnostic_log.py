@@ -91,6 +91,25 @@ def install_private_chat_log_guard() -> None:
     logging.setLogRecordFactory(guarded_factory)
 
 
+class PrivateChatUnhandledError(RuntimeError):
+    """Value-free exception for the outer ASGI error handler and server log."""
+
+    def __init__(self, original_error_class: str) -> None:
+        super().__init__("Private chat request failed")
+        self.original_error_class = (
+            original_error_class
+            if _SAFE_EXCEPTION_NAME.fullmatch(original_error_class)
+            else "Exception"
+        )
+
+
+def response_error_class(error: Exception) -> str:
+    """Preserve the existing 500 response's class without retaining an error."""
+    if isinstance(error, PrivateChatUnhandledError):
+        return error.original_error_class
+    return type(error).__name__
+
+
 class PrivateChatLogScopeMiddleware:
     """Carry the log guard through the full async /chat request graph."""
 
@@ -102,10 +121,22 @@ class PrivateChatLogScopeMiddleware:
             await self.app(scope, receive, send)
             return
         token = _CHAT_LOG_SCOPE.set(True)
+        safe_error: PrivateChatUnhandledError | None = None
         try:
             await self.app(scope, receive, send)
+        except Exception as error:
+            # ServerErrorMiddleware and Uvicorn log exceptions only after this
+            # scope unwinds. Never let the original exception, whose message
+            # or traceback may carry decrypted chat, escape to those loggers.
+            ChatDiagnosticLogger(logging.getLogger(__name__)).exception()
+            safe_error = PrivateChatUnhandledError(type(error).__name__)
         finally:
             _CHAT_LOG_SCOPE.reset(token)
+        if safe_error is not None:
+            # Raise outside the except block. ``raise ... from None`` hides
+            # the original from Python's formatter but still retains it in
+            # __context__, where other telemetry could inspect it.
+            raise safe_error
 
 
 class ChatDiagnosticLogger:

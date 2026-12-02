@@ -13,9 +13,16 @@ import unittest
 from contextlib import redirect_stdout
 from unittest import mock
 
+from fastapi import FastAPI, HTTPException
+from fastapi.testclient import TestClient
+from starlette.middleware.errors import ServerErrorMiddleware
+from starlette.responses import JSONResponse, StreamingResponse
+
 from chat_diagnostic_log import (
     ChatDiagnosticLogger, PrivateChatLogScopeMiddleware,
+    PrivateChatUnhandledError,
     discard_legacy_chat_print, install_private_chat_log_guard,
+    response_error_class,
 )
 
 
@@ -351,6 +358,132 @@ class TestChatDiagnosticLog(unittest.TestCase):
             logger.setLevel(old_level)
             logger.propagate = old_propagate
             logging.setLogRecordFactory(old_factory)
+
+    def test_stream_failure_reaches_outer_logger_without_private_values(self) -> None:
+        old_factory = logging.getLogRecordFactory()
+        install_private_chat_log_guard()
+        outer_logger = logging.getLogger("uvicorn.error")
+        old_level, old_propagate = outer_logger.level, outer_logger.propagate
+        outer_logger.setLevel(logging.ERROR)
+        outer_logger.addHandler(self.sink.handlers[0])
+        outer_logger.propagate = False
+        sent = []
+        caught = []
+
+        async def app(scope, receive, send):
+            async def body():
+                logging.getLogger("vault_chat_stream_probe").error(
+                    "stream-body-private-canary"
+                )
+                yield b"data: synthetic\n\n"
+                raise ValueError("stream-exception-private-canary")
+
+            await StreamingResponse(body(), media_type="text/event-stream")(
+                scope, receive, send,
+            )
+
+        async def receive():
+            return {"type": "http.request", "body": b"", "more_body": False}
+
+        async def send(message):
+            sent.append(message)
+
+        async def run():
+            outer = ServerErrorMiddleware(PrivateChatLogScopeMiddleware(app))
+            try:
+                await outer(
+                    {"type": "http", "path": "/chat", "method": "POST",
+                     "headers": [], "asgi": {"version": "3.0", "spec_version": "2.4"}},
+                    receive, send,
+                )
+            except Exception as exc:
+                caught.append(exc)
+                outer_logger.exception("Exception in ASGI application")
+
+        try:
+            asyncio.run(run())
+            self.assertEqual(len(caught), 1)
+            self.assertIsInstance(caught[0], PrivateChatUnhandledError)
+            self.assertIsNone(caught[0].__context__)
+            self.assertIsNone(caught[0].__cause__)
+            self.assertEqual(response_error_class(caught[0]), "ValueError")
+            self.assertEqual(sent[0]["status"], 200)
+            self.assertTrue(any(item["type"] == "http.response.body" for item in sent))
+            line = self.output.getvalue()
+            self.assertIn("Private chat request failed", line)
+            self.assertNotIn("stream-body-private-canary", line)
+            self.assertNotIn("stream-exception-private-canary", line)
+        finally:
+            outer_logger.removeHandler(self.sink.handlers[0])
+            outer_logger.setLevel(old_level)
+            outer_logger.propagate = old_propagate
+            logging.setLogRecordFactory(old_factory)
+
+    def test_unhandled_chat_error_retains_http_500_without_private_log(self) -> None:
+        old_factory = logging.getLogRecordFactory()
+        install_private_chat_log_guard()
+        outer_logger = logging.getLogger("uvicorn.error")
+        old_level, old_propagate = outer_logger.level, outer_logger.propagate
+        outer_logger.setLevel(logging.ERROR)
+        outer_logger.addHandler(self.sink.handlers[0])
+        outer_logger.propagate = False
+        sent = []
+
+        async def app(scope, receive, send):
+            raise ValueError("early-exception-private-canary")
+
+        async def receive():
+            return {"type": "http.request", "body": b"", "more_body": False}
+
+        async def send(message):
+            sent.append(message)
+
+        async def run():
+            outer = ServerErrorMiddleware(
+                PrivateChatLogScopeMiddleware(app),
+                handler=lambda _request, exc: JSONResponse(
+                    {"detail": "internal_server_error",
+                     "error_class": response_error_class(exc)}, status_code=500,
+                ),
+            )
+            try:
+                await outer(
+                    {"type": "http", "path": "/chat", "method": "POST",
+                     "headers": [], "asgi": {"version": "3.0", "spec_version": "2.4"}},
+                    receive, send,
+                )
+            except Exception:
+                outer_logger.exception("Exception in ASGI application")
+
+        try:
+            asyncio.run(run())
+            self.assertEqual(sent[0]["status"], 500)
+            self.assertIn(b'"error_class":"ValueError"', sent[1]["body"])
+            line = self.output.getvalue()
+            self.assertIn("Private chat request failed", line)
+            self.assertNotIn("early-exception-private-canary", line)
+        finally:
+            outer_logger.removeHandler(self.sink.handlers[0])
+            outer_logger.setLevel(old_level)
+            outer_logger.propagate = old_propagate
+            logging.setLogRecordFactory(old_factory)
+
+    def test_handled_chat_http_error_keeps_its_status_and_detail(self) -> None:
+        app = FastAPI()
+
+        @app.get("/chat")
+        def denied():
+            raise HTTPException(status_code=429, detail="rate_limited")
+
+        app.add_middleware(PrivateChatLogScopeMiddleware)
+        response = TestClient(app).get("/chat")
+        self.assertEqual(response.status_code, 429)
+        self.assertEqual(response.json(), {"detail": "rate_limited"})
+
+    def test_safe_wrapper_rejects_non_class_marker(self) -> None:
+        error = PrivateChatUnhandledError("Private token canary")
+        self.assertEqual(response_error_class(error), "Exception")
+        self.assertNotIn("token", str(error))
 
 
 if __name__ == "__main__":
