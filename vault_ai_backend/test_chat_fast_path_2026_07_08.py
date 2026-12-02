@@ -447,6 +447,17 @@ class TestEmitSpanSafety(unittest.TestCase):
         self.assertNotIn("person_Naim_document", joined)
         self.assertNotIn("intent=", joined)
 
+    def test_emit_span_drops_unhashable_intent_without_throwing(self):
+        with self.assertLogs("chat_fast_path", level="INFO") as cap:
+            cfp.emit_span(
+                cfp.SPAN_FAST_ROUTER_DONE,
+                vault_id="v",
+                intent=["person_Naim_document"],
+            )
+        joined = "\n".join(cap.output)
+        self.assertNotIn("person_Naim_document", joined)
+        self.assertNotIn("intent=", joined)
+
     def test_emit_span_rejects_unknown_span(self):
 
         with self.assertLogs(

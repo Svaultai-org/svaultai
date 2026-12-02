@@ -166,7 +166,7 @@ def emit_span(
     extra: Optional[str] = None,
 ) -> None:
     """Emit a closed-set timing line without identifiers or free text."""
-    if span not in ALL_SPANS:
+    if not isinstance(span, str) or span not in ALL_SPANS:
         logger.warning("[CHAT-PERF] unknown_span_dropped")
         return
     elapsed_ms: Optional[int] = None
@@ -182,7 +182,9 @@ def emit_span(
         parts.append(f"elapsed_ms={elapsed_ms}")
     if message_len_bytes is not None:
         parts.append(f"msg_bytes={message_len_bytes}")
-    if intent in INTENTS_SAFE_WITHOUT_DRAINS | INTENTS_NEEDING_DRAINS:
+    if isinstance(intent, str) and intent in (
+        INTENTS_SAFE_WITHOUT_DRAINS | INTENTS_NEEDING_DRAINS
+    ):
         parts.append(f"intent={intent}")
     logger.info(" ".join(parts))
 
