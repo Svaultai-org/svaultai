@@ -174,4 +174,71 @@ void main() {
     expect(result.error, isNull);
     expect(refreshed, isTrue);
   });
+
+  test('metadata migration returns the source version without plaintext',
+      () async {
+    var nextCalls = 0;
+    Map<String, dynamic>? appliedBody;
+    final client = MetadataMigrationClient(
+      mvk: SecretKey(Uint8List(32)),
+      sessionToken: 'synthetic-session',
+      proofProvider: () async => 'fresh-proof',
+      get: (path, {bearerToken}) async => {'completed_at': true},
+      post: (path, body, {bearerToken}) async {
+        if (path.endsWith('next-batch')) {
+          if (nextCalls++ > 0) return {'table': '', 'rows': []};
+          return {
+            'table': 'notifications',
+            'rows': [
+              {
+                'row_id': 1,
+                'row_version': '42',
+                'plaintext': {'title': 'Synthetic title'},
+              },
+            ],
+          };
+        }
+        expect(path, '/vault/metadata-migration/apply-batch');
+        appliedBody = body;
+        return {'applied': 1, 'skipped': 0};
+      },
+    );
+
+    final result = await client.runOnce();
+    expect(result.error, isNull);
+    expect(result.rowsApplied, 1);
+    final row = (appliedBody!['rows'] as List).single as Map;
+    expect(row['row_version'], '42');
+    expect(jsonEncode(appliedBody), isNot(contains('Synthetic title')));
+  });
+
+  test('metadata migration refuses a server without source versions',
+      () async {
+    var applyCalled = false;
+    final client = MetadataMigrationClient(
+      mvk: SecretKey(Uint8List(32)),
+      sessionToken: 'synthetic-session',
+      proofProvider: () async => 'fresh-proof',
+      get: (path, {bearerToken}) async => {},
+      post: (path, body, {bearerToken}) async {
+        if (path.endsWith('next-batch')) {
+          return {
+            'table': 'notifications',
+            'rows': [
+              {
+                'row_id': 1,
+                'plaintext': {'title': 'Synthetic title'},
+              },
+            ],
+          };
+        }
+        applyCalled = true;
+        return {'applied': 1, 'skipped': 0};
+      },
+    );
+
+    final result = await client.runOnce();
+    expect(result.error, isNotNull);
+    expect(applyCalled, isFalse);
+  });
 }

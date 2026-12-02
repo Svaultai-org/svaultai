@@ -35,7 +35,9 @@ class Cursor:
 
     def execute(self, sql, params=()):
         return self.cursor.execute(
-            sql.replace("%s", "?").replace("NOW()", "CURRENT_TIMESTAMP"), params
+            sql.replace("xmin::text", "'1'").replace("%s", "?").replace(
+                "NOW()", "CURRENT_TIMESTAMP",
+            ), params
         )
 
     @property

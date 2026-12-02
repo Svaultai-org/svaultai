@@ -98,9 +98,12 @@ def test_new_saved_item_after_completed_cursor_gets_encrypted(monkeypatch):
             Response(), principal,
         )
         assert batch.table == "vault_items"
-        assert batch.rows == [{"row_id": 1, "plaintext": {
+        assert len(batch.rows) == 1
+        assert batch.rows[0]["row_id"] == 1
+        assert batch.rows[0]["plaintext"] == {
             "item_type": "login", "service": "synthetic title",
-        }}]
+        }
+        assert batch.rows[0]["row_version"].isdigit()
         assert "vault_items" not in batch.completed_tables
 
         before = migration.status(principal)
@@ -113,7 +116,7 @@ def test_new_saved_item_after_completed_cursor_gets_encrypted(monkeypatch):
         applied = migration.apply_batch(
             migration.ApplyBatchRequest(
                 table="vault_items", zk_proof_token="synthetic-proof",
-                rows=[migration.ApplyBatchRow(row_id=1, ciphertext={
+                rows=[migration.ApplyBatchRow(row_id=1, row_version=batch.rows[0]["row_version"], ciphertext={
                     "item_type_ciphertext": envelope,
                     "service_ciphertext": envelope,
                 })],

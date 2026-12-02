@@ -175,6 +175,9 @@ class NextBatchRequest(BaseModel):
 
 class ApplyBatchRow(BaseModel):
     row_id: Any = Field(..., description="Primary-key value (int or text).")
+    # PostgreSQL's row version from next-batch. Older clients omit it; their
+    # destructive metadata writes are skipped until they upgrade.
+    row_version: Optional[str] = Field(None, min_length=1, max_length=32)
     ciphertext: dict[str, str] = Field(
         ..., description="Per-column base64url ciphertext values.",
     )
@@ -521,7 +524,10 @@ def next_batch(
                 "AND payload_ciphertext IS NULL"
                 if name == "vault_ai_memory" else ""
             )
-            columns_selected = [spec.id_column, *spec.plaintext_columns]
+            columns_selected = [
+                spec.id_column, "xmin::text AS row_version",
+                *spec.plaintext_columns,
+            ]
             cur.execute(
                 f"""
                 SELECT {', '.join(columns_selected)}
@@ -574,6 +580,7 @@ def next_batch(
             for r in rows_raw:
                 rows_out.append({
                     "row_id": r[spec.id_column],
+                    "row_version": r["row_version"],
                     "plaintext": {
                         col: r[col] for col in spec.plaintext_columns
                         if r[col] is not None
@@ -670,6 +677,11 @@ def apply_batch(
         rows = (sorted(payload.rows, key=lambda row: str(row.row_id))
                 if spec.table == "uploaded_files" else payload.rows)
         for row in rows:
+            if spec.table != "vault_ai_memory" and row.row_version is None:
+                # An older client cannot prove that the source row is still
+                # the one it encrypted. Retain both plaintext and ciphertext.
+                skipped += 1
+                continue
             ct_map: dict[str, bytes] = {}
             for ct_col in spec.ciphertext_columns:
                 raw_val = row.ciphertext.get(ct_col)
@@ -725,6 +737,10 @@ def apply_batch(
                 )
                 params.append(f"memory-migrated-{row.row_id}")
             params.extend([row.row_id, principal["vault_id"]])
+            source_version_match = ""
+            if spec.table != "vault_ai_memory":
+                source_version_match = "AND xmin::text = %s"
+                params.append(row.row_version)
             preserve_existing_payload = (
                 "AND payload_ciphertext IS NULL"
                 if payload.table == "vault_ai_memory" else ""
@@ -742,6 +758,7 @@ def apply_batch(
                    AND vault_id = %s
                    AND ({plaintext_not_null_parts})
                    AND ({source_shape})
+                   {source_version_match}
                    {preserve_existing_payload}
                 """,
                 params,

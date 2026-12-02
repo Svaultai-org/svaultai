@@ -244,8 +244,13 @@ class MetadataMigrationClient {
         for (final row in rows) {
           if (row is! Map) continue;
           final rowId = row['row_id'];
+          final rowVersion = row['row_version'];
           final plaintext = row['plaintext'];
           if (rowId == null || plaintext is! Map) continue;
+          if (table != 'vault_ai_memory' &&
+              (rowVersion is! String || rowVersion.isEmpty)) {
+            throw StateError('Safe metadata migration is unavailable');
+          }
 
           final ctMap = <String, String>{};
           if (table == 'vault_ai_memory') {
@@ -283,6 +288,7 @@ class MetadataMigrationClient {
           if (ctMap.isEmpty) continue;
           ciphertextRows.add({
             'row_id': rowId,
+            if (rowVersion is String) 'row_version': rowVersion,
             'ciphertext': ctMap,
           });
         }

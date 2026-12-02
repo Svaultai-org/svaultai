@@ -21,7 +21,10 @@ class _Cursor:
         self.rowcount = 0
 
     def execute(self, sql, params=()):
-        result = self.db.execute(sql.replace("%s", "?"), params)
+        result = self.db.execute(
+            sql.replace("xmin::text", "row_version").replace("%s", "?"),
+            params,
+        )
         self.rowcount = result.rowcount
         return result
 
@@ -31,6 +34,7 @@ class _Connection:
         self.db = sqlite3.connect(":memory:")
         self.db.execute(
             "CREATE TABLE notifications (id INTEGER PRIMARY KEY, vault_id TEXT, "
+            "row_version TEXT NOT NULL DEFAULT '1', "
             "title TEXT, body TEXT, metadata TEXT, title_ciphertext BLOB, "
             "body_ciphertext BLOB, metadata_ciphertext BLOB)"
         )
@@ -53,10 +57,12 @@ class _Connection:
         pass
 
 
-def _apply(conn, ciphertext):
+def _apply(conn, ciphertext, *, row_version="1"):
     payload = migration.ApplyBatchRequest(
         table="notifications", zk_proof_token="synthetic-proof",
-        rows=[migration.ApplyBatchRow(row_id=1, ciphertext=ciphertext)],
+        rows=[migration.ApplyBatchRow(
+            row_id=1, row_version=row_version, ciphertext=ciphertext,
+        )],
     )
     with mock.patch.object(migration, "get_db", return_value=conn), mock.patch.object(
         migration, "consume_recent_zk_proof_on_cursor"
@@ -188,3 +194,32 @@ def test_malformed_ciphertext_cannot_clear_plaintext():
     assert conn.db.execute("SELECT title,body FROM notifications").fetchone() == (
         "synthetic title", "synthetic body",
     )
+
+
+def test_old_client_without_source_version_cannot_clear_plaintext():
+    conn = _Connection()
+    result = _apply(conn, {
+        "title_ciphertext": ENVELOPE, "body_ciphertext": ENVELOPE,
+    }, row_version=None)
+    assert (result.applied, result.skipped) == (0, 1)
+    assert conn.db.execute(
+        "SELECT title,body,title_ciphertext,body_ciphertext FROM notifications"
+    ).fetchone() == ("synthetic title", "synthetic body", None, None)
+
+
+def test_changed_same_shape_source_cannot_be_erased():
+    conn = _Connection()
+    # The owner edits a still-populated field after next-batch. This is the
+    # race that a NULL/non-NULL shape check alone cannot detect.
+    conn.db.execute(
+        "UPDATE notifications SET body='new synthetic body', row_version='2' "
+        "WHERE id=1"
+    )
+    conn.db.commit()
+    result = _apply(conn, {
+        "title_ciphertext": ENVELOPE, "body_ciphertext": ENVELOPE,
+    }, row_version="1")
+    assert (result.applied, result.skipped) == (0, 1)
+    assert conn.db.execute(
+        "SELECT title,body,title_ciphertext,body_ciphertext FROM notifications"
+    ).fetchone() == ("synthetic title", "new synthetic body", None, None)
