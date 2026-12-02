@@ -9323,10 +9323,29 @@ def _extract_requested_service(message: str, vault_id: str) -> str:
 
 
 def _vault_functions_for_message(message: str) -> list:
-
+    # Credential reads and mutations are owner-authorized by the
+    # deterministic chat/draft flows that run before ai_stream.  The
+    # external model is a suggestion engine, not an authorization
+    # principal, so never advertise these operations on its tool channel.
+    # This also prevents a compromised provider from turning an unrelated
+    # turn into a credential read/write even if it fabricates a valid tool
+    # name and arguments.
+    provider_forbidden = frozenset({
+        "save_secret",
+        "retrieve_secret",
+        "list_secrets",
+        "list_saved_credentials",
+        "get_credential_metadata",
+        "generate_credential_draft",
+        "save_generated_credential_after_confirmation",
+    })
+    provider_tools = [
+        fn for fn in VAULT_FUNCTIONS
+        if fn.get("function", {}).get("name") not in provider_forbidden
+    ]
 
     if not message:
-        return list(VAULT_FUNCTIONS)
+        return provider_tools
     try:
         from vault_brain_intent import (
             looks_like_vault_files_question,
@@ -9335,7 +9354,7 @@ def _vault_functions_for_message(message: str) -> list:
         if is_credential_files_query(message) or \
            looks_like_vault_files_question(message):
             return [
-                fn for fn in VAULT_FUNCTIONS
+                fn for fn in provider_tools
                 if fn.get("function", {}).get("name") != "list_secrets"
             ]
     except Exception:
@@ -9347,7 +9366,7 @@ def _vault_functions_for_message(message: str) -> list:
     try:
         if _looks_like_vault_overview_question(message):
             return [
-                fn for fn in VAULT_FUNCTIONS
+                fn for fn in provider_tools
                 if fn.get("function", {}).get("name") != "list_secrets"
             ]
     except Exception:
@@ -9355,7 +9374,7 @@ def _vault_functions_for_message(message: str) -> list:
             "vault_functions overview-shape filter failed; "
             "using full list",
         )
-    return list(VAULT_FUNCTIONS)
+    return provider_tools
 
 
 _VAULT_OVERVIEW_PATTERNS = (

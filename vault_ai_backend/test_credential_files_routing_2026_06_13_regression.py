@@ -107,8 +107,8 @@ class TestVaultFunctionsFilter(unittest.TestCase):
         )
                                                                  
                                    
-        self.assertIn("save_secret", names)
-        self.assertIn("retrieve_secret", names)
+        self.assertNotIn("save_secret", names)
+        self.assertNotIn("retrieve_secret", names)
 
     def test_file_shaped_question_strips_list_secrets(self):
         for phrasing in (
@@ -120,7 +120,7 @@ class TestVaultFunctionsFilter(unittest.TestCase):
                 names = self._names(self._filter(phrasing))
                 self.assertNotIn("list_secrets", names)
 
-    def test_non_file_question_keeps_full_tool_list(self):
+    def test_non_file_question_keeps_credentials_off_provider_channel(self):
                                                                
                                                              
         for phrasing in (
@@ -128,9 +128,9 @@ class TestVaultFunctionsFilter(unittest.TestCase):
         ):
             with self.subTest(phrasing=phrasing):
                 names = self._names(self._filter(phrasing))
-                self.assertIn("list_secrets", names)
-                self.assertIn("save_secret", names)
-                self.assertIn("retrieve_secret", names)
+                self.assertNotIn("list_secrets", names)
+                self.assertNotIn("save_secret", names)
+                self.assertNotIn("retrieve_secret", names)
 
     def test_identity_shape_strips_list_secrets(self):
                                                          
@@ -139,12 +139,14 @@ class TestVaultFunctionsFilter(unittest.TestCase):
             with self.subTest(phrasing=phrasing):
                 names = self._names(self._filter(phrasing))
                 self.assertNotIn("list_secrets", names)
-                self.assertIn("save_secret", names)
-                self.assertIn("retrieve_secret", names)
+                self.assertNotIn("save_secret", names)
+                self.assertNotIn("retrieve_secret", names)
 
-    def test_empty_message_keeps_full_tool_list(self):
+    def test_empty_message_keeps_credentials_off_provider_channel(self):
         names = self._names(self._filter(""))
-        self.assertIn("list_secrets", names)
+        self.assertNotIn("list_secrets", names)
+        self.assertNotIn("save_secret", names)
+        self.assertNotIn("retrieve_secret", names)
 
 
 class TestChatEndpointSourceGuards(unittest.TestCase):

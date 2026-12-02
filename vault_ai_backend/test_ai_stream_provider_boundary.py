@@ -150,6 +150,32 @@ def test_dispatcher_rejects_name_outside_frozen_provider_policy(monkeypatch):
     assert json.loads(result) == {"error": "unoffered_tool"}
 
 
+def test_provider_offer_never_contains_credential_reads_or_mutations(monkeypatch):
+    main, _ = _prepare(monkeypatch, "list_vault_files", [])
+    forbidden = {
+        "save_secret",
+        "retrieve_secret",
+        "list_secrets",
+        "list_saved_credentials",
+        "get_credential_metadata",
+        "generate_credential_draft",
+        "save_generated_credential_after_confirmation",
+    }
+
+    for message in (
+        "",
+        "show my github password",
+        "save this password",
+        "list every saved login",
+        "hello",
+    ):
+        offered = {
+            fn.get("function", {}).get("name")
+            for fn in main._vault_functions_for_message(message)
+        }
+        assert offered.isdisjoint(forbidden)
+
+
 def test_provider_cannot_expand_frozen_tool_policy_by_mutating_request(monkeypatch):
     schema = [{"type": "function", "function": {"name": "list_vault_files"}}]
     main, completions = _prepare(monkeypatch, "save_secret", schema)
