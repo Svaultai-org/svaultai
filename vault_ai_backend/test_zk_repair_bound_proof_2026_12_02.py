@@ -158,6 +158,18 @@ class RepairProofTests(TestCase):
     def finalize(self, repair: zk.ZkRepairFinalizeRequest, principal=PRINCIPAL):
         return zk._zk_repair_finalize_sync(repair, Request(), principal)
 
+    def test_transcript_hash_matches_flutter_protocol_vector(self):
+        vector = zk.ZkRepairFinalizeRequest(
+            vault_handle="TESTHANDLE", ke3="a2Uz", wrapped_mvk="bXZr",
+            wrapped_sk_vault="c2s", pk_vault_public="cGs",
+            display_name_ciphertext="ZGlzcGxheQ",
+            repair_branch=zk.ZK_REPAIR_BRANCH_PRESERVE,
+        )
+        self.assertEqual(
+            b64(zk._repair_transcript_digest(vector)),
+            "QVr90NXl2sI0l1iXR1mX4mgI-FiyYsVL-k3j23RHVtg",
+        )
+
     def test_stolen_fresh_bearer_without_owner_proof_cannot_replace_credential(self):
         with self.assertRaises(HTTPException) as caught:
             self.finalize(payload())
