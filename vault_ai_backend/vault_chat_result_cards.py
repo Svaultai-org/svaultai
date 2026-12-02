@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import base64
-import io
 import json
 import logging
 import os
@@ -35,6 +34,7 @@ MAX_THUMBNAIL_BYTES: int = int(
 MAX_TOTAL_THUMB_BYTES: int = int(
     os.getenv("VAULTAI_RESULT_CARD_TOTAL_THUMB_BYTES", str(512 * 1024)),
 )
+MAX_THUMBNAIL_ATTEMPTS = 8
 
 
 def _is_image_mime(mime: Optional[str]) -> bool:
@@ -54,79 +54,23 @@ def _is_pdf_mime(mime: Optional[str]) -> bool:
 
 
 def _render_image_thumbnail(image_bytes: bytes) -> Optional[bytes]:
+    from vault_chat_thumbnail_worker import render_chat_thumbnail
 
-
-    if not image_bytes:
-        return None
-    try:
-        from PIL import Image
-    except Exception:
-        logger.exception("[RESULT-CARDS] Pillow import failed")
-        return None
-                                                                  
-                                                
-    try:
-        from vault_image_formats import register_optional_decoders
-        register_optional_decoders()
-    except Exception:
-                                                                    
-                                                                  
-        pass
-    try:
-        img = Image.open(io.BytesIO(image_bytes))
-                                                  
-        if img.mode in ("RGBA", "LA", "P"):
-            img = img.convert("RGB")
-        elif img.mode != "RGB":
-            img = img.convert("RGB")
-        img.thumbnail(
-            (THUMBNAIL_MAX_SIDE, THUMBNAIL_MAX_SIDE),
-            Image.LANCZOS,
-        )
-        buf = io.BytesIO()
-        img.save(
-            buf, format="JPEG",
-            quality=THUMBNAIL_JPEG_QUALITY,
-            optimize=True,
-        )
-        return buf.getvalue()
-    except Exception:
-        logger.exception("[RESULT-CARDS] image thumbnail render failed")
-        return None
+    return render_chat_thumbnail(
+        image_bytes, "image",
+        quality=min(95, max(1, THUMBNAIL_JPEG_QUALITY)),
+        max_side=min(512, max(1, THUMBNAIL_MAX_SIDE)),
+    )
 
 
 def _render_pdf_thumbnail(pdf_bytes: bytes) -> Optional[bytes]:
+    from vault_chat_thumbnail_worker import render_chat_thumbnail
 
-
-    if not pdf_bytes:
-        return None
-    try:
-        import fitz
-    except Exception:
-        logger.exception("[RESULT-CARDS] fitz import failed")
-        return None
-    try:
-        doc = fitz.open(stream=pdf_bytes, filetype="pdf")
-    except Exception:
-        logger.exception("[RESULT-CARDS] fitz.open failed")
-        return None
-    try:
-        if int(doc.page_count or 0) <= 0:
-            return None
-                                                                      
-                                                                      
-        page = doc.load_page(0)
-        pix = page.get_pixmap(dpi=144)
-        png = pix.tobytes("png")
-        return _render_image_thumbnail(png)
-    except Exception:
-        logger.exception("[RESULT-CARDS] pdf thumbnail render failed")
-        return None
-    finally:
-        try:
-            doc.close()
-        except Exception:
-            pass
+    return render_chat_thumbnail(
+        pdf_bytes, "pdf",
+        quality=min(95, max(1, THUMBNAIL_JPEG_QUALITY)),
+        max_side=min(512, max(1, THUMBNAIL_MAX_SIDE)),
+    )
 
 
 def _decrypt_file_bytes(
@@ -212,7 +156,7 @@ def _batch_fetch_row_metadata(
         cur = conn.cursor(cursor_factory=RealDictCursor)
         if vault_id:
             cur.execute(
-                "SELECT id, content_type, saved_name, relative_path, "
+                "SELECT id, content_type, file_size, saved_name, relative_path, "
                 "storage_mode "
                 "FROM uploaded_files "
                 "WHERE id = ANY(%s) AND vault_id = %s",
@@ -220,7 +164,7 @@ def _batch_fetch_row_metadata(
             )
         else:
             cur.execute(
-                "SELECT id, content_type, saved_name, relative_path, "
+                "SELECT id, content_type, file_size, saved_name, relative_path, "
                 "storage_mode "
                 "FROM uploaded_files WHERE id = ANY(%s)",
                 (file_ids,),
@@ -228,6 +172,7 @@ def _batch_fetch_row_metadata(
         for row in cur.fetchall():
             out[str(row["id"])] = {
                 "content_type":  row.get("content_type"),
+                "file_size":     row.get("file_size"),
                 "saved_name":    row.get("saved_name"),
                 "relative_path": row.get("relative_path"),
                 "storage_mode":  row.get("storage_mode"),
@@ -283,7 +228,13 @@ def _build_result_row_safe(
         conf_band = "weak"
 
     thumb_b64: Optional[str] = None
-    if not capped and file_kind in ("image", "pdf"):
+    from vault_chat_thumbnail_worker import MAX_SOURCE_BYTES as thumbnail_source_cap
+    source_size = row.get("file_size") if isinstance(row, dict) else None
+    source_within_cap = not isinstance(source_size, int) or source_size <= thumbnail_source_cap
+    if (not capped and file_kind in ("image", "pdf") and
+            source_within_cap and
+            thumb_counts.get("_attempted", 0) < MAX_THUMBNAIL_ATTEMPTS):
+        thumb_counts["_attempted"] = thumb_counts.get("_attempted", 0) + 1
         file_bytes = None
         try:
             file_bytes = thumbnail_fetcher(fid)
@@ -479,7 +430,9 @@ def _build_find_in_vault_envelope_inner(
     results: list[dict] = []
     total_thumb_bytes = 0
     capped = False
-    thumb_counts: dict[str, int] = {"image": 0, "pdf": 0, "none": 0}
+    thumb_counts: dict[str, int] = {
+        "image": 0, "pdf": 0, "none": 0, "_attempted": 0,
+    }
 
     seen_ids: set[str] = set()
     per_hit_failures = 0
