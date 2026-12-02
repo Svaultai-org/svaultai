@@ -1,8 +1,8 @@
 """Secure ZK repair route tests.
 
-The repair path is intentionally explicit: a fresh legacy-PIN session on
-the current device must already exist, then the client may replace the
-broken OPAQUE row. If the old beneficiary sk_vault is not recoverable,
+The repair path requires a fresh session on the current device plus a
+one-use, transcript-bound OPAQUE proof before replacing the row. If the
+old beneficiary sk_vault is not recoverable,
 the backend preserves encrypted packages but marks them for owner
 re-encryption.
 """
@@ -37,7 +37,7 @@ class _Request:
 _PRINCIPAL = {
     "vault_id": _VAULT_ID,
     "vault_name": "beneficiary",
-    "token_id": "token-id",
+    "token_id": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
     "device_id": "device-1",
 }
 
@@ -87,6 +87,7 @@ def _payload(*, branch: str, pk: bytes = b"\x09" * 32) -> zk.ZkRepairFinalizeReq
         pk_vault_public=_b64u(pk),
         display_name_ciphertext=_b64u(b"\x01display-name"),
         repair_branch=branch,
+        zk_proof_token="synthetic-repair-proof",
     )
 
 
@@ -118,6 +119,8 @@ def test_preserve_repair_rewrites_opaque_without_rotating_public_key() -> None:
     ])
     with mock.patch("routes.auth_zk_routes.get_db", return_value=conn), \
             mock.patch("routes.auth_zk_routes._require_recent_repair_session"), \
+            mock.patch("routes.auth_zk_routes._repair_proof_belongs_to_session", return_value=True), \
+            mock.patch("routes.auth_zk_routes._consume_repair_proof_on_cursor"), \
             mock.patch(
                 "routes.auth_zk_routes.opaque_registration_finish",
                 return_value=b"modern-record",
@@ -148,6 +151,8 @@ def test_rotate_repair_marks_existing_packages_for_owner_reencryption() -> None:
     ])
     with mock.patch("routes.auth_zk_routes.get_db", return_value=conn), \
             mock.patch("routes.auth_zk_routes._require_recent_repair_session"), \
+            mock.patch("routes.auth_zk_routes._repair_proof_belongs_to_session", return_value=True), \
+            mock.patch("routes.auth_zk_routes._consume_repair_proof_on_cursor"), \
             mock.patch(
                 "routes.auth_zk_routes.opaque_registration_finish",
                 return_value=b"modern-record",
@@ -178,6 +183,7 @@ def test_preserve_repair_rejects_public_key_mismatch() -> None:
     ])
     with mock.patch("routes.auth_zk_routes.get_db", return_value=conn), \
             mock.patch("routes.auth_zk_routes._require_recent_repair_session"), \
+            mock.patch("routes.auth_zk_routes._repair_proof_belongs_to_session", return_value=True), \
             mock.patch(
                 "routes.auth_zk_routes.opaque_registration_finish",
                 return_value=b"modern-record",
@@ -205,6 +211,7 @@ def test_repair_finalize_rejects_wrong_vault_handle() -> None:
     ])
     with mock.patch("routes.auth_zk_routes.get_db", return_value=conn), \
             mock.patch("routes.auth_zk_routes._require_recent_repair_session"), \
+            mock.patch("routes.auth_zk_routes._repair_proof_belongs_to_session", return_value=True), \
             mock.patch(
                 "routes.auth_zk_routes.opaque_registration_finish",
                 return_value=b"modern-record",

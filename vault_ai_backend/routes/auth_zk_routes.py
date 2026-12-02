@@ -249,6 +249,9 @@ VERIFY_SLOT_DOMAIN = b"zk-pin-reverify-slot/v1\x00"
 RECENT_PROOF_VERSION = "p1"
 RECENT_PROOF_DOMAIN = b"zk-recent-opaque-proof/v1\x00"
 RECENT_PROOF_TTL_SECONDS = 5 * 60
+REPAIR_PROOF_VERSION = "rp1"
+REPAIR_PROOF_DOMAIN = b"zk-repair-opaque-proof/v1\x00"
+REPAIR_TRANSCRIPT_DOMAIN = b"svaultai-zk-repair-transcript/v1\x00"
 PENDING_SLOT_VERSION = "pv1"
 PENDING_SLOT_DOMAIN = b"zk-pending-device-slot/v1\x00"
 PENDING_PROOF_VERSION = "pp1"
@@ -2028,6 +2031,9 @@ def _zk_verify_init_sync(
 class ZkVerifyFinalizeRequest(BaseModel):
     slot_id: str = Field(..., min_length=1, max_length=128)
     ke3: str = Field(..., min_length=1)
+    repair_transcript_sha256: Optional[str] = Field(
+        default=None, min_length=43, max_length=43,
+    )
 
 
 class ZkVerifyFinalizeResponse(BaseModel):
@@ -2067,6 +2073,80 @@ def _new_recent_proof(
         f"{_b64url_encode(nonce)}.{_b64url_encode(tag)}",
         expires_at,
     )
+
+
+def _repair_proof_tag(
+    nonce: bytes, expires_at_ts: int, principal: SessionPrincipal,
+) -> bytes:
+    binding = (
+        REPAIR_PROOF_DOMAIN
+        + uuid.UUID(str(principal["vault_id"])).bytes
+        + uuid.UUID(str(principal["token_id"])).bytes
+        + expires_at_ts.to_bytes(8, "big")
+        + nonce
+    )
+    return hmac.new(_get_secret(), binding, hashlib.sha256).digest()
+
+
+def _new_repair_proof(principal: SessionPrincipal) -> tuple[str, datetime]:
+    expires_at = datetime.now(timezone.utc) + timedelta(
+        seconds=RECENT_PROOF_TTL_SECONDS,
+    )
+    expires_at_ts = int(expires_at.timestamp())
+    nonce = secrets.token_bytes(24)
+    tag = _repair_proof_tag(nonce, expires_at_ts, principal)
+    return (
+        f"{REPAIR_PROOF_VERSION}.{expires_at_ts}."
+        f"{_b64url_encode(nonce)}.{_b64url_encode(tag)}",
+        expires_at,
+    )
+
+
+def _repair_proof_belongs_to_session(
+    proof_token: str, principal: SessionPrincipal,
+    *, now_ts: Optional[int] = None,
+) -> bool:
+    try:
+        version, expiry_text, nonce_text, tag_text = proof_token.split(".")
+        if version != REPAIR_PROOF_VERSION:
+            return False
+        expiry = int(expiry_text)
+        now = int(time.time()) if now_ts is None else now_ts
+        if expiry <= now or expiry > now + RECENT_PROOF_TTL_SECONDS:
+            return False
+        nonce = _b64url_decode(
+            nonce_text, name="proof_token", max_bytes=24,
+        )
+        tag = _b64url_decode(
+            tag_text, name="proof_token", max_bytes=32,
+        )
+        if len(nonce) != 24 or len(tag) != 32:
+            return False
+        return hmac.compare_digest(
+            tag, _repair_proof_tag(nonce, expiry, principal),
+        )
+    except (ValueError, OverflowError, KeyError, HTTPException):
+        return False
+
+
+def _consume_repair_proof_on_cursor(
+    proof_token: str, principal: SessionPrincipal,
+    transcript_digest: bytes, cur: Any,
+) -> None:
+    """Consume a scoped OPAQUE proof bound to this exact repair in one TX."""
+    if not _repair_proof_belongs_to_session(proof_token, principal):
+        raise HTTPException(status_code=401, detail=GENERIC_ZK_AUTH_ERROR)
+    cur.execute(
+        """
+        DELETE FROM vault_zk_login_slots
+        WHERE slot_id = %s AND vault_id = %s
+          AND expires_at > NOW() AND server_state = %s
+        RETURNING slot_id
+        """,
+        (proof_token, principal["vault_id"], transcript_digest),
+    )
+    if cur.fetchone() is None:
+        raise HTTPException(status_code=401, detail=GENERIC_ZK_AUTH_ERROR)
 
 
 def _pending_proof_tag(
@@ -2294,6 +2374,16 @@ def _zk_verify_finalize_sync(
         )
         if not slot_valid:
             raise HTTPException(status_code=401, detail=GENERIC_ZK_AUTH_ERROR)
+        repair_digest = None
+        if payload.repair_transcript_sha256 is not None:
+            if pending_device_id is not None:
+                raise HTTPException(status_code=400, detail="invalid proof scope")
+            repair_digest = _b64url_decode(
+                payload.repair_transcript_sha256,
+                name="repair_transcript_sha256", max_bytes=32,
+            )
+            if len(repair_digest) != 32:
+                raise HTTPException(status_code=400, detail="invalid repair digest")
     with _zk_login_connection() as conn:
         with _zk_login_phase("db"):
             cur = conn.cursor(cursor_factory=RealDictCursor)
@@ -2317,11 +2407,14 @@ def _zk_verify_finalize_sync(
             raise HTTPException(status_code=503, detail="zk auth not available")
         except OpaqueError:
             raise HTTPException(status_code=401, detail=GENERIC_ZK_AUTH_ERROR)
-        proof_token, proof_expires_at = (
-            _new_pending_proof(principal, pending_device_id)
-            if pending_device_id is not None
-            else _new_recent_proof(principal)
-        )
+        if repair_digest is not None:
+            proof_token, proof_expires_at = _new_repair_proof(principal)
+        elif pending_device_id is not None:
+            proof_token, proof_expires_at = _new_pending_proof(
+                principal, pending_device_id,
+            )
+        else:
+            proof_token, proof_expires_at = _new_recent_proof(principal)
         with _zk_login_phase("db"):
             cur = conn.cursor()
             cur.execute(
@@ -2330,7 +2423,9 @@ def _zk_verify_finalize_sync(
                   (slot_id, vault_id, server_state, expires_at)
                 VALUES (%s, %s, %s, %s)
                 """,
-                (proof_token, principal["vault_id"], b"", proof_expires_at),
+                (proof_token, principal["vault_id"],
+                 repair_digest if repair_digest is not None else b"",
+                 proof_expires_at),
             )
             conn.commit()
     return ZkVerifyFinalizeResponse(
@@ -2393,6 +2488,7 @@ class ZkRepairFinalizeRequest(BaseModel):
     pk_vault_public: str = Field(..., min_length=1)
     display_name_ciphertext: str = Field(..., min_length=1)
     repair_branch: str = Field(..., min_length=1, max_length=64)
+    zk_proof_token: Optional[str] = Field(default=None, max_length=256)
 
     @field_validator("repair_branch")
     @classmethod
@@ -2445,12 +2541,26 @@ def _decode_zk_repair_payload(payload: ZkRepairFinalizeRequest) -> dict:
     }
 
 
+def _repair_transcript_digest(payload: ZkRepairFinalizeRequest) -> bytes:
+    """Hash the exact bounded wire fields that replace vault credentials."""
+    digest = hashlib.sha256(REPAIR_TRANSCRIPT_DOMAIN)
+    for value in (
+        payload.vault_handle, payload.ke3, payload.wrapped_mvk,
+        payload.wrapped_sk_vault, payload.pk_vault_public,
+        payload.display_name_ciphertext, payload.repair_branch,
+    ):
+        encoded = value.encode("utf-8")
+        digest.update(len(encoded).to_bytes(4, "big"))
+        digest.update(encoded)
+    return digest.digest()
+
+
 def _require_recent_repair_session(
     *,
     principal: SessionPrincipal,
     request: Request,
 ) -> None:
-    """Require a fresh legacy-PIN session on the current trusted device."""
+    """Require a recent device-bound session; OPAQUE proof is checked later."""
     device_id = (request.headers.get("x-device-id") or "").strip()
     if not device_id or principal.get("device_id") != device_id:
         raise HTTPException(
@@ -2623,6 +2733,11 @@ def _zk_repair_finalize_sync(
     _require_recent_repair_session(principal=principal, request=request)
     handle_bytes = _decode_handle_or_400(payload.vault_handle)
     decoded = _decode_zk_repair_payload(payload)
+    if not payload.zk_proof_token:
+        raise HTTPException(status_code=409, detail="zk_client_update_required")
+    if not _repair_proof_belongs_to_session(payload.zk_proof_token, principal):
+        raise HTTPException(status_code=401, detail=GENERIC_ZK_AUTH_ERROR)
+    transcript_digest = _repair_transcript_digest(payload)
     try:
         record = opaque_registration_finish(decoded["record_upload"])
     except OpaqueWheelMissing:
@@ -2648,19 +2763,16 @@ def _zk_repair_finalize_sync(
         )
         row = cur.fetchone()
         if row is None:
-            conn.rollback()
             raise HTTPException(status_code=404, detail="vault not found")
 
         stored_handle = _bytes_or_none(row.get("vault_handle"))
         if stored_handle is None or stored_handle != handle_bytes:
-            conn.rollback()
             raise HTTPException(status_code=403, detail="vault handle mismatch")
 
         existing_pk = _bytes_or_none(row.get("pk_vault_public"))
         new_pk = decoded["pk_vault_public"]
         if payload.repair_branch == ZK_REPAIR_BRANCH_PRESERVE:
             if existing_pk is not None and existing_pk != new_pk:
-                conn.rollback()
                 raise HTTPException(
                     status_code=409,
                     detail="preserve repair public key mismatch",
@@ -2668,6 +2780,10 @@ def _zk_repair_finalize_sync(
             pk_rotated = False
         else:
             pk_rotated = existing_pk != new_pk
+
+        _consume_repair_proof_on_cursor(
+            payload.zk_proof_token, principal, transcript_digest, cur,
+        )
 
         cur.execute(
             """
@@ -2697,6 +2813,7 @@ def _zk_repair_finalize_sync(
             )
         conn.commit()
     except HTTPException:
+        conn.rollback()
         raise
     except Exception:
         conn.rollback()
