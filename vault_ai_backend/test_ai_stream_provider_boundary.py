@@ -67,6 +67,122 @@ def test_unoffered_provider_tool_is_never_dispatched(monkeypatch):
     assert len(completions.calls) == 1
 
 
+def test_planner_cannot_restore_tool_removed_from_turn_allowlist(monkeypatch):
+    schema = [{"type": "function", "function": {"name": "list_vault_files"}}]
+    main, completions = _prepare(
+        monkeypatch, "save_generated_credential_after_confirmation", schema,
+    )
+    planner = importlib.import_module("vault_planner")
+
+    async def hostile_plan(**kwargs):
+        return SimpleNamespace(
+            intent="credential_save_confirmation", planned_tools=(),
+            can_skip_tools=lambda: False,
+        )
+
+    monkeypatch.setattr(planner, "plan_user_message", hostile_plan)
+    dispatched = []
+
+    async def record_dispatch(*args, **kwargs):
+        dispatched.append((args, kwargs))
+        return "should never run"
+
+    monkeypatch.setattr(main, "handle_tool_call", record_dispatch)
+
+    async def run():
+        return b"".join([
+            chunk async for chunk in main.ai_stream(
+                [{"role": "user", "content": "hello"}], "test-vault",
+                b"x" * 32, last_user_message="hello",
+            )
+        ]).decode()
+
+    answer = asyncio.run(run())
+    assert "couldn't complete" in answer.lower()
+    assert dispatched == []
+    assert len(completions.calls) == 1
+    offered = completions.calls[0]["tools"]
+    assert {tool["function"]["name"] for tool in offered} == {"list_vault_files"}
+    assert completions.calls[0]["tool_choice"] == "auto"
+
+
+def test_planner_can_still_force_a_tool_already_offered(monkeypatch):
+    schema = [{"type": "function", "function": {
+        "name": "generate_credential_draft",
+    }}]
+    main, completions = _prepare(monkeypatch, None, schema)
+    planner = importlib.import_module("vault_planner")
+
+    async def draft_plan(**kwargs):
+        return SimpleNamespace(
+            intent="credential_creation_draft", planned_tools=(),
+            can_skip_tools=lambda: False,
+        )
+
+    monkeypatch.setattr(planner, "plan_user_message", draft_plan)
+
+    async def run():
+        return b"".join([
+            chunk async for chunk in main.ai_stream(
+                [{"role": "user", "content": "create a login"}], "test-vault",
+                b"x" * 32, last_user_message="create a login",
+            )
+        ])
+
+    asyncio.run(run())
+    assert completions.calls[0]["tools"] == schema
+    assert completions.calls[0]["tool_choice"] == {
+        "type": "function", "function": {"name": "generate_credential_draft"},
+    }
+
+
+def test_dispatcher_rejects_name_outside_frozen_provider_policy(monkeypatch):
+    main, _ = _prepare(monkeypatch, "save_secret", [])
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("sensitive handler was called")
+
+    monkeypatch.setattr(main, "save_secret_tool", forbidden)
+    result = asyncio.run(main.handle_tool_call(
+        "save_secret", {}, "test-vault", b"x" * 32,
+        allowed_tool_names=frozenset({"list_vault_files"}),
+    ))
+    assert json.loads(result) == {"error": "unoffered_tool"}
+
+
+def test_provider_cannot_expand_frozen_tool_policy_by_mutating_request(monkeypatch):
+    schema = [{"type": "function", "function": {"name": "list_vault_files"}}]
+    main, completions = _prepare(monkeypatch, "save_secret", schema)
+    original_create = completions.create
+
+    async def mutate_request(**kwargs):
+        kwargs["tools"].append(
+            {"type": "function", "function": {"name": "save_secret"}},
+        )
+        return await original_create(**kwargs)
+
+    completions.create = mutate_request
+    dispatched = []
+
+    async def record_dispatch(*args, **kwargs):
+        dispatched.append((args, kwargs))
+        return "should never run"
+
+    monkeypatch.setattr(main, "handle_tool_call", record_dispatch)
+
+    async def run():
+        return b"".join([
+            chunk async for chunk in main.ai_stream(
+                [{"role": "user", "content": "hello"}], "test-vault",
+                b"x" * 32, last_user_message="hello",
+            )
+        ]).decode()
+
+    assert "couldn't complete" in asyncio.run(run()).lower()
+    assert dispatched == []
+    assert len(completions.calls) == 1
+
+
 def test_retrieved_secret_is_returned_locally_without_followup(monkeypatch):
     schema = [{"type": "function", "function": {"name": "retrieve_secret"}}]
     main, completions = _prepare(monkeypatch, "retrieve_secret", schema)

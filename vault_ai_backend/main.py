@@ -7848,7 +7848,14 @@ def get_pending_named_file_for_session(
 async def handle_tool_call(
     tool_name: str, args: dict, vault_id: str, key: bytes,
     token_id: str = "",
+    allowed_tool_names: frozenset[str] | None = None,
 ):
+    # Provider-selected tools must carry the immutable offer from this exact
+    # turn. Reject before cache lookup or any read/write dispatch. Internal
+    # non-provider callers may omit the policy; ai_stream always supplies it.
+    if allowed_tool_names is not None and tool_name not in allowed_tool_names:
+        logger.warning("[CHAT-TRACE] rejected_unoffered_tool")
+        return json.dumps({"error": "unoffered_tool"})
     # 2026-07-26 diagnostic: this handler is the only entry point for
     # every OpenAI-planner tool. Logging tool_name here proves which
     # tool the LLM actually called for each production turn. Never
@@ -9554,21 +9561,16 @@ async def ai_stream(
                 _forced_tool_name = "find_in_vault"
 
                                                    
-        if _forced_tool_name and allowed_tools:
-            if not any(
-                fn.get("function", {}).get("name") == _forced_tool_name
-                for fn in allowed_tools
-            ):
-                _forced_schema = next(
-                    (
-                        fn for fn in VAULT_FUNCTIONS
-                        if fn.get("function", {}).get("name")
-                           == _forced_tool_name
-                    ),
-                    None,
-                )
-                if _forced_schema is not None:
-                    allowed_tools = list(allowed_tools) + [_forced_schema]
+        from vault_provider_tool_boundary import offered_tool_names
+        if (_forced_tool_name and
+                _forced_tool_name not in offered_tool_names(allowed_tools)):
+            # A planner response may choose among server-offered tools. It
+            # cannot restore a sensitive tool removed by routing/pruning.
+            logger.info("[CHAT-TRACE] planner_forced_tool_not_offered")
+            _forced_tool_name = None
+        execution_tool_names = (
+            frozenset() if _skip_tools else offered_tool_names(allowed_tools)
+        )
 
                                                                
         _planner_intent_str = (
@@ -9712,11 +9714,11 @@ async def ai_stream(
 
                                                                     
         from vault_provider_tool_boundary import (
-            offered_tool_names, should_keep_tool_result_local,
+            should_keep_tool_result_local,
             provider_safe_tool_result,
         )
         if tool_name and tool_args_buffer and (
-            _skip_tools or tool_name not in offered_tool_names(allowed_tools)
+            tool_name not in execution_tool_names
         ):
             # A model response is untrusted even when the request supplied a
             # constrained tool schema. Never dispatch an unoffered operation.
@@ -9757,6 +9759,7 @@ async def ai_stream(
                     result = await handle_tool_call(
                         tool_name, args, vault_id, key,
                         token_id=token_id,
+                        allowed_tool_names=execution_tool_names,
                     )
             except Exception as _exc:
                 _tool_exception_class = type(_exc).__name__
