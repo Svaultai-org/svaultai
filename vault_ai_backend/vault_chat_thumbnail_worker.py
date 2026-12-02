@@ -7,6 +7,8 @@ import math
 import multiprocessing
 import os
 import sys
+import threading
+import time
 import warnings
 
 
@@ -16,6 +18,8 @@ MAX_EDGE = 512
 MAX_OUTPUT_BYTES = 48 * 1024
 WORKER_MEMORY_BYTES = 512 * 1024 * 1024
 WORKER_TIMEOUT_SECONDS = 3
+MAX_CONCURRENT_WORKERS = 2
+_WORKER_SLOTS = threading.BoundedSemaphore(MAX_CONCURRENT_WORKERS)
 
 
 def _encode_jpeg(image, quality: int, max_side: int) -> bytes | None:
@@ -113,24 +117,37 @@ def _worker(connection, raw: bytes, kind: str,
 
 
 def render_chat_thumbnail(raw: bytes, kind: str, quality: int = 70,
-                          max_side: int = 256) -> bytes | None:
+                          max_side: int = 256,
+                          timeout_seconds: float | None = None) -> bytes | None:
     if not isinstance(raw, bytes) or not 0 < len(raw) <= MAX_SOURCE_BYTES:
         return None
     if kind not in ("image", "pdf") or not 1 <= quality <= 95 or \
             not 1 <= max_side <= MAX_EDGE:
         return None
-    context = multiprocessing.get_context("spawn")
-    parent, child = context.Pipe(duplex=False)
-    process = context.Process(
-        target=_worker, args=(child, raw, kind, quality, max_side),
+    if timeout_seconds is None:
+        timeout_seconds = WORKER_TIMEOUT_SECONDS
+    if not isinstance(timeout_seconds, (int, float)) or \
+            not math.isfinite(timeout_seconds) or timeout_seconds <= 0:
+        return None
+    deadline = time.monotonic() + min(
+        float(timeout_seconds), WORKER_TIMEOUT_SECONDS,
     )
-    process.daemon = True
+    # A direct synchronous caller must not bypass the async envelope limit.
+    if not _WORKER_SLOTS.acquire(blocking=False):
+        return None
+    parent = child = process = None
     started = False
     try:
+        context = multiprocessing.get_context("spawn")
+        parent, child = context.Pipe(duplex=False)
+        process = context.Process(
+            target=_worker, args=(child, raw, kind, quality, max_side),
+        )
+        process.daemon = True
         process.start()
         started = True
         child.close()
-        if not parent.poll(WORKER_TIMEOUT_SECONDS):
+        if not parent.poll(max(0.0, deadline - time.monotonic())):
             return None
         result = parent.recv()
         return result if isinstance(result, bytes) and \
@@ -138,15 +155,20 @@ def render_chat_thumbnail(raw: bytes, kind: str, quality: int = 70,
     except (AssertionError, EOFError, OSError, RuntimeError):
         return None
     finally:
-        if started:
-            if process.is_alive():
-                process.terminate()
-            process.join(timeout=1)
-            if process.is_alive():
-                process.kill()
-                process.join(timeout=1)
-        parent.close()
-        child.close()
+        try:
+            if started and process is not None:
+                if process.is_alive():
+                    process.terminate()
+                process.join(timeout=0.1)
+                if process.is_alive():
+                    process.kill()
+                    process.join(timeout=0.1)
+        finally:
+            if parent is not None:
+                parent.close()
+            if child is not None:
+                child.close()
+            _WORKER_SLOTS.release()
 
 
 __all__ = ["MAX_SOURCE_BYTES", "render_chat_thumbnail"]

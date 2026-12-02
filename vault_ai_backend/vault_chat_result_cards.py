@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 import logging
 import os
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from contextvars import ContextVar
 from typing import Any, Optional
 
 
@@ -35,6 +40,21 @@ MAX_TOTAL_THUMB_BYTES: int = int(
     os.getenv("VAULTAI_RESULT_CARD_TOTAL_THUMB_BYTES", str(512 * 1024)),
 )
 MAX_THUMBNAIL_ATTEMPTS = 8
+MAX_ENVELOPE_PREVIEW_SECONDS = 6.0
+MAX_ASYNC_ENVELOPE_SECONDS = 9.0
+MAX_PENDING_ENVELOPES = 4
+_ENVELOPE_EXECUTOR = ThreadPoolExecutor(
+    max_workers=2, thread_name_prefix="svaultai-result-cards",
+)
+_ENVELOPE_SLOTS = threading.BoundedSemaphore(MAX_PENDING_ENVELOPES)
+_THUMBNAIL_DEADLINE: ContextVar[float | None] = ContextVar(
+    "svaultai_result_card_thumbnail_deadline", default=None,
+)
+
+
+def _preview_seconds_left() -> float | None:
+    deadline = _THUMBNAIL_DEADLINE.get()
+    return max(0.0, deadline - time.monotonic()) if deadline is not None else None
 
 
 def _is_image_mime(mime: Optional[str]) -> bool:
@@ -56,20 +76,28 @@ def _is_pdf_mime(mime: Optional[str]) -> bool:
 def _render_image_thumbnail(image_bytes: bytes) -> Optional[bytes]:
     from vault_chat_thumbnail_worker import render_chat_thumbnail
 
+    timeout_seconds = _preview_seconds_left()
+    if timeout_seconds is not None and timeout_seconds <= 0:
+        return None
     return render_chat_thumbnail(
         image_bytes, "image",
         quality=min(95, max(1, THUMBNAIL_JPEG_QUALITY)),
         max_side=min(512, max(1, THUMBNAIL_MAX_SIDE)),
+        timeout_seconds=timeout_seconds,
     )
 
 
 def _render_pdf_thumbnail(pdf_bytes: bytes) -> Optional[bytes]:
     from vault_chat_thumbnail_worker import render_chat_thumbnail
 
+    timeout_seconds = _preview_seconds_left()
+    if timeout_seconds is not None and timeout_seconds <= 0:
+        return None
     return render_chat_thumbnail(
         pdf_bytes, "pdf",
         quality=min(95, max(1, THUMBNAIL_JPEG_QUALITY)),
         max_side=min(512, max(1, THUMBNAIL_MAX_SIDE)),
+        timeout_seconds=timeout_seconds,
     )
 
 
@@ -196,6 +224,7 @@ def _build_result_row_safe(
     total_thumb_bytes: int,
     capped: bool,
     thumb_counts: dict[str, int],
+    preview_deadline: float,
 ) -> dict:
 
 
@@ -233,6 +262,7 @@ def _build_result_row_safe(
     source_within_cap = not isinstance(source_size, int) or source_size <= thumbnail_source_cap
     if (not capped and file_kind in ("image", "pdf") and
             source_within_cap and
+            time.monotonic() < preview_deadline and
             thumb_counts.get("_attempted", 0) < MAX_THUMBNAIL_ATTEMPTS):
         thumb_counts["_attempted"] = thumb_counts.get("_attempted", 0) + 1
         file_bytes = None
@@ -244,7 +274,8 @@ def _build_result_row_safe(
                 "[RESULT-CARDS] thumbnail_fetcher raised file_id=%s",
                 fid[:8],
             )
-        if file_bytes:
+        if file_bytes and time.monotonic() < preview_deadline:
+            deadline_token = _THUMBNAIL_DEADLINE.set(preview_deadline)
             try:
                 if file_kind == "image":
                     jpeg = _render_image_thumbnail(file_bytes)
@@ -258,6 +289,8 @@ def _build_result_row_safe(
                     "kind=%s", fid[:8], file_kind,
                 )
                 jpeg = None
+            finally:
+                _THUMBNAIL_DEADLINE.reset(deadline_token)
             if jpeg and len(jpeg) <= MAX_THUMBNAIL_BYTES:
                 if total_thumb_bytes + len(jpeg) > MAX_TOTAL_THUMB_BYTES:
                     capped = True
@@ -392,6 +425,41 @@ def build_find_in_vault_envelope(
         )
 
 
+async def build_find_in_vault_envelope_async(**kwargs: Any) -> str:
+    """Keep database reads and preview rendering off the chat event loop."""
+    result = kwargs.get("find_result")
+    query_kind = (
+        str(result.get("query_kind") or "generic")
+        if isinstance(result, dict) else "generic"
+    )
+    query = str(kwargs.get("query") or "")
+    if not _ENVELOPE_SLOTS.acquire(blocking=False):
+        return build_system_error_envelope(
+            query=query, query_kind=query_kind,
+            error_slug="result_cards_busy",
+        )
+    try:
+        future = _ENVELOPE_EXECUTOR.submit(
+            build_find_in_vault_envelope, **kwargs,
+        )
+    except Exception:
+        _ENVELOPE_SLOTS.release()
+        raise
+    # Keep the slot until the underlying thread actually stops, even when
+    # the coroutine times out or the client disconnects.
+    future.add_done_callback(lambda _: _ENVELOPE_SLOTS.release())
+    try:
+        return await asyncio.wait_for(
+            asyncio.wrap_future(future),
+            timeout=MAX_ASYNC_ENVELOPE_SECONDS,
+        )
+    except asyncio.TimeoutError:
+        return build_system_error_envelope(
+            query=query, query_kind=query_kind,
+            error_slug="result_cards_timed_out",
+        )
+
+
 def _build_find_in_vault_envelope_inner(
     *,
     query: str,
@@ -403,6 +471,7 @@ def _build_find_in_vault_envelope_inner(
 ) -> str:
 
 
+    preview_deadline = time.monotonic() + MAX_ENVELOPE_PREVIEW_SECONDS
     hits = find_result.get("hits") if isinstance(find_result, dict) else None
     if not isinstance(hits, list):
         hits = []
@@ -453,6 +522,7 @@ def _build_find_in_vault_envelope_inner(
                 thumbnail_fetcher=thumbnail_fetcher,
                 total_thumb_bytes=total_thumb_bytes,
                 capped=capped, thumb_counts=thumb_counts,
+                preview_deadline=preview_deadline,
             )
         except Exception:
             per_hit_failures += 1
@@ -822,6 +892,7 @@ __all__ = [
     "ERROR_BAND_BUDGET_HIT",
     "ERROR_BAND_TOOL_RAISED",
     "build_find_in_vault_envelope",
+    "build_find_in_vault_envelope_async",
     "build_system_error_envelope",
     "_render_image_thumbnail",
     "_render_pdf_thumbnail",

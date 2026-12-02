@@ -9883,7 +9883,7 @@ async def ai_stream(
                 _envelope_str: Optional[str] = None
                 try:
                     from vault_chat_result_cards import (
-                        build_find_in_vault_envelope,
+                        build_find_in_vault_envelope_async,
                         build_system_error_envelope,
                     )
                     if isinstance(_find_result_dict, dict) and (
@@ -9894,7 +9894,7 @@ async def ai_stream(
                             _find_result_dict, ensure_ascii=False,
                         )
                     elif _result_has_hits_shape and not _result_is_error_band:
-                        _envelope_str = build_find_in_vault_envelope(
+                        _envelope_str = await build_find_in_vault_envelope_async(
                             query=last_user_message or "",
                             find_result=_find_result_dict or {},
                             key=key,
@@ -14716,7 +14716,7 @@ async def chat_endpoint(
                 try:
                     from vault_complete_search import find_in_vault
                     from vault_chat_result_cards import (
-                        build_find_in_vault_envelope,
+                        build_find_in_vault_envelope_async,
                     )
                     _resumed_raw = await asyncio.to_thread(
                         find_in_vault, vault_id=vault_id, key=key,
@@ -14728,11 +14728,12 @@ async def chat_endpoint(
                     if isinstance(_resumed, dict) and isinstance(
                         _resumed.get("hits"), list,
                     ):
-                        return encrypted_reply(build_find_in_vault_envelope(
+                        _resumed_envelope = await build_find_in_vault_envelope_async(
                             query=_media_search_query,
                             find_result=_resumed, key=key,
                             vault_id=vault_id,
-                        ))
+                        )
+                        return encrypted_reply(_resumed_envelope)
                 except Exception:
                     logger.exception("[CHAT] approved media search failed")
                 return encrypted_reply(
