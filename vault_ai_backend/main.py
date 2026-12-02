@@ -13036,15 +13036,6 @@ async def _handle_search_memory_intent(
 
     if file_hits:
         top = file_hits[0]
-        print(
-            "[CHAT-DEBUG] hybrid_retrieve_top "
-            f"file_id={top.get('id')} "
-            f"saved_name={top.get('saved_name')!r} "
-            f"doc_type={top.get('doc_type')!r} "
-            f"score={top.get('score')!r} "
-            f"reasons={top.get('reasons')!r}",
-            flush=True,
-        )
         asset = _lookup_file_by_id(vault_id, top["id"])
         if asset:
             return _build_structured_asset_reply(
