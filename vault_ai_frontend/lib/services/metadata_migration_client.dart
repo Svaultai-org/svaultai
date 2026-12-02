@@ -247,8 +247,7 @@ class MetadataMigrationClient {
           final rowVersion = row['row_version'];
           final plaintext = row['plaintext'];
           if (rowId == null || plaintext is! Map) continue;
-          if (table != 'vault_ai_memory' &&
-              (rowVersion is! String || rowVersion.isEmpty)) {
+          if (rowVersion is! String || rowVersion.isEmpty) {
             throw StateError('Safe metadata migration is unavailable');
           }
 

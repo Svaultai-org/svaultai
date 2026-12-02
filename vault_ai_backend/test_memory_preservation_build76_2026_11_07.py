@@ -171,7 +171,11 @@ class MemoryMigrationPreservationTests(unittest.TestCase):
 
     @staticmethod
     def row(row_id=1, value=b"\x01" + b"synthetic-opaque-envelope-1234"):
-        return {"row_id": row_id, "ciphertext": {"payload_ciphertext": encoded(value)}}
+        return {
+            "row_id": row_id,
+            "row_version": "1",
+            "ciphertext": {"payload_ciphertext": encoded(value)},
+        }
 
     def test_scalar_client_is_rejected_before_database_access(self):
         self.seed()
@@ -215,6 +219,16 @@ class MemoryMigrationPreservationTests(unittest.TestCase):
         }])
         self.assertNotIn("CANARY", listed.text)
         self.assertNotIn("Synthetic title", listed.text)
+
+    def test_old_memory_client_without_source_version_cannot_stage_copy(self):
+        self.seed()
+        old_row = self.row()
+        del old_row["row_version"]
+        response = self.apply([old_row])
+        self.assertEqual(response.json(), {"applied": 0, "skipped": 1})
+        source = self.database.execute("SELECT * FROM vault_ai_memory").fetchone()
+        self.assertEqual(source["memory_value"], "SYNTHETIC-MEMORY-CANARY-2819")
+        self.assertIsNone(source["payload_ciphertext"])
 
     def test_existing_ciphertext_and_id_are_never_overwritten_or_cleared(self):
         self.seed(ciphertext=b"existing-durable-envelope", record_id="owned-record")

@@ -22,7 +22,11 @@ class _MigrationStore {
       {this.batchSize = 1, this.table = 'vault_ai_memory'})
       : pending = [
           for (var i = 0; i < plaintext.length; i++)
-            {'row_id': 'owned-${i + 1}', 'plaintext': plaintext[i]}
+            {
+              'row_id': 'owned-${i + 1}',
+              'row_version': '1',
+              'plaintext': plaintext[i],
+            }
         ],
         preservedSources = List<Map<String, dynamic>>.from(
             plaintext.map((row) => Map<String, dynamic>.from(row)));
@@ -225,6 +229,17 @@ void main() {
     expect(store.preservedSources.single, row);
   });
 
+  test('memory migration refuses a batch without a source version', () async {
+    final row = <String, dynamic>{'memory_key': _title, 'memory_value': _value};
+    final store = _MigrationStore([row]);
+    store.pending.single.remove('row_version');
+    final result = await store.client().runOnce();
+    expect(result.error, isNotNull);
+    expect(store.attempts, isEmpty);
+    expect(store.ciphertext, isEmpty);
+    expect(store.preservedSources.single, row);
+  });
+
   test('mismatched readback reports failure while source stays intact', () async {
     final row = <String, dynamic>{'memory_key': _title, 'memory_value': _value};
     final store = _MigrationStore([row])..corruptReadback = true;
@@ -294,6 +309,7 @@ void main() {
             'rows': [
               {
                 'row_id': 'owned-memory-1',
+                'row_version': '1',
                 'plaintext': {
                   'memory_key': _title,
                   'memory_value': _value,
@@ -310,6 +326,7 @@ void main() {
               'rows': [
                 {
                   'row_id': 'owned-memory-1',
+                  'row_version': '1',
                   'plaintext': {
                     'memory_key': _title,
                     'memory_value': _value,

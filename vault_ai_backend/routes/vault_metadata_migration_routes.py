@@ -677,9 +677,9 @@ def apply_batch(
         rows = (sorted(payload.rows, key=lambda row: str(row.row_id))
                 if spec.table == "uploaded_files" else payload.rows)
         for row in rows:
-            if spec.table != "vault_ai_memory" and row.row_version is None:
+            if row.row_version is None:
                 # An older client cannot prove that the source row is still
-                # the one it encrypted. Retain both plaintext and ciphertext.
+                # the one it encrypted. Retain plaintext and any prior copy.
                 skipped += 1
                 continue
             ct_map: dict[str, bytes] = {}
@@ -737,10 +737,8 @@ def apply_batch(
                 )
                 params.append(f"memory-migrated-{row.row_id}")
             params.extend([row.row_id, principal["vault_id"]])
-            source_version_match = ""
-            if spec.table != "vault_ai_memory":
-                source_version_match = "AND xmin::text = %s"
-                params.append(row.row_version)
+            source_version_match = "AND xmin::text = %s"
+            params.append(row.row_version)
             preserve_existing_payload = (
                 "AND payload_ciphertext IS NULL"
                 if payload.table == "vault_ai_memory" else ""

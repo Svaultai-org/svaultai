@@ -75,7 +75,7 @@ def test_new_saved_item_after_completed_cursor_gets_encrypted(monkeypatch):
                 CREATE TEMP TABLE vault_ai_memory (
                     id integer, vault_id uuid, memory_key text,
                     memory_value text, memory_normalized_key text,
-                    payload_ciphertext bytea)
+                    payload_ciphertext bytea, memory_record_id text)
             """)
             cur.execute("""
                 INSERT INTO vault_metadata_migration_state
@@ -90,6 +90,11 @@ def test_new_saved_item_after_completed_cursor_gets_encrypted(monkeypatch):
                 INSERT INTO vault_items (id,vault_id,item_type,service,
                                          encrypted_data)
                 VALUES (1,%s,'login','synthetic title','legacy-ciphertext')
+            """, (vault_id,))
+            cur.execute("""
+                INSERT INTO vault_ai_memory
+                  (id,vault_id,memory_key,memory_value,memory_normalized_key)
+                VALUES (1,%s,'synthetic key','synthetic old','synthetic key')
             """, (vault_id,))
         conn.commit()
 
@@ -166,6 +171,62 @@ def test_new_saved_item_after_completed_cursor_gets_encrypted(monkeypatch):
             b"\x01" + b"n" * 12 + b"t" * 16,
         ) * 2
         assert row[4] == "legacy-ciphertext"
+
+        memory_batch = migration.next_batch(
+            migration.NextBatchRequest(zk_proof_token="synthetic-proof"),
+            Response(), principal,
+        )
+        assert memory_batch.table == "vault_ai_memory"
+        old_memory_version = memory_batch.rows[0]["row_version"]
+        with conn.cursor() as cur:
+            cur.execute("""
+                UPDATE vault_ai_memory SET memory_value='synthetic new'
+                 WHERE id=1
+            """)
+        conn.commit()
+        stale_memory = migration.apply_batch(
+            migration.ApplyBatchRequest(
+                table="vault_ai_memory", zk_proof_token="synthetic-proof",
+                memory_payload_format=migration.MEMORY_PAYLOAD_FORMAT,
+                rows=[migration.ApplyBatchRow(
+                    row_id=1, row_version=old_memory_version,
+                    ciphertext={"payload_ciphertext": envelope},
+                )],
+            ), principal,
+        )
+        assert (stale_memory.applied, stale_memory.skipped) == (0, 1)
+        with conn.cursor() as cur:
+            cur.execute("""
+                SELECT memory_value,payload_ciphertext FROM vault_ai_memory
+                 WHERE id=1
+            """)
+            assert cur.fetchone() == ("synthetic new", None)
+        fresh_memory = migration.next_batch(
+            migration.NextBatchRequest(zk_proof_token="synthetic-proof"),
+            Response(), principal,
+        )
+        assert fresh_memory.rows[0]["row_version"] != old_memory_version
+        assert fresh_memory.rows[0]["plaintext"]["memory_value"] == "synthetic new"
+        applied_memory = migration.apply_batch(
+            migration.ApplyBatchRequest(
+                table="vault_ai_memory", zk_proof_token="synthetic-proof",
+                memory_payload_format=migration.MEMORY_PAYLOAD_FORMAT,
+                rows=[migration.ApplyBatchRow(
+                    row_id=1,
+                    row_version=fresh_memory.rows[0]["row_version"],
+                    ciphertext={"payload_ciphertext": envelope},
+                )],
+            ), principal,
+        )
+        assert (applied_memory.applied, applied_memory.skipped) == (1, 0)
+        with conn.cursor() as cur:
+            cur.execute("""
+                SELECT memory_value,payload_ciphertext FROM vault_ai_memory
+                 WHERE id=1
+            """)
+            preserved_value, copied_ciphertext = cur.fetchone()
+        assert preserved_value == "synthetic new"
+        assert bytes(copied_ciphertext) == b"\x01" + b"n" * 12 + b"t" * 16
 
         done = migration.next_batch(
             migration.NextBatchRequest(zk_proof_token="synthetic-proof"),
