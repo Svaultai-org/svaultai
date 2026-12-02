@@ -76,6 +76,8 @@ BUCKET_RISK_HIGH: frozenset[str] = frozenset({
     "auth_login_credential",
     "auth_login_vault",
     "auth_login_finalize",
+    "auth_login_account_init",
+    "auth_login_account_finalize",
     "pin_verify",
     "delete_vault",
     "upload_burst",

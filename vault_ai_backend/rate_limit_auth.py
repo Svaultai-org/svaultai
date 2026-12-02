@@ -19,6 +19,8 @@ BUCKET_LOGIN  = "auth_login"
 BUCKET_LOGIN_CREDENTIAL = "auth_login_credential"
 BUCKET_LOGIN_VAULT = "auth_login_vault"
 BUCKET_LOGIN_FINALIZE = "auth_login_finalize"
+BUCKET_LOGIN_ACCOUNT_INIT = "auth_login_account_init"
+BUCKET_LOGIN_ACCOUNT_FINALIZE = "auth_login_account_finalize"
 
 
 def _env_int(key: str, default: int, *, lo: int = 1, hi: int = 100_000) -> int:
@@ -45,6 +47,7 @@ LOGIN_CREDENTIAL_WINDOW_SECONDS = _env_int(
 LOGIN_VAULT_LIMIT = _env_int("VAULTAI_AUTH_VAULT_LIMIT", 10, lo=2, hi=100)
 LOGIN_VAULT_WINDOW_SECONDS = 60
 LOGIN_FINALIZE_LIMIT = _env_int("VAULTAI_AUTH_FINALIZE_LIMIT", 30, lo=2, hi=100)
+LOGIN_ACCOUNT_LIMIT = _env_int("VAULTAI_AUTH_ACCOUNT_LIMIT", 10, lo=2, hi=100)
 
 
 def _client_ip(request: Request) -> str:
@@ -234,6 +237,26 @@ def enforce_login_finalize_rate_limit(request: Request) -> None:
     _deny_login(decision)
 
 
+def enforce_login_account_rate_limit(vault_id: str, *, phase: str) -> None:
+    """Share a login budget across every handle/lookup alias for one vault.
+
+    The identifier comes from a database row, never from the request. Init
+    and finalize have separate buckets so a normal exchange is not charged
+    twice against the same budget. The Redis backend hashes the identifier.
+    """
+    if phase not in ("init", "finalize") or not vault_id:
+        raise ValueError("invalid account login rate-limit identity")
+    bucket = (BUCKET_LOGIN_ACCOUNT_INIT if phase == "init"
+              else BUCKET_LOGIN_ACCOUNT_FINALIZE)
+    decision = get_rate_limit_backend().check_and_increment(
+        user_id=f"vault:{vault_id}",
+        bucket=bucket,
+        limit_per_window=LOGIN_ACCOUNT_LIMIT,
+        window_seconds=LOGIN_VAULT_WINDOW_SECONDS,
+    )
+    _deny_login(decision)
+
+
 def enforce_signup_rate_limit(request: Request) -> None:
 
     decision = _check(
@@ -282,4 +305,5 @@ __all__ = [
     "enforce_login_credential_rate_limit",
     "enforce_login_init_rate_limits",
     "enforce_login_finalize_rate_limit",
+    "enforce_login_account_rate_limit",
 ]

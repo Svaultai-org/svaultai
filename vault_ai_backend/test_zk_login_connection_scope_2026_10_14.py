@@ -17,8 +17,10 @@ from starlette.requests import Request
 os.environ.setdefault("DATABASE_URL", "postgresql://synthetic:synthetic@127.0.0.1:1/synthetic")
 import auth_local
 import device_monitor
+import rate_limit_auth
 import vault_core
 from opaque_server_module import OpaqueError
+from rate_limit_backend import InMemoryRateLimitBackend
 from routes import auth_zk_routes as routes
 from vault_handle import to_display
 
@@ -181,6 +183,7 @@ def runtime(monkeypatch):
     monkeypatch.setattr(auth_local, "_get_secret", lambda: b"synthetic-session-secret-more-than32bytes")
     monkeypatch.setattr(routes, "enforce_login_init_rate_limits", lambda *_a, **_k: None)
     monkeypatch.setattr(routes, "enforce_login_finalize_rate_limit", lambda *_a: None)
+    monkeypatch.setattr(routes, "enforce_login_account_rate_limit", lambda *_a, **_k: None)
 
     def opaque_start(*_args):
         assert not raw.db.in_transaction  # lookup transaction has ended
@@ -210,10 +213,58 @@ def finalize(slot="synthetic-slot", device=DEVICE):
     return asyncio.run(routes.zk_login_finalize(payload, request(device)))
 
 
-def initialize():
-    payload = routes.ZkLoginInitRequest(vault_handle=to_display(HANDLE), ke1="eA",
+def initialize(handle=HANDLE):
+    payload = routes.ZkLoginInitRequest(vault_handle=to_display(handle), ke1="eA",
         username_lookup=routes._b64url_encode(LOOKUP))
     return asyncio.run(routes.zk_login_init(payload, request()))
+
+
+def test_login_init_and_finalize_use_database_vault_identity_for_account_budget(
+    runtime, monkeypatch,
+):
+    seen = []
+    monkeypatch.setattr(
+        routes, "enforce_login_account_rate_limit",
+        lambda vault_id, *, phase: seen.append((vault_id, phase)),
+    )
+    initialize()
+    initialize(b"alias-handle-01")
+    finalize()
+    assert seen == [(VAULT, "init"), (VAULT, "init"), (VAULT, "finalize")]
+
+
+def test_account_init_denial_prevents_opaque_start_and_slot_creation(runtime, monkeypatch):
+    raw, _pool = runtime
+    backend = InMemoryRateLimitBackend()
+    monkeypatch.setattr(rate_limit_auth, "get_rate_limit_backend", lambda: backend)
+    monkeypatch.setattr(rate_limit_auth, "LOGIN_ACCOUNT_LIMIT", 1)
+    monkeypatch.setattr(
+        routes, "enforce_login_account_rate_limit",
+        rate_limit_auth.enforce_login_account_rate_limit,
+    )
+    initialize()
+    with pytest.raises(routes.HTTPException) as denied:
+        initialize()
+    assert denied.value.status_code == 429
+    assert raw.events.count("opaque_start") == 1
+    assert raw.events.count("slot_create") == 1
+
+
+def test_account_finalize_denial_prevents_second_opaque_finish(runtime, monkeypatch):
+    raw, _pool = runtime
+    backend = InMemoryRateLimitBackend()
+    monkeypatch.setattr(rate_limit_auth, "get_rate_limit_backend", lambda: backend)
+    monkeypatch.setattr(rate_limit_auth, "LOGIN_ACCOUNT_LIMIT", 1)
+    monkeypatch.setattr(
+        routes, "enforce_login_account_rate_limit",
+        rate_limit_auth.enforce_login_account_rate_limit,
+    )
+    second_slot = initialize().slot_id
+    finalize()
+    with pytest.raises(routes.HTTPException) as denied:
+        finalize(second_slot)
+    assert denied.value.status_code == 429
+    assert raw.events.count("opaque_finish") == 1
 
 
 def test_successful_finalize_uses_one_health_check_and_retains_all_commit_boundaries(runtime):

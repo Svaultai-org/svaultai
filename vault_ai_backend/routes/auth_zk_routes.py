@@ -226,6 +226,7 @@ from opaque_server_module import (
 from rate_limit_auth import (
     enforce_login_finalize_rate_limit,
     enforce_login_init_rate_limits,
+    enforce_login_account_rate_limit,
     enforce_login_rate_limit,
     enforce_signup_rate_limit,
 )
@@ -820,6 +821,9 @@ def _zk_login_init_sync(
             raise HTTPException(
                 status_code=401, detail=GENERIC_ZK_AUTH_ERROR,
             )
+
+        with _zk_login_phase("limiter"):
+            enforce_login_account_rate_limit(str(row["vault_id"]), phase="init")
 
         # Use the STORED handle bytes as the OPAQUE credential_identifier.
         # This is what was passed to registration_start when the record
@@ -1556,6 +1560,9 @@ def _zk_login_finalize_sync(
             raise HTTPException(
                 status_code=401, detail=GENERIC_ZK_AUTH_ERROR,
             )
+
+        with _zk_login_phase("limiter"):
+            enforce_login_account_rate_limit(str(row["vault_id"]), phase="finalize")
 
         try:
             with _zk_login_phase("opaque"):
