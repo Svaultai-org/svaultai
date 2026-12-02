@@ -253,7 +253,9 @@ def test_manifest_and_inventory_read_back_same_override(monkeypatch, rename_gate
 
     monkeypatch.setattr(inventory, "_require_inventory", lambda *_: None)
     monkeypatch.setattr(inventory, "get_db", InventoryConn)
-    listed = inventory.file_metadata_inventory("", 100, PRINCIPAL)
+    listed = inventory.file_metadata_inventory(
+        after_file_id="", limit=100, principal=PRINCIPAL,
+    )
     assert listed["records"][0]["saved_name_ciphertext"] == encoded
     assert listed["records"][0]["name_version"] == 1
 
