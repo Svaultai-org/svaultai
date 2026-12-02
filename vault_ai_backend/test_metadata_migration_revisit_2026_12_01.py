@@ -69,7 +69,8 @@ def test_new_saved_item_after_completed_cursor_gets_encrypted(monkeypatch):
             cur.execute("""
                 CREATE TEMP TABLE notifications (
                     id integer, vault_id uuid, title text, body text,
-                    metadata text)
+                    metadata text, title_ciphertext bytea,
+                    body_ciphertext bytea, metadata_ciphertext bytea)
             """)
             cur.execute("""
                 CREATE TEMP TABLE vault_ai_memory (

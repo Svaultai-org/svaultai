@@ -12,8 +12,9 @@ Design invariants:
     caller's vault. No admin path exists.
   * The server never learns which vault key was used to produce the
     ciphertext. Payloads are opaque BYTEA.
-  * A single failed batch is idempotent: memory copies are never overwritten,
-    and the other tables require plaintext-not-null.
+  * A generic batch never overwrites an existing encrypted metadata value.
+    File metadata with an existing copy is handled only by the dedicated
+    owner-device readback/CAS repair path.
   * The server never reveals the plaintext (or lack thereof) of any
     other vault. Every SELECT is filtered by ``vault_id =
     principal["vault_id"]``.
@@ -149,6 +150,29 @@ _TABLES: dict[str, _TableSpec] = {
         cursor_column="vault_ai_memory_done_upto",
     ),
 }
+
+
+def _generic_uploaded_file_eligibility() -> str:
+    """Allow the old batch writer only for untouched, complete file labels.
+
+    The generic client cannot prove that pre-existing ciphertext opens to
+    the plaintext it is about to clear. The dedicated file repair endpoint
+    performs that owner-device readback and checks the old bytes under CAS.
+    Use this predicate for both batch selection and the final UPDATE so a
+    concurrent file/V2 change cannot bypass the boundary.
+    """
+    ciphertext_empty = " AND ".join(
+        f"{column} IS NULL"
+        for column in _TABLES["uploaded_files"].ciphertext_columns
+    )
+    return (
+        "AND upload_status = 'complete' "
+        f"AND {ciphertext_empty} "
+        "AND NOT EXISTS ("
+        "SELECT 1 FROM file_v2_records r "
+        "WHERE r.file_id = uploaded_files.id "
+        "AND r.vault_id = uploaded_files.vault_id::text)"
+    )
 
 
 def _ensure_state_row(cur, vault_id: str) -> None:
@@ -524,6 +548,18 @@ def next_batch(
                 "AND payload_ciphertext IS NULL"
                 if name == "vault_ai_memory" else ""
             )
+            if name == "uploaded_files":
+                needs_copy = _generic_uploaded_file_eligibility()
+            elif name != "vault_ai_memory":
+                # Rows with both plaintext and an encrypted target need an
+                # owner-verified repair, not a blind replacement. Skip them
+                # here so one inconsistent row cannot stall other tables.
+                needs_copy = "AND " + " AND ".join(
+                    f"({plain} IS NULL OR {cipher} IS NULL)"
+                    for plain, cipher in zip(
+                        spec.plaintext_columns, spec.ciphertext_columns,
+                    )
+                )
             columns_selected = [
                 spec.id_column, "xmin::text AS row_version",
                 *spec.plaintext_columns,
@@ -739,10 +775,16 @@ def apply_batch(
             params.extend([row.row_id, principal["vault_id"]])
             source_version_match = "AND xmin::text = %s"
             params.append(row.row_version)
-            preserve_existing_payload = (
-                "AND payload_ciphertext IS NULL"
-                if payload.table == "vault_ai_memory" else ""
+            # Target emptiness is checked in the UPDATE, not just the read.
+            # A concurrent writer or forged batch cannot replace an existing
+            # ciphertext and then clear the plaintext it should protect.
+            preserve_existing_payload = "AND " + " AND ".join(
+                f"{cipher} IS NULL" for cipher in ct_map
             )
+            if spec.table == "uploaded_files":
+                preserve_existing_payload += (
+                    " " + _generic_uploaded_file_eligibility()
+                )
             if spec.table == "uploaded_files":
                 cur.execute(
                     "SELECT pg_advisory_xact_lock(hashtext(%s), hashtext(%s))",
