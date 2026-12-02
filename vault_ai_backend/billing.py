@@ -308,6 +308,25 @@ def ensure_account_for_vault(vault_id: str) -> str:
     return new_id
 
 
+def get_account_support_id(account_id: str) -> str:
+    """Return the non-authorizing identifier shown to an authenticated owner."""
+    if not account_id:
+        raise ValueError("account_id required")
+    conn = get_db()
+    try:
+        cur = conn.cursor()
+        cur.execute(
+            "SELECT support_id FROM accounts WHERE account_id = %s",
+            (account_id,),
+        )
+        row = cur.fetchone()
+        if not row or not row[0]:
+            raise LookupError("account support id unavailable")
+        return str(row[0])
+    finally:
+        conn.close()
+
+
 def _purchased_bytes_active(status: str, purchased: int) -> int:
 
 

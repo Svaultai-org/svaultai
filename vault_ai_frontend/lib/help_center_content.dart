@@ -748,6 +748,16 @@ const List<FaqEntry> kFaqEntries = <FaqEntry>[
         'build, use it. Otherwise, live support contact is not '
         'available yet.',
   ),
+  FaqEntry(
+    id: 'what-is-support-id',
+    category: 'troubleshooting',
+    question: 'What is my Support ID?',
+    answer: 'Your Support ID is a random account identifier shown in '
+        'Settings. Svaultai cannot use it to unlock or delete your vault, '
+        'reveal your PIN, or see your private content. Share it only when '
+        'you need billing or account help so support can recognize the '
+        'correct account without asking for your vault name or PIN.',
+  ),
 ];
 
 List<FaqEntry> faqEntriesInCategory(String categoryId) {

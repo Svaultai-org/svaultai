@@ -53,6 +53,7 @@ async def billing_me(principal=Depends(verify_trusted_device)):
 
     from billing import (
         ensure_account_for_vault,
+        get_account_support_id,
         get_entitlement,
     )
     try:
@@ -60,6 +61,7 @@ async def billing_me(principal=Depends(verify_trusted_device)):
 
         account_id = ensure_account_for_vault(vault_id)
         ent = get_entitlement(account_id)
+        support_id = get_account_support_id(account_id)
     except Exception as exc:
 
 
@@ -73,6 +75,7 @@ async def billing_me(principal=Depends(verify_trusted_device)):
 
 
     payload = asdict(ent)
+    payload["support_id"] = support_id
 
     from subscription_entitlement import (
         DELINQUENT_QUOTA_BYTES, LARGE_FILE_THRESHOLD_BYTES,
@@ -116,6 +119,7 @@ def _billing_me_safe_default_payload() -> dict:
     inc = included_bytes()
     return {
         "account_id":               "",
+        "support_id":               "",
         "account_type":             "individual",
         "sales_channel":            "self_service",
         "included_bytes":           inc,

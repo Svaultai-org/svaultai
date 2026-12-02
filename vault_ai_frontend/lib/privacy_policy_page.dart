@@ -64,9 +64,12 @@ class _PrivacyPolicyContent extends StatelessWidget {
         _PolicySection(
           title: 'Information We Collect',
           paragraphs: [
-            'Account information: vault name or account identifiers, '
-                'authentication state, subscription status, support requests, '
-                'and settings you choose.',
+            'Account information: your random Support ID and other account '
+                'identifiers, authentication state, subscription status, '
+                'support requests, and settings you choose. A Support ID '
+                'helps us locate the correct billing account; it cannot '
+                'unlock or delete a vault, reveal a PIN, or expose vault '
+                'content.',
             'Device and usage information: device identifiers used for trusted '
                 'device controls, session tokens, IP address, user-agent, app '
                 'release diagnostics, security events, rate-limit signals, and '

@@ -2301,6 +2301,7 @@ class AppState extends ChangeNotifier {
   int billingBlockCount = 0;
   int billingPurchasedBytes = 0;
   int billingIncludedBytes = 0;
+  String supportId = '';
 
   BillingLoadState billingLoadState = BillingLoadState.initial;
 
@@ -3792,6 +3793,7 @@ class AppState extends ChangeNotifier {
           (ent['purchased_bytes'] as num?)?.toInt() ?? billingPurchasedBytes;
       billingIncludedBytes =
           (ent['included_bytes'] as num?)?.toInt() ?? billingIncludedBytes;
+      supportId = ent['support_id']?.toString() ?? '';
 
       billingLoadState = BillingLoadState.loaded;
       billingLoadError = null;
@@ -3931,6 +3933,7 @@ class AppState extends ChangeNotifier {
         (ent['purchased_bytes'] as num?)?.toInt() ?? billingPurchasedBytes;
     billingIncludedBytes =
         (ent['included_bytes'] as num?)?.toInt() ?? billingIncludedBytes;
+    supportId = ent['support_id']?.toString() ?? '';
     billingLoadState = BillingLoadState.loaded;
     billingLoadError = null;
     notifyListeners();
@@ -3953,6 +3956,7 @@ class AppState extends ChangeNotifier {
     billingBlockCount = 0;
     billingPurchasedBytes = 0;
     billingIncludedBytes = 0;
+    supportId = '';
     billingLoadState = BillingLoadState.initial;
     billingLoadError = null;
     notifyListeners();
@@ -3982,6 +3986,7 @@ class AppState extends ChangeNotifier {
     billingBlockCount = 0;
     billingPurchasedBytes = 0;
     billingIncludedBytes = 0;
+    supportId = '';
     billingLoadState = BillingLoadState.initial;
     billingLoadError = null;
     recoveryInfo = null;
@@ -4033,6 +4038,7 @@ class AppState extends ChangeNotifier {
     billingBlockCount = 0;
     billingPurchasedBytes = 0;
     billingIncludedBytes = 0;
+    supportId = '';
     billingLoadState = BillingLoadState.initial;
     billingLoadError = null;
     recoveryInfo = null;
@@ -15499,6 +15505,68 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
                 ),
 
                 const SizedBox(height: 16),
+
+                if (app.supportId.isNotEmpty) ...[
+                  Container(
+                    key: const Key('settings_support_id_card'),
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(18),
+                    decoration: BoxDecoration(
+                      color: VaultColors.surface,
+                      borderRadius: BorderRadius.circular(18),
+                      border: Border.all(color: Colors.white10),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'Support ID',
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        SelectableText(
+                          app.supportId,
+                          key: const Key('settings_support_id_value'),
+                          style: const TextStyle(
+                            fontSize: 17,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 0.5,
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        const Text(
+                          'SVaultAI cannot see your vault name or PIN. '
+                          'Share this Support ID when you need help with '
+                          'billing or your account so support can recognize '
+                          'the correct account. It cannot unlock or delete '
+                          'your vault, reveal your PIN, or let anyone see '
+                          'your files or other private content.',
+                          style: TextStyle(
+                            color: VaultColors.textSecondary,
+                            fontSize: 13,
+                            height: 1.45,
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        OutlinedButton.icon(
+                          key: const Key('settings_copy_support_id'),
+                          onPressed: () async {
+                            await Clipboard.setData(
+                              ClipboardData(text: app.supportId),
+                            );
+                            if (mounted) _showSnack('Support ID copied');
+                          },
+                          icon: const Icon(Icons.copy_outlined, size: 18),
+                          label: const Text('Copy Support ID'),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                ],
 
                 InkWell(
                   onTap: () => Navigator.pushNamed(context, '/security-center'),
