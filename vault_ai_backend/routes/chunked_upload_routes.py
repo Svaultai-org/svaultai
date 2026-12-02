@@ -476,11 +476,17 @@ async def upload_file_chunk(
     vault_id = principal["vault_id"]
     verify_chunk_token(upload_token, kind="upload", vault_id=vault_id, file_id=file_id)
 
-    chunk_bytes = await chunk.read()
+    from vault_request_body_limit import (
+        read_upload_with_cap, RequestBodyTooLarge,
+    )
+    max_frame_bytes = CHUNK_UPLOAD_MAX_CHUNK_BYTES + CHUNK_FRAME_OVERHEAD
+    try:
+        chunk_bytes = await read_upload_with_cap(chunk, max_frame_bytes)
+    except RequestBodyTooLarge:
+        raise HTTPException(status_code=413,
+                            detail="Chunk frame exceeds max size") from None
     if len(chunk_bytes) < CHUNK_FRAME_OVERHEAD:
         raise HTTPException(status_code=400, detail="Chunk frame too short")
-    if len(chunk_bytes) > CHUNK_UPLOAD_MAX_CHUNK_BYTES + CHUNK_FRAME_OVERHEAD:
-        raise HTTPException(status_code=413, detail="Chunk frame exceeds max size")
 
     conn = get_db()
     try:

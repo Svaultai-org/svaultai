@@ -12249,7 +12249,15 @@ async def upload_file_endpoint(
     vault_id = principal["vault_id"]
     try:
         key = get_verified_vault_key(vault_id, pin)
-        file_bytes = await file.read()
+        from vault_request_body_limit import (
+            read_upload_with_cap, RequestBodyTooLarge,
+        )
+        try:
+            file_bytes = await read_upload_with_cap(file, MAX_UPLOAD_BYTES)
+        except RequestBodyTooLarge:
+            raise HTTPException(
+                status_code=413, detail="upload_safety_cap_exceeded",
+            ) from None
         resolved_content_type = content_type or file.content_type
 
         # The text is still used by chat to request an extraction review, but
