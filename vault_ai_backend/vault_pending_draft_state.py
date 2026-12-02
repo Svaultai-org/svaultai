@@ -126,16 +126,6 @@ def apply_to_pending_draft(
     request (that handler owns policy tightening). When supplied
     we call it directly.
     """
-    # 2026-07-25 diagnostic entry marker.
-    try:
-        _dxr_len = len(user_message) if isinstance(user_message, str) else 0
-        print(
-            f"[BRAIN-TRACE-DXR] site=apply_to_pending_draft "
-            f"msg_len={_dxr_len} draft_has_service={_has_service(draft)}",
-            flush=True,
-        )
-    except Exception:
-        pass
     if not _has_service(draft):
         return DraftOutcome(kind=OUTCOME_NO_ACTION, draft=draft or {})
 

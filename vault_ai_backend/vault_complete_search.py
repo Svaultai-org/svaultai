@@ -1194,15 +1194,6 @@ def find_in_vault(
     approved_media: Optional[dict] = None,
     skip_unapproved_media: bool = False,
 ) -> str:
-
-
-    print(
-        f"[FIND-CALL] vault={(vault_id or '')[:8]}... "
-        f"query_len={len(query or '')} "
-        f"doc_kind={doc_kind or 'auto'} "
-        f"fuzzy_distance={fuzzy_distance}",
-        flush=True,
-    )
     if not isinstance(key, (bytes, bytearray)) or len(key) != 32:
         return _err("vault_locked")
     q = (query or "").strip()
@@ -1283,12 +1274,6 @@ def find_in_vault(
             "classification_strength": "strong",
             "match_status":  MATCH_STATUS_EXACT_NAME_MATCH,
         }
-        print(
-            f"[FIND-CALL] named_object_hit vault={(vault_id or '')[:8]}... "
-            f"file_id={(_row_id(_named_hit) or '')[:8]}... "
-            f"file_kind={_named_subkind}",
-            flush=True,
-        )
         return json.dumps({
             "query":                    q,
             "doc_kind":                 effective_kind,

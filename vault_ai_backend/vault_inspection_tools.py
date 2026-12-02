@@ -1589,34 +1589,11 @@ def generate_credential_draft(
 ) -> str:
 
 
-    # 2026-07-25 diagnostic: this tool is where the OpenAI planner
-    # produces the "birchcove2083" style random username seen in the
-    # production Bug 2 reproduction. Log entry so prod traces confirm
-    # this is the true code path (not the intent-branch
-    # generate_login handler in main.py). Never logs the service name
-    # verbatim — only its length. The generated draft's username and
-    # password are already redacted by the caller's telemetry.
-    #
-    # 2026-07-26 explicit-fields extension: log booleans indicating
-    # whether the LLM passed each optional field. Never logs the
-    # values themselves — only presence.
     _supplied_username = _clean_supplied_field(username)
     _supplied_password = _clean_supplied_field(password)
     _supplied_email    = _clean_supplied_field(email)
     _supplied_url      = _clean_supplied_field(url)
     _supplied_title    = _clean_supplied_field(title)
-    print(
-        f"[BRAIN-TRACE-DXR] site=generate_credential_draft "
-        f"vault={(vault_id or '')[:8]} "
-        f"service_len={len((service_name or '').strip())} "
-        f"supplied_username={_supplied_username is not None} "
-        f"supplied_password={_supplied_password is not None} "
-        f"supplied_email={_supplied_email is not None} "
-        f"supplied_url={_supplied_url is not None} "
-        f"supplied_title={_supplied_title is not None}",
-        flush=True,
-    )
-
     if not _key_ok(key):
         return _err("vault_locked")
     svc_display = (service_name or "").strip()
@@ -1836,20 +1813,6 @@ def save_generated_credential_after_confirmation(
 def _find_in_vault_proxy(*, vault_id, key, query, doc_kind=None, fuzzy_distance=None):
 
 
-    # 2026-07-25 diagnostic: this is the OpenAI planner's entry into
-    # the semantic/vision search. Log with query length only (not the
-    # phrase itself) so we can confirm this is the true production
-    # path for the "show me naim id" retrieval bug. If this trace
-    # appears in prod logs for the naim test, the intent-branch
-    # _try_exact_saved_name_early_return probe never got a chance to
-    # run and the fix must live earlier in the pipeline.
-    print(
-        f"[BRAIN-TRACE-DXR] site=find_in_vault_proxy "
-        f"vault={(vault_id or '')[:8]} "
-        f"query_len={len((query or '').strip())} "
-        f"doc_kind={doc_kind or 'none'}",
-        flush=True,
-    )
     from vault_complete_search import find_in_vault
     return find_in_vault(
         vault_id=vault_id, key=key, query=query,

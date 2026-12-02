@@ -13,7 +13,10 @@ import unittest
 from contextlib import redirect_stdout
 from unittest import mock
 
-from chat_diagnostic_log import ChatDiagnosticLogger, discard_legacy_chat_print
+from chat_diagnostic_log import (
+    ChatDiagnosticLogger, PrivateChatLogScopeMiddleware,
+    discard_legacy_chat_print, install_private_chat_log_guard,
+)
 
 
 class TestChatDiagnosticLog(unittest.TestCase):
@@ -84,6 +87,43 @@ class TestChatDiagnosticLog(unittest.TestCase):
             )
         self.assertEqual(stdout.getvalue(), "")
 
+    def test_exact_name_resolver_does_not_print_vault_marker(self) -> None:
+        from vault_exact_name_resolver import resolve_saved_name
+
+        stdout = io.StringIO()
+        with redirect_stdout(stdout):
+            resolve_saved_name(
+                vault_id="tenant-7cfe-canary",
+                decrypted_message="find my private file",
+                fetch_saved_names=lambda _vault, _limit: [],
+                normalize_key=lambda value: (value or "").lower(),
+            )
+        self.assertEqual(stdout.getvalue(), "")
+
+    def test_direct_search_and_draft_helpers_do_not_print_private_markers(self) -> None:
+        from vault_complete_search import find_in_vault
+        from vault_credential_command import extract_credential_command
+        from vault_inspection_tools import generate_credential_draft
+        from vault_pending_draft_state import apply_to_pending_draft
+
+        stdout = io.StringIO()
+        with redirect_stdout(stdout):
+            find_in_vault(
+                vault_id="tenant-7cfe-canary", key=b"bad",
+                query="Person-Noah-canary", doc_kind="private-kind-canary",
+            )
+            generate_credential_draft(
+                vault_id="tenant-7cfe-canary", key=b"bad",
+                service_name="Service-Atlas-canary",
+                username="private-username-canary",
+            )
+            extract_credential_command("save private-password-canary")
+            apply_to_pending_draft(
+                user_message="private-message-canary", draft={},
+                generate_password=lambda: "unused",
+            )
+        self.assertEqual(stdout.getvalue(), "")
+
     def test_person_lookup_failure_omits_vault_and_exception_body(self) -> None:
         import vault_person_document_lookup as lookup
 
@@ -149,6 +189,10 @@ class TestChatDiagnosticLog(unittest.TestCase):
 
     def test_chat_entrypoints_bind_scoped_sinks_before_any_diagnostics(self) -> None:
         source = Path(__file__).with_name("main.py").read_text()
+        self.assertIn("install_private_chat_log_guard()", source)
+        self.assertIn(
+            "app.add_middleware(PrivateChatLogScopeMiddleware)", source,
+        )
         tree = ast.parse(source)
         for name in ("chat_endpoint", "ai_stream", "handle_tool_call"):
             with self.subTest(name=name):
@@ -176,6 +220,137 @@ class TestChatDiagnosticLog(unittest.TestCase):
                         and n.func.id == "print"
                     ),
                 )
+
+    def test_chat_scope_redacts_child_logger_values_and_tracebacks(self) -> None:
+        old_factory = logging.getLogRecordFactory()
+        install_private_chat_log_guard()
+        child = logging.getLogger("vault_chat_brain_v2")
+        old_level, old_propagate = child.level, child.propagate
+        child.setLevel(logging.ERROR)
+        child.addHandler(self.sink.handlers[0])
+        child.propagate = False
+
+        async def app(scope, receive, send):
+            try:
+                raise ValueError("private-exception-canary")
+            except ValueError:
+                child.exception(
+                    "private-message-canary request=%s",
+                    "private-request-canary\nINJECTED_LINE",
+                )
+
+        async def receive():
+            return {"type": "http.request", "body": b"", "more_body": False}
+
+        async def send(_message):
+            return None
+
+        try:
+            asyncio.run(PrivateChatLogScopeMiddleware(app)(
+                {"type": "http", "path": "/chat"}, receive, send,
+            ))
+            line = self.output.getvalue()
+            self.assertIn("chat_diagnostic event=redacted", line)
+            for secret in (
+                "private-exception-canary", "private-message-canary",
+                "private-request-canary", "INJECTED_LINE", "Traceback",
+            ):
+                self.assertNotIn(secret, line)
+
+            self.output.seek(0)
+            self.output.truncate(0)
+            asyncio.run(PrivateChatLogScopeMiddleware(app)(
+                {"type": "http", "path": "/health"}, receive, send,
+            ))
+            self.assertIn("chat_diagnostic event=redacted", self.output.getvalue())
+            self.assertNotIn("private-message-canary", self.output.getvalue())
+
+            outside = logging.getLogger("outside-chat-test")
+            outside.setLevel(logging.ERROR)
+            outside.addHandler(self.sink.handlers[0])
+            outside.propagate = False
+            try:
+                self.output.seek(0)
+                self.output.truncate(0)
+                outside.error("outside-canary")
+                self.assertIn("outside-canary", self.output.getvalue())
+            finally:
+                outside.removeHandler(self.sink.handlers[0])
+        finally:
+            child.removeHandler(self.sink.handlers[0])
+            child.setLevel(old_level)
+            child.propagate = old_propagate
+            logging.setLogRecordFactory(old_factory)
+
+    def test_chat_scope_keeps_only_closed_shape_adapter_marker(self) -> None:
+        old_factory = logging.getLogRecordFactory()
+        install_private_chat_log_guard()
+
+        async def app(scope, receive, send):
+            try:
+                raise ValueError("private-exception-canary")
+            except ValueError:
+                self.safe.exception("private-message-canary")
+
+        async def receive():
+            return {"type": "http.request", "body": b"", "more_body": False}
+
+        async def send(_message):
+            return None
+
+        try:
+            asyncio.run(PrivateChatLogScopeMiddleware(app)(
+                {"type": "http", "path": "/chat"}, receive, send,
+            ))
+            line = self.output.getvalue()
+            self.assertIn("chat_diagnostic event=exception", line)
+            self.assertIn("error_type=ValueError", line)
+            self.assertNotIn("private-exception-canary", line)
+        finally:
+            logging.setLogRecordFactory(old_factory)
+
+    def test_parallel_non_chat_request_keeps_its_own_logs(self) -> None:
+        old_factory = logging.getLogRecordFactory()
+        install_private_chat_log_guard()
+        logger = logging.getLogger("parallel-scope-test")
+        old_level, old_propagate = logger.level, logger.propagate
+        logger.setLevel(logging.ERROR)
+        logger.addHandler(self.sink.handlers[0])
+        logger.propagate = False
+        ready = asyncio.Event()
+
+        async def app(scope, receive, send):
+            if scope["path"] == "/chat":
+                await ready.wait()
+                logger.error("chat-private-canary")
+            else:
+                logger.error("health-public-canary")
+                ready.set()
+
+        async def receive():
+            return {"type": "http.request", "body": b"", "more_body": False}
+
+        async def send(_message):
+            return None
+
+        middleware = PrivateChatLogScopeMiddleware(app)
+        try:
+            async def run_both():
+                await asyncio.gather(
+                    middleware({"type": "http", "path": "/chat"}, receive, send),
+                    middleware({"type": "http", "path": "/health"}, receive, send),
+                )
+
+            asyncio.run(run_both())
+            output = self.output.getvalue()
+            self.assertIn("health-public-canary", output)
+            self.assertIn("chat_diagnostic event=redacted", output)
+            self.assertNotIn("chat-private-canary", output)
+        finally:
+            logger.removeHandler(self.sink.handlers[0])
+            logger.setLevel(old_level)
+            logger.propagate = old_propagate
+            logging.setLogRecordFactory(old_factory)
 
 
 if __name__ == "__main__":

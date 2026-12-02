@@ -5,7 +5,10 @@ import json
 import sys
 import uuid
 import logging
-from chat_diagnostic_log import ChatDiagnosticLogger, discard_legacy_chat_print
+from chat_diagnostic_log import (
+    ChatDiagnosticLogger, PrivateChatLogScopeMiddleware,
+    discard_legacy_chat_print, install_private_chat_log_guard,
+)
 import base64
 import binascii
 import re
@@ -202,6 +205,7 @@ except Exception:
 
 
 logging.basicConfig(level=logging.INFO)
+install_private_chat_log_guard()
 logger = logging.getLogger(__name__)
 
 load_dotenv()
@@ -985,6 +989,7 @@ app.add_middleware(
     max_age=600,
 )
 app.add_middleware(SecurityHeadersMiddleware)
+app.add_middleware(PrivateChatLogScopeMiddleware)
 
 
 def _debug_endpoints_enabled() -> bool:

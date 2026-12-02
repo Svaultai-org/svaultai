@@ -1504,8 +1504,7 @@ class TryRouteSafetyTest(unittest.TestCase):
 
 
 class DiagnosticsTest(unittest.TestCase):
-    """CHAT_TRACE emission must include the correlation ID and never
-    include message contents / usernames / emails / passwords."""
+    """Private route decisions never write caller values to stdout."""
 
     def _capture(self, msg: str, files: list[dict],
                  request_id: str = _REQ):
@@ -1525,42 +1524,23 @@ class DiagnosticsTest(unittest.TestCase):
             for call in p.call_args_list:
                 if not call.args:
                     continue
-                line = str(call.args[0])
-                if line.startswith("CHAT_TRACE"):
-                    captured.append(line)
+                captured.append(str(call.args[0]))
         return captured
 
-    def test_named_object_emits_trace(self):
+    def test_named_object_emits_no_stdout(self):
         lines = self._capture("show me naim id", _FIXTURE_FILES)
-        self.assertTrue(any(
-            "route=deterministic" in ln
-            and "intent=named_object" in ln
-            and "response_type=vault_file" in ln
-            for ln in lines
-        ))
+        self.assertEqual(lines, [])
 
-    def test_credential_create_emits_trace_without_leaking(self):
+    def test_credential_create_emits_no_stdout(self):
         lines = self._capture(
             "create a youtube login with beraves@gmail.com", [],
         )
-        self.assertTrue(any(
-            "route=deterministic" in ln
-            and "intent=credential_create" in ln
-            and "explicit_username_present=true" in ln
-            for ln in lines
-        ))
-        # Trace lines must NOT contain the email or the password.
-        for ln in lines:
-            self.assertNotIn("beraves@gmail.com", ln)
-            self.assertNotIn("gmail.com", ln)
-            self.assertNotIn("password=", ln.replace(
-                "explicit_password_present=", "",
-            ).replace("generated_password=", ""))
+        self.assertEqual(lines, [])
 
-    def test_request_id_present(self):
+    def test_request_id_and_newline_cannot_enter_stdout(self):
         lines = self._capture("show me naim id", _FIXTURE_FILES,
-                              request_id="req-abc-xyz")
-        self.assertTrue(all("request_id=req-abc-xyz" in ln for ln in lines))
+                              request_id="private-canary\nINJECTED_LINE")
+        self.assertEqual(lines, [])
 
 
 # ---------------------------------------------------------------------------

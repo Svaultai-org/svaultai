@@ -23,8 +23,7 @@ Rules:
   * SILENT ON AMBIGUITY. When more than one saved-name matches,
     the resolver returns AMBIGUOUS with the list; the caller
     decides whether to ask for clarification or fall through.
-  * NEVER LOGS SAVED NAMES OR MESSAGES IN PLAINTEXT beyond short
-    diagnostic fingerprints (first 8 chars of vault_id, counts).
+  * DOES NOT PRINT saved names, messages, or vault identifiers.
 
 The resolver relies on the same ``_normalize_asset_lookup_key``
 function used by the writer (``main.save_named_uploaded_asset``)
@@ -153,17 +152,6 @@ def resolve_saved_name(
     ] = None,
     intent_candidates: Optional[list[str]] = None,
 ) -> ResolveResult:
-    # 2026-07-25 diagnostic entry marker.
-    try:
-        _dxr_mlen = len(decrypted_message) if isinstance(decrypted_message, str) else 0
-        print(
-            f"[BRAIN-TRACE-DXR] site=resolve_saved_name "
-            f"vault={(vault_id or '')[:8]} msg_len={_dxr_mlen} "
-            f"intent_cands={len(intent_candidates or [])}",
-            flush=True,
-        )
-    except Exception:
-        pass
     """Resolve a chat message to a specific saved item, or None.
 
     Parameters

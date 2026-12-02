@@ -52,15 +52,8 @@ a giant router; the LLM planner remains the general fallback.
 
 ## Diagnostics
 
-For every request the router touches it emits ONE structured line:
-
-    CHAT_TRACE request_id=... route=deterministic intent=...
-    candidate_name_len=... exact_match_count=...
-    resolved_object_type=... resolved_object_id_hash=...
-    action=... response_type=... fallback_reason=...
-
-Never logs message content, usernames, emails, passwords, vault
-plaintext, or Stripe/session tokens.
+Private route decisions and request IDs are not written to stdout.
+Failure records are redacted by the server chat-log guard.
 
 ## What this module does NOT do
 
@@ -841,29 +834,8 @@ def _trace(
     generated_username: Optional[bool] = None,
     generated_password: Optional[bool] = None,
 ) -> None:
-    """Single structured trace line. Never prints message content."""
-    parts = [
-        "CHAT_TRACE",
-        f"request_id={request_id or '-'}",
-        f"route={route}",
-        f"intent={intent}",
-        f"candidate_name_len={int(candidate_name_len)}",
-        f"exact_match_count={int(exact_match_count)}",
-        f"resolved_object_type={resolved_object_type or '-'}",
-        f"resolved_object_id_hash={resolved_object_id_hash or '-'}",
-        f"action={action or '-'}",
-        f"response_type={response_type or '-'}",
-        f"fallback_reason={fallback_reason or '-'}",
-    ]
-    if explicit_username_present is not None:
-        parts.append(f"explicit_username_present={str(bool(explicit_username_present)).lower()}")
-    if explicit_password_present is not None:
-        parts.append(f"explicit_password_present={str(bool(explicit_password_present)).lower()}")
-    if generated_username is not None:
-        parts.append(f"generated_username={str(bool(generated_username)).lower()}")
-    if generated_password is not None:
-        parts.append(f"generated_password={str(bool(generated_password)).lower()}")
-    print(" ".join(parts), flush=True)
+    """Retained call boundary; private routing metadata is never logged."""
+    return None
 
 
 # ---------------------------------------------------------------------------
@@ -891,8 +863,7 @@ def try_route_deterministically(
     one of its three handled patterns — the caller falls through
     to the existing chat cascade.
 
-    Never raises. Any internal exception downgrades to None and a
-    ``CHAT_TRACE ... fallback_reason=router_raised`` line.
+    Never raises. Any internal exception downgrades to None.
     """
     try:
         return _try_route_inner(

@@ -834,19 +834,6 @@ def extract_credential_command(
     has_pending_draft: bool = False,
     pending_draft: Optional[dict] = None,
 ) -> CredentialCommand:
-    # 2026-07-25 diagnostic entry-marker: prove that this extractor
-    # was actually reached in production. Logs only booleans and
-    # counts — no message content, no field values. Remove after
-    # diagnosis.
-    try:
-        _msg_len = len(message) if isinstance(message, str) else 0
-        print(
-            f"[BRAIN-TRACE-DXR] site=extract_credential_command "
-            f"msg_len={_msg_len} has_pending_draft={bool(has_pending_draft)}",
-            flush=True,
-        )
-    except Exception:
-        pass
     """Build a ``CredentialCommand`` from a chat message.
 
     When ``has_pending_draft`` is False the extractor only classifies
@@ -877,17 +864,6 @@ def extract_credential_command(
     assertion = _extract_credential_assertion(raw)
     generate = _detect_generate_hints(raw)
     preserve = _detect_preserve_hints(raw)
-    try:
-        print(
-            f"[BRAIN-TRACE-DXR] site=extract_credential_command_fields "
-            f"explicit_field_keys={','.join(sorted(explicit.keys()))} "
-            f"generate={','.join(sorted(generate))} "
-            f"preserve={','.join(sorted(preserve))}",
-            flush=True,
-        )
-    except Exception:
-        pass
-
     # ---- edit_pending / regenerate_field / cancel / confirm_save
     # ---- checks fire only when a pending draft exists.
     if has_pending_draft:
