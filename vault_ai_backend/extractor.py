@@ -618,6 +618,41 @@ _EMAIL_LABEL = re.compile(
     flags=re.IGNORECASE | re.UNICODE,
 )
 
+# These recognizers cover credential formats that do not need a nearby label.
+# They are deliberately narrow: this is defense in depth for legacy chat, not
+# proof that arbitrary free-form vault text is safe to send to a provider.
+_PRIVATE_KEY_BLOCK = re.compile(
+    r"-----BEGIN (?P<kind>[A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?)-----"
+    r".*?-----END (?P=kind)-----",
+    flags=re.DOTALL,
+)
+_JWT = re.compile(
+    r"(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{5,}\."
+    r"eyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{8,}"
+    r"(?![A-Za-z0-9_-])"
+)
+_AWS_ACCESS_KEY = re.compile(
+    r"(?<![A-Z0-9])(?:AKIA|ASIA)[A-Z0-9]{16}(?![A-Z0-9])"
+)
+_BEARER_TOKEN = re.compile(
+    r"\bBearer\s+[A-Za-z0-9._~+/-]{16,}=*",
+    flags=re.IGNORECASE,
+)
+_MULTIWORD_SECRET_VALUE = re.compile(
+    r"(?<![A-Za-z0-9_])"
+    r"(?P<label>password|pass|pwd|pin|seed phrase|recovery phrase|"
+    r"private key|api key|api token)"
+    r"[ \t]*(?:is|=|:)[ \t]*[^\r\n,;]+",
+    flags=re.IGNORECASE,
+)
+
+
+def _redact_multiword_secret(match: re.Match) -> str:
+    label = match.group("label").lower()
+    if label in ("pass", "pwd"):
+        label = "password"
+    return f"{label}=***"
+
 
 def redact_message(text: str) -> str:
 
@@ -625,6 +660,11 @@ def redact_message(text: str) -> str:
     if not text:
         return text
     try:
+        text = _PRIVATE_KEY_BLOCK.sub("[private key omitted]", text)
+        text = _JWT.sub("[token omitted]", text)
+        text = _AWS_ACCESS_KEY.sub("[access key omitted]", text)
+        text = _BEARER_TOKEN.sub("[bearer token omitted]", text)
+        text = _MULTIWORD_SECRET_VALUE.sub(_redact_multiword_secret, text)
                                                     
         text = _USERNAME_EN.sub("username=***", text)
         text = _EMAIL_LABEL.sub("email=***", text)
