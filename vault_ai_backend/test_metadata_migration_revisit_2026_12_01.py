@@ -113,10 +113,43 @@ def test_new_saved_item_after_completed_cursor_gets_encrypted(monkeypatch):
         envelope = base64.urlsafe_b64encode(
             b"\x01" + b"n" * 12 + b"t" * 16,
         ).decode().rstrip("=")
+        with conn.cursor() as cur:
+            cur.execute(
+                "UPDATE vault_items SET service='new synthetic title' WHERE id=1"
+            )
+        conn.commit()
+        stale = migration.apply_batch(
+            migration.ApplyBatchRequest(
+                table="vault_items", zk_proof_token="synthetic-proof",
+                rows=[migration.ApplyBatchRow(
+                    row_id=1, row_version=batch.rows[0]["row_version"],
+                    ciphertext={
+                        "item_type_ciphertext": envelope,
+                        "service_ciphertext": envelope,
+                    },
+                )],
+            ), principal,
+        )
+        assert (stale.applied, stale.skipped) == (0, 1)
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT item_type,service,item_type_ciphertext,"
+                "service_ciphertext FROM vault_items WHERE id=1"
+            )
+            assert cur.fetchone() == (
+                "login", "new synthetic title", None, None,
+            )
+
+        fresh = migration.next_batch(
+            migration.NextBatchRequest(zk_proof_token="synthetic-proof"),
+            Response(), principal,
+        )
+        assert fresh.rows[0]["row_version"] != batch.rows[0]["row_version"]
+        assert fresh.rows[0]["plaintext"]["service"] == "new synthetic title"
         applied = migration.apply_batch(
             migration.ApplyBatchRequest(
                 table="vault_items", zk_proof_token="synthetic-proof",
-                rows=[migration.ApplyBatchRow(row_id=1, row_version=batch.rows[0]["row_version"], ciphertext={
+                rows=[migration.ApplyBatchRow(row_id=1, row_version=fresh.rows[0]["row_version"], ciphertext={
                     "item_type_ciphertext": envelope,
                     "service_ciphertext": envelope,
                 })],
