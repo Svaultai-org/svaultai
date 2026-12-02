@@ -1457,23 +1457,23 @@ const bool kEnableSensitiveWalletBackupItemRetire = bool.fromEnvironment(
 ) && kEnableWalletBackupV2Preparation && kEnableWalletBackupV2Read &&
     kWalletBackupV2UiReaderWired;
 
-// A strict build must never fall back to a PIN-derived wallet callback. Keep
-// this gate tied to the actual wallet and backup capabilities rather than a
-// manual switch; the separate backend flags must be enabled for these routes.
+// A strict build must never fall back to a PIN-derived wallet callback. Access
+// parity requires the V2 wallet, migration, backup preparation and backup
+// reader. Permanent retirement is deliberately excluded: blocking PIN
+// transport must not force deletion of preserved legacy ciphertext, and the
+// separate owner-only retirement gates remain prerequisites for verifier
+// retirement.
 const bool kPrivateWalletFeatureParityReady =
     kCryptoWalletEngineEnabled &&
     kEnableWalletV2UiRead &&
     kEnableWalletV2UiCreate &&
     kEnableWalletV2UiSend &&
     kEnableWalletV2UiMigration &&
-    kEnableWalletV2UiRetirement &&
     kEnableWalletBackupV2Preparation &&
     kEnableWalletBackupV2Read &&
     kWalletBackupV2UiReaderWired &&
-    kEnableSensitiveWalletBackupItemRetire &&
     kEnablePrivateLegacyStageOnDemand &&
-    kEnableLegacyStageRecovery &&
-    kEnablePrivateLegacyRetireOnDemand;
+    kEnableLegacyStageRecovery;
 
 bool legacyAuthFallbackPermitted({
   required bool opaqueLookupMissed,

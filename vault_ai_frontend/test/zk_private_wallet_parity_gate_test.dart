@@ -19,6 +19,13 @@ void main() {
     expect(app.kEnableSensitiveWalletBackupItemRetire, retirementRequested);
   });
 
+  test('strict access parity does not require destructive retirement', () {
+    if (!app.kPrivateWalletFeatureParityReady) return;
+    expect(app.kEnableWalletV2UiRetirement, isFalse);
+    expect(app.kEnableSensitiveWalletBackupItemRetire, isFalse);
+    expect(app.kEnablePrivateLegacyRetireOnDemand, isFalse);
+  });
+
   test('strict PIN-free release refuses incomplete wallet access', () async {
     expect(app.kZkPrivateOnlyClientReady, isTrue);
     expect(app.kPrivateWalletFeatureParityReady, isFalse);
