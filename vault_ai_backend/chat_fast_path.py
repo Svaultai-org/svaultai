@@ -47,16 +47,12 @@ Timing spans emitted (closed-set names, no user text):
   * chat.llm_fallback.start
   * chat.response.ready
 
-Every log line carries only:
-  * the closed-set span name
-  * a 12-char SHA-256 hashed vault id
-  * elapsed ms since chat.request.start
-  * bytes for message-length safety (never the message itself)
+Every log line carries only a closed-set span or intent, elapsed time, and
+message byte count. It does not contain an identifier or caller-supplied extra.
 """
 
 from __future__ import annotations
 
-import hashlib
 import logging
 import time
 from typing import Any, Callable, Optional
@@ -160,19 +156,6 @@ ALL_SPANS: frozenset[str] = frozenset({
 })
 
 
-_SAFETY_STOPWORDS_FOR_LOG = (
-    "pin=", "seed", "mnemonic", "private_key", "spend_key",
-    "view_key", "bearer", "authorization", "auth_token",
-    "api_key", "password", "encrypted_data", "pin_verifier",
-)
-
-
-def _hashed_vault_id(raw: Optional[str]) -> str:
-    if not raw:
-        return "anon"
-    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:12]
-
-
 def emit_span(
     span: str,
     *,
@@ -182,42 +165,25 @@ def emit_span(
     intent: Optional[str] = None,
     extra: Optional[str] = None,
 ) -> None:
-    """Emit a single closed-set timing log line.
-
-    Never accepts a raw message, prompt, filename, or secret. If
-    `extra` contains a stopword the emit is downgraded to a
-    warning WITHOUT the extra field — the log line never carries
-    the sensitive substring.
-    """
+    """Emit a closed-set timing line without identifiers or free text."""
     if span not in ALL_SPANS:
-
-        logger.warning(
-            "[CHAT-PERF] unknown span requested %r — dropping", span,
-        )
+        logger.warning("[CHAT-PERF] unknown_span_dropped")
         return
     elapsed_ms: Optional[int] = None
     if started_at_monotonic is not None:
         elapsed_ms = int(
             (time.monotonic() - started_at_monotonic) * 1000,
         )
-    safe_extra: Optional[str] = None
-    if extra:
-        low = extra.lower()
-        if not any(sw in low for sw in _SAFETY_STOPWORDS_FOR_LOG):
-            safe_extra = extra[:80]
     parts: list[str] = [
         "[CHAT-PERF]",
         f"span={span}",
-        f"vault={_hashed_vault_id(vault_id)}",
     ]
     if elapsed_ms is not None:
         parts.append(f"elapsed_ms={elapsed_ms}")
     if message_len_bytes is not None:
         parts.append(f"msg_bytes={message_len_bytes}")
-    if intent:
+    if intent in INTENTS_SAFE_WITHOUT_DRAINS | INTENTS_NEEDING_DRAINS:
         parts.append(f"intent={intent}")
-    if safe_extra:
-        parts.append(f"extra={safe_extra}")
     logger.info(" ".join(parts))
 
 
@@ -262,10 +228,8 @@ def peek_intent_without_side_effects(
     try:
         envelope = build_envelope(text)
     except Exception:
-        logger.exception(
-            "[CHAT-PERF] router peek raised; falling through to "
-            "slow path",
-        )
+        # The exception may contain the decrypted router input.
+        logger.error("[CHAT-PERF] router_peek_failed")
         return None
     if isinstance(envelope, dict):
         return envelope

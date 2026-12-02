@@ -5,6 +5,7 @@ import json
 import sys
 import uuid
 import logging
+from chat_diagnostic_log import ChatDiagnosticLogger, discard_legacy_chat_print
 import base64
 import binascii
 import re
@@ -7860,24 +7861,18 @@ async def handle_tool_call(
     token_id: str = "",
     allowed_tool_names: frozenset[str] | None = None,
 ):
+    # Keep legacy diagnostic call sites, but never send their values or
+    # exception tracebacks to production stdout/logs.
+    logger = ChatDiagnosticLogger(logging.getLogger(__name__))
+    print = discard_legacy_chat_print
     # Provider-selected tools must carry the immutable offer from this exact
     # turn. Reject before cache lookup or any read/write dispatch. Internal
     # non-provider callers may omit the policy; ai_stream always supplies it.
     if allowed_tool_names is not None and tool_name not in allowed_tool_names:
         logger.warning("[CHAT-TRACE] rejected_unoffered_tool")
         return json.dumps({"error": "unoffered_tool"})
-    # 2026-07-26 diagnostic: this handler is the only entry point for
-    # every OpenAI-planner tool. Logging tool_name here proves which
-    # tool the LLM actually called for each production turn. Never
-    # logs args values — only key presence and length. Prefix
-    # [BRAIN-TRACE-DXR] so it can be grepped and stripped after
-    # diagnosis. Uses print(..., flush=True) rather than logger.info
-    # because production logs show no [BRAIN-TRACE-DXR] lines despite
-    # 8291a5c being deployed — the logging module is presumed silenced
-    # (likely by an early transitive import auto-configuring root at
-    # WARNING before main.py:139's basicConfig fires). print() bypasses
-    # the logging module entirely and reaches Docker stdout under
-    # PYTHONUNBUFFERED=1.
+    # Legacy traces below are retained for route behavior only. The scoped
+    # print binding suppresses them before they reach Docker stdout.
     try:
         _dxr_arg_keys = sorted(
             k for k in (args.keys() if isinstance(args, dict) else [])
@@ -9409,6 +9404,8 @@ async def ai_stream(
     correlation_id: str = "",
     original_user_message: str = "",
 ):
+    logger = ChatDiagnosticLogger(logging.getLogger(__name__))
+    print = discard_legacy_chat_print
     tool_name: Optional[str] = None
     _search_attempted = False
     _chat_model_for_log = "unknown"
@@ -14227,6 +14224,8 @@ async def chat_endpoint(
     req: ChatRequest,
     principal=Depends(verify_trusted_device),
 ):
+    logger = ChatDiagnosticLogger(logging.getLogger(__name__))
+    print = discard_legacy_chat_print
     _qa_count_chat_request()
     vault_id = principal["vault_id"]
     # Per-chat-turn session id used by session-scoped chat state
@@ -14309,10 +14308,8 @@ async def chat_endpoint(
         )
         raise missing_kdf_fields_error()
 
-    # Diagnostic log — non-secret fingerprints only. Used to
-    # correlate client-side [chat.body.diag] entries with server
-    # decisions during incident triage. app_release is logged for
-    # release-correlation ONLY; it does not gate anything.
+    # Legacy KDF diagnostics below are suppressed by the scoped print
+    # binding. The client request ID and vault ID must not reach logs.
     _chat_request_id = request.headers.get("X-Chat-Request-Id") or "-"
     _received_salt_fp = salt_fingerprint(req.kdf_salt_used)
     print(
@@ -14546,13 +14543,8 @@ async def chat_endpoint(
 
 
         def encrypted_reply(text: str):
-            # 2026-07-25 diagnostic: log the CALLER's line number so
-            # every `return encrypted_reply(...)` in chat_endpoint
-            # emits a distinct exit-path fingerprint without touching
-            # 100+ call sites. Cross-reference the line number against
-            # source to identify which branch produced the reply.
-            # Only logs the caller's line number and text length —
-            # never the reply text itself.
+            # Older exit-path fingerprints are suppressed by the scoped
+            # print binding. No reply metadata is written to stdout.
             try:
                 import sys as _dxr_sys
                 _dxr_caller_line = _dxr_sys._getframe(1).f_lineno
@@ -17658,14 +17650,8 @@ async def chat_endpoint(
             return encrypted_reply(_crypto_result["message"])
 
         # -----------------------------------------------------------
-        # 2026-07-25 diagnostic instrumentation: emit a compact trace
-        # line at every major decision boundary in chat_endpoint. Never
-        # logs message content, usernames, emails, passwords, or vault
-        # contents — only handler names, boolean flags, and length
-        # fingerprints. Prefix [BRAIN-TRACE-DXR] so grep can filter and
-        # sed can remove after diagnosis. The user has confirmed
-        # production release 377d9c2 still shows the two bugs; these
-        # logs pin down which code path actually handles the request.
+        # Older decision-boundary traces are suppressed by the scoped
+        # print binding; safe logger events retain a code-site marker.
         _dxr_req = str(_chat_request_id or "")[:16]
         _dxr_vh  = (vault_id or "")[:8]
         _dxr_ml  = len(decrypted_message or "")

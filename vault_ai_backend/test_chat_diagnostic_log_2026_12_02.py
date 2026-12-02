@@ -1,0 +1,104 @@
+"""Leak regressions for production chat diagnostics (no database required)."""
+
+from __future__ import annotations
+
+import ast
+import io
+import logging
+from pathlib import Path
+import unittest
+from contextlib import redirect_stdout
+
+from chat_diagnostic_log import ChatDiagnosticLogger, discard_legacy_chat_print
+
+
+class TestChatDiagnosticLog(unittest.TestCase):
+    def setUp(self) -> None:
+        self.output = io.StringIO()
+        self.sink = logging.getLogger("chat-diagnostic-private-test")
+        self.sink.handlers.clear()
+        self.sink.propagate = False
+        self.sink.setLevel(logging.DEBUG)
+        handler = logging.StreamHandler(self.output)
+        handler.setFormatter(logging.Formatter("%(message)s"))
+        self.sink.addHandler(handler)
+        self.safe = ChatDiagnosticLogger(self.sink)
+
+    def test_values_and_client_request_id_never_reach_info_log(self) -> None:
+        self.safe.info(
+            "[CHAT-TRACE] person_document_lookup vault=%s person=%r "
+            "service=%s request=%s",
+            "tenant-7cfe-canary",
+            "Person-Noah-canary",
+            "Service-Atlas-canary",
+            "request-header-canary",
+        )
+        line = self.output.getvalue()
+        self.assertRegex(
+            line,
+            r"chat_diagnostic event=path trace=[0-9a-f]{16} "
+            r"site=\d+ error_type=none",
+        )
+        for secret in (
+            "tenant-7cfe-canary", "Person-Noah-canary",
+            "Service-Atlas-canary", "request-header-canary",
+        ):
+            self.assertNotIn(secret, line)
+
+    def test_exception_discards_message_and_traceback(self) -> None:
+        try:
+            raise ValueError("secret draft Password-Canary-419")
+        except ValueError:
+            self.safe.exception(
+                "[CHAT-DEBUG] service=%s person=%s",
+                "Service-Atlas-canary", "Person-Noah-canary",
+            )
+        line = self.output.getvalue()
+        self.assertIn("event=exception", line)
+        self.assertIn("error_type=ValueError", line)
+        self.assertNotIn("Password-Canary-419", line)
+        self.assertNotIn("Service-Atlas-canary", line)
+        self.assertNotIn("Person-Noah-canary", line)
+        self.assertNotIn("Traceback", line)
+
+    def test_legacy_print_is_discarded(self) -> None:
+        stdout = io.StringIO()
+        with redirect_stdout(stdout):
+            discard_legacy_chat_print(
+                "[CHAT-DEBUG] vault=tenant-7cfe-canary", flush=True,
+            )
+        self.assertEqual(stdout.getvalue(), "")
+
+    def test_chat_entrypoints_bind_scoped_sinks_before_any_diagnostics(self) -> None:
+        source = Path(__file__).with_name("main.py").read_text()
+        tree = ast.parse(source)
+        for name in ("chat_endpoint", "ai_stream", "handle_tool_call"):
+            with self.subTest(name=name):
+                fn = next(
+                    n for n in tree.body
+                    if isinstance(n, ast.AsyncFunctionDef) and n.name == name
+                )
+                assignments = [
+                    n for n in fn.body[:4]
+                    if isinstance(n, ast.Assign)
+                ]
+                bound = {
+                    target.id
+                    for assignment in assignments
+                    for target in assignment.targets
+                    if isinstance(target, ast.Name)
+                }
+                self.assertTrue({"logger", "print"}.issubset(bound))
+                self.assertLess(
+                    max(n.lineno for n in assignments),
+                    min(
+                        n.lineno for n in ast.walk(fn)
+                        if isinstance(n, ast.Call)
+                        and isinstance(n.func, ast.Name)
+                        and n.func.id == "print"
+                    ),
+                )
+
+
+if __name__ == "__main__":
+    unittest.main()

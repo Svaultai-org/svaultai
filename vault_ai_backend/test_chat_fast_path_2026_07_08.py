@@ -21,7 +21,6 @@ Locks in:
 from __future__ import annotations
 
 import logging
-import re
 import time
 import unittest
 from unittest import mock
@@ -362,7 +361,7 @@ class TestEmitSpanSafety(unittest.TestCase):
 
         self.assertNotIn("vault-abc", joined)
 
-    def test_emit_span_hashes_vault_id(self):
+    def test_emit_span_omits_vault_id_even_when_hashed(self):
         with self.assertLogs(
             "chat_fast_path", level="INFO",
         ) as cap:
@@ -372,9 +371,8 @@ class TestEmitSpanSafety(unittest.TestCase):
             )
         joined = "\n".join(cap.output)
 
-        m = re.search(r"vault=([0-9a-f]+)", joined)
-        self.assertIsNotNone(m)
-        self.assertEqual(len(m.group(1)), 12)
+        self.assertNotIn("vault-12345", joined)
+        self.assertNotIn("vault=", joined)
 
     def test_emit_span_drops_extra_with_pin_stopword(self):
         with self.assertLogs(
@@ -425,7 +423,7 @@ class TestEmitSpanSafety(unittest.TestCase):
 
                 self.assertNotIn("extra=", joined)
 
-    def test_emit_span_allows_safe_extra(self):
+    def test_emit_span_omits_all_free_text_extra(self):
         with self.assertLogs(
             "chat_fast_path", level="INFO",
         ) as cap:
@@ -435,7 +433,19 @@ class TestEmitSpanSafety(unittest.TestCase):
                 extra="fast_path=1",
             )
         joined = "\n".join(cap.output)
-        self.assertIn("extra=fast_path=1", joined)
+        self.assertNotIn("extra=", joined)
+        self.assertNotIn("fast_path=1", joined)
+
+    def test_emit_span_drops_unrecognized_intent(self):
+        with self.assertLogs("chat_fast_path", level="INFO") as cap:
+            cfp.emit_span(
+                cfp.SPAN_FAST_ROUTER_DONE,
+                vault_id="v",
+                intent="person_Naim_document",
+            )
+        joined = "\n".join(cap.output)
+        self.assertNotIn("person_Naim_document", joined)
+        self.assertNotIn("intent=", joined)
 
     def test_emit_span_rejects_unknown_span(self):
 
@@ -447,7 +457,8 @@ class TestEmitSpanSafety(unittest.TestCase):
                 vault_id="v",
             )
         joined = "\n".join(cap.output)
-        self.assertIn("unknown span", joined)
+        self.assertIn("unknown_span_dropped", joined)
+        self.assertNotIn("chat.totally.made.up", joined)
 
     def test_emit_span_never_includes_message_body_text(self):
 
