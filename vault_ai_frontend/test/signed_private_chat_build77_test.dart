@@ -15,9 +15,13 @@ void main() {
       .encode(<int>[3, bits, ...List<int>.filled(48, 7)])
       .replaceAll('=', '');
 
-  test('chat offer is off until complete local readers are integrated', () {
-    expect(kSignedPrivateChatClientEnabled, isFalse);
-    expect(kSignedPrivateChatLocalReadersReady, isFalse);
+  test('local readers are integrated and the signed offer follows the profile', () {
+    const requested = bool.fromEnvironment(
+      'VAULTAI_ENABLE_SIGNED_PRIVATE_CHAT',
+      defaultValue: false,
+    );
+    expect(kSignedPrivateChatClientEnabled, requested);
+    expect(kSignedPrivateChatLocalReadersReady, isTrue);
   });
 
   test('client requires the exact v4 chat offer and complete read bits', () {

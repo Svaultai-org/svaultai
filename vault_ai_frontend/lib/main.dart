@@ -1444,10 +1444,10 @@ const bool kEnableWalletBackupV2Read = bool.fromEnvironment(
   'VAULTAI_ENABLE_WALLET_BACKUP_V2_READ',
   defaultValue: false,
 );
-// A read-only Security-page reveal now calls the authenticated V2 reader.
-// Keep retirement off until actual owner migration, reveal, and recovery have
-// been checked end-to-end on every supported platform.
-const bool kWalletBackupV2UiReaderWired = false;
+// The Security-page reveal is wired to the authenticated V2 reader and clears
+// on timeout, backgrounding, session loss, or route disposal. Store release
+// validation remains a separate deployment gate.
+const bool kWalletBackupV2UiReaderWired = true;
 // Generic saved-item retirement also reaches old seed phrases and keys.
 // Keep that conversion separately off until the dedicated V2 backup copy and
 // its reader have been reviewed for a full owner cutover.

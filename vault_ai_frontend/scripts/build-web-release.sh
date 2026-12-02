@@ -98,14 +98,18 @@ fi
 # Always check the source matrix; an operator can additionally check a staged
 # backend by setting RELEASE_CONTRACT_BACKEND_URL. Promotion still requires a
 # live contract check after the backend has switched to the same release.
-contract_args=()
 if [ -n "${RELEASE_CONTRACT_BACKEND_URL:-}" ]; then
-    contract_args+=(--backend-url "$RELEASE_CONTRACT_BACKEND_URL")
+    python3 scripts/verify-release-contract.py \
+        --backend-url "$RELEASE_CONTRACT_BACKEND_URL"
+else
+    python3 scripts/verify-release-contract.py
 fi
-python3 scripts/verify-release-contract.py "${contract_args[@]}"
 
 # 2. Build. --pwa-strategy=none writes an empty SW stub; we
-#    overwrite it in step 3 with the migration SW body.
+#    overwrite it in step 3 with the migration SW body. macOS ships Bash 3.2,
+#    where expanding an empty array under `set -u` raises an error, so suspend
+#    nounset only for the already-filtered optional argument expansion.
+set +u
 flutter build web --release \
     --pwa-strategy=none \
     --dart-define=APP_RELEASE="$sha_full" \
@@ -116,6 +120,7 @@ flutter build web --release \
     --dart-define=CRYPTO_WALLET_ENGINE_MAINNET_ERC20_RECEIVE_ENABLED=true \
     --dart-define=CRYPTO_WALLET_ENGINE_MAINNET_SEND_ENABLED=true \
     "${flutter_extra_args[@]}"
+set -u
 
 # 3. Migration SW.
 sw_source="$script_dir/migration-service-worker.js"

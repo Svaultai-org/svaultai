@@ -120,9 +120,11 @@ Map<String, String> strictPinFreeAuthHeaders(
     clientReady: clientReady,
   );
 }
-// Build 77 has no complete older-chat/media reader. A later integration must
-// prove those readers before a client may request the irreversible offer.
-const bool kSignedPrivateChatLocalReadersReady = false;
+// Private vault lookups, selected-text follow-ups, V2 attachments, and
+// image/PDF/audio/video analysis now stay local or use an exact one-file,
+// one-use owner approval. This is a code-capability gate; the signed offer and
+// each feature still require their separate production build flags.
+const bool kSignedPrivateChatLocalReadersReady = true;
 
 /// The server checks the signed MAC. Client-side shape checks gate local
 /// routes and treat malformed signed bearers conservatively.

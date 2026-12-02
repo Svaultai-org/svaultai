@@ -10,10 +10,13 @@ void main() {
     expect(app.kPrivateWalletFeatureParityReady, expectReady);
   });
 
-  test('backup source cannot retire before owner cutover is validated', () {
-    expect(app.kWalletBackupV2UiReaderWired, isFalse);
-    expect(app.kEnableSensitiveWalletBackupItemRetire, isFalse);
-    expect(app.kPrivateWalletFeatureParityReady, isFalse);
+  test('backup reader is wired and retirement follows the release profile', () {
+    const retirementRequested = bool.fromEnvironment(
+      'VAULTAI_ENABLE_SENSITIVE_WALLET_BACKUP_ITEM_RETIRE',
+      defaultValue: false,
+    );
+    expect(app.kWalletBackupV2UiReaderWired, isTrue);
+    expect(app.kEnableSensitiveWalletBackupItemRetire, retirementRequested);
   });
 
   test('strict PIN-free release refuses incomplete wallet access', () async {
