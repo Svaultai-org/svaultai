@@ -422,9 +422,19 @@ async def lifespan(app: FastAPI):
                                                            
     from concierge_scheduler import start_concierge_scheduler, stop_concierge_scheduler
     _concierge_task = start_concierge_scheduler()
+    from zk_login_slot_cleanup import run_expired_login_slot_cleanup
+    _zk_slot_cleanup_task = asyncio.create_task(
+        run_expired_login_slot_cleanup(),
+        name="expired-opaque-slot-cleanup",
+    )
     try:
         yield
     finally:
+        _zk_slot_cleanup_task.cancel()
+        try:
+            await _zk_slot_cleanup_task
+        except asyncio.CancelledError:
+            pass
         await stop_concierge_scheduler(_concierge_task)
                                                                     
                                                                   
