@@ -17651,7 +17651,7 @@ async def chat_endpoint(
 
         # -----------------------------------------------------------
         # Older decision-boundary traces are suppressed by the scoped
-        # print binding; safe logger events retain a code-site marker.
+        # print binding; failure events retain a code-site marker.
         _dxr_req = str(_chat_request_id or "")[:16]
         _dxr_vh  = (vault_id or "")[:8]
         _dxr_ml  = len(decrypted_message or "")

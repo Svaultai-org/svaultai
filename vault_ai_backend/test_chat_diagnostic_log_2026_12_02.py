@@ -28,8 +28,19 @@ class TestChatDiagnosticLog(unittest.TestCase):
         self.sink.addHandler(handler)
         self.safe = ChatDiagnosticLogger(self.sink)
 
-    def test_values_and_client_request_id_never_reach_info_log(self) -> None:
+    def test_info_diagnostic_is_suppressed(self) -> None:
         self.safe.info(
+            "[CHAT-TRACE] person_document_lookup vault=%s person=%r "
+            "service=%s request=%s",
+            "tenant-7cfe-canary",
+            "Person-Noah-canary",
+            "Service-Atlas-canary",
+            "request-header-canary",
+        )
+        self.assertEqual(self.output.getvalue(), "")
+
+    def test_warning_keeps_only_generated_trace_and_code_site(self) -> None:
+        self.safe.warning(
             "[CHAT-TRACE] person_document_lookup vault=%s person=%r "
             "service=%s request=%s",
             "tenant-7cfe-canary",
@@ -40,7 +51,7 @@ class TestChatDiagnosticLog(unittest.TestCase):
         line = self.output.getvalue()
         self.assertRegex(
             line,
-            r"chat_diagnostic event=path trace=[0-9a-f]{16} "
+            r"chat_diagnostic event=warning trace=[0-9a-f]{16} "
             r"site=\d+ error_type=none",
         )
         for secret in (

@@ -48,7 +48,9 @@ class ChatDiagnosticLogger:
         return None
 
     def info(self, *_args: object, **_kwargs: object) -> None:
-        self._emit(logging.INFO, "path")
+        # Previous production filtering dropped verbose CHAT-TRACE lines.
+        # Do not reintroduce one log line per branch under a new prefix.
+        return None
 
     def warning(self, *_args: object, **_kwargs: object) -> None:
         self._emit(logging.WARNING, "warning", with_exception=True)
