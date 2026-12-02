@@ -5,6 +5,13 @@ published. The separate manifest BYTEA was never charged. Backfill existing
 manifests once, then keep their actual stored byte length in the authoritative
 vault total. An AFTER trigger ensures ON CONFLICT DO NOTHING retries do not
 charge twice and DELETE/rollback release the same bytes transactionally.
+
+Rollout: preflight active and orphan FILE_V2 counts and the resulting quota
+increase before applying this migration. Historical records whose vault no
+longer exists are preserved but cannot be charged to any active account. The
+trigger rejects new orphan inserts and growth of an existing orphan. Resolve
+historical orphans separately after ownership review; this migration does not
+delete or reassign them.
 """
 
 from alembic import op
@@ -17,29 +24,25 @@ depends_on = None
 
 
 def upgrade() -> None:
+    # migrations/env.py clears connection-level statement_timeout. Set both
+    # bounds inside this transaction so a stalled production cutover cannot
+    # continue invisibly after its Docker client exits.
+    op.execute("SET LOCAL statement_timeout = '30s'")
+    op.execute("SET LOCAL lock_timeout = '5s'")
+    op.execute("SET LOCAL idle_in_transaction_session_timeout = '45s'")
     # The backfill and trigger installation must see one stable set of rows.
     op.execute("LOCK TABLE file_v2_records IN SHARE ROW EXCLUSIVE MODE")
     op.execute("LOCK TABLE vaults IN SHARE ROW EXCLUSIVE MODE")
     op.execute("LOCK TABLE account_storage_totals IN SHARE ROW EXCLUSIVE MODE")
     op.execute("""
-        DO $$ BEGIN
-          IF EXISTS (
-            SELECT 1 FROM file_v2_records f
-            LEFT JOIN vaults v ON v.vault_id::TEXT = f.vault_id
-            WHERE v.vault_id IS NULL
-          ) THEN
-            RAISE EXCEPTION 'file_v2_manifest_orphan_requires_review'
-              USING ERRCODE = '23503';
-          END IF;
-        END $$
-    """)
-    op.execute("""
         WITH manifest_bytes AS (
-          SELECT vault_id, SUM(OCTET_LENGTH(manifest_ciphertext))::BIGINT AS bytes
-          FROM file_v2_records GROUP BY vault_id
+          SELECT v.vault_id, SUM(OCTET_LENGTH(f.manifest_ciphertext))::BIGINT AS bytes
+          FROM file_v2_records f
+          JOIN vaults v ON v.vault_id::TEXT = f.vault_id
+          GROUP BY v.vault_id
         )
         UPDATE vaults v SET total_bytes = v.total_bytes + m.bytes
-        FROM manifest_bytes m WHERE v.vault_id::TEXT = m.vault_id
+        FROM manifest_bytes m WHERE v.vault_id = m.vault_id
     """)
     op.execute("""
         INSERT INTO account_storage_totals
@@ -72,7 +75,8 @@ def upgrade() -> None:
               USING ERRCODE = '23514';
           END IF;
           byte_delta := new_bytes - old_bytes;
-          IF byte_delta = 0 THEN
+          -- Even a zero-byte INSERT must prove that its vault exists.
+          IF byte_delta = 0 AND TG_OP <> 'INSERT' THEN
             IF TG_OP = 'DELETE' THEN RETURN OLD; END IF;
             RETURN NEW;
           END IF;
@@ -83,6 +87,9 @@ def upgrade() -> None:
           RETURNING account_id INTO owner_account;
           IF NOT FOUND THEN
             IF TG_OP = 'DELETE' THEN RETURN OLD; END IF;
+            -- Historical orphans were not backfilled. Let their ciphertext
+            -- shrink without debiting an unrelated vault, but never grow.
+            IF TG_OP = 'UPDATE' AND byte_delta < 0 THEN RETURN NEW; END IF;
             RAISE EXCEPTION 'file_v2_manifest_vault_missing'
               USING ERRCODE = '23503';
           END IF;

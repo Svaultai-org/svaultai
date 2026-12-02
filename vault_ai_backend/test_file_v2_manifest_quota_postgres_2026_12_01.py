@@ -27,7 +27,9 @@ def database(monkeypatch):
     if not os.getenv("TEST_DATABASE_URL"):
         pytest.skip("disposable PostgreSQL TEST_DATABASE_URL required")
     schema = "manifest_quota_test_" + uuid.uuid4().hex[:12]
-    account, vault, accountless, session = (str(uuid.uuid4()) for _ in range(4))
+    account, vault, accountless, session, orphan_vault = (
+        str(uuid.uuid4()) for _ in range(5)
+    )
 
     def connect():
         return psycopg2.connect(
@@ -93,6 +95,11 @@ def database(monkeypatch):
                      total_bytes,chunk_size,chunk_count)
                     VALUES ('existing',%s,'client_mvk_v2',%s,0,1024,0)""",
                             (vault, b"e" * 29))
+                cur.execute("""INSERT INTO file_v2_records
+                    (file_id,vault_id,crypto_version,manifest_ciphertext,
+                     total_bytes,chunk_size,chunk_count)
+                    VALUES ('orphan-existing',%s,'client_mvk_v2',%s,0,1024,0)""",
+                            (orphan_vault, b"o" * 17))
                 cur.execute("""INSERT INTO auth_sessions VALUES
                     (%s,%s,TRUE,NULL,NOW()+INTERVAL '1 hour')""",
                             (session, vault))
@@ -108,7 +115,8 @@ def database(monkeypatch):
         finally:
             conn.close()
         yield SimpleNamespace(connect=connect, account=account, vault=vault,
-                              accountless=accountless, session=session)
+                              accountless=accountless, session=session,
+                              orphan_vault=orphan_vault)
     finally:
         with admin.cursor() as cur:
             cur.execute(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
@@ -200,6 +208,42 @@ def test_backfill_conflict_retry_delete_and_rollback_are_exact(database):
         assert _totals(database) == (34, 34)
     finally:
         conn.close()
+
+
+def test_historical_orphans_survive_without_charge_but_new_ones_fail(database):
+    assert _totals(database) == (34, 34)
+    with closing(database.connect()) as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT vault_id, OCTET_LENGTH(manifest_ciphertext) "
+                        "FROM file_v2_records WHERE file_id='orphan-existing'")
+            assert cur.fetchone() == (database.orphan_vault, 17)
+            with pytest.raises(psycopg2.errors.ForeignKeyViolation):
+                cur.execute("UPDATE file_v2_records SET manifest_ciphertext=%s "
+                            "WHERE file_id='orphan-existing'", (b"g" * 18,))
+        conn.rollback()
+        with conn.cursor() as cur:
+            cur.execute("UPDATE file_v2_records SET manifest_ciphertext=%s "
+                        "WHERE file_id='orphan-existing'", (b"s" * 8,))
+        conn.commit()
+        assert _totals(database) == (34, 34)
+        for file_id, ciphertext in (("orphan-new", b"n" * 8),
+                                    ("orphan-empty", b"")):
+            with conn.cursor() as cur:
+                with pytest.raises(psycopg2.errors.ForeignKeyViolation):
+                    cur.execute("""INSERT INTO file_v2_records
+                        (file_id,vault_id,crypto_version,manifest_ciphertext,
+                         total_bytes,chunk_size,chunk_count)
+                        VALUES (%s,%s,'client_mvk_v2',%s,0,1024,0)""",
+                                (file_id, database.orphan_vault, ciphertext))
+            conn.rollback()
+        with conn.cursor() as cur:
+            cur.execute("DELETE FROM file_v2_records WHERE file_id='orphan-existing'")
+            assert cur.rowcount == 1
+            cur.execute("SELECT COUNT(*) FROM file_v2_records "
+                        "WHERE vault_id=%s", (database.orphan_vault,))
+            assert cur.fetchone()[0] == 0
+        conn.commit()
+    assert _totals(database) == (34, 34)
 
 
 def test_quota_reserves_manifest_and_content_then_releases_on_delete(database, monkeypatch):
