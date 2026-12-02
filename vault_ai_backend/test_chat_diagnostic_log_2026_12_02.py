@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 import ast
+import asyncio
 import io
 import logging
 from pathlib import Path
+import sys
+import types
 import unittest
 from contextlib import redirect_stdout
+from unittest import mock
 
 from chat_diagnostic_log import ChatDiagnosticLogger, discard_legacy_chat_print
 
@@ -68,6 +72,69 @@ class TestChatDiagnosticLog(unittest.TestCase):
                 "[CHAT-DEBUG] vault=tenant-7cfe-canary", flush=True,
             )
         self.assertEqual(stdout.getvalue(), "")
+
+    def test_person_lookup_failure_omits_vault_and_exception_body(self) -> None:
+        import vault_person_document_lookup as lookup
+
+        fake_db_module = types.ModuleType("main")
+        def fail_db() -> None:
+            raise ValueError("Person-Noah-canary")
+        fake_db_module.get_db = fail_db
+        fake_psycopg = types.ModuleType("psycopg2")
+        fake_psycopg.__path__ = []
+        fake_extras = types.ModuleType("psycopg2.extras")
+        fake_extras.RealDictCursor = object
+        handler = logging.StreamHandler(self.output)
+        lookup.logger.addHandler(handler)
+        try:
+            with mock.patch.dict(sys.modules, {
+                "main": fake_db_module,
+                "psycopg2": fake_psycopg,
+                "psycopg2.extras": fake_extras,
+            }):
+                self.assertEqual(
+                    lookup._query_matching_files(
+                        "tenant-7cfe-canary", ("passport",),
+                    ),
+                    [],
+                )
+        finally:
+            lookup.logger.removeHandler(handler)
+        line = self.output.getvalue()
+        self.assertIn("error_type=ValueError", line)
+        self.assertNotIn("tenant-7cfe-canary", line)
+        self.assertNotIn("Person-Noah-canary", line)
+        self.assertNotIn("Traceback", line)
+
+    def test_planner_failure_omits_exception_body(self) -> None:
+        import vault_chat_planner_pipeline as pipeline
+
+        handler = logging.StreamHandler(self.output)
+        pipeline.logger.addHandler(handler)
+        async def embed(_text: str):
+            return None
+        try:
+            with mock.patch.object(
+                pipeline, "get_last_assistant_result",
+                side_effect=ValueError("Service-Atlas-canary"),
+            ):
+                decision = asyncio.run(pipeline.run_pipeline(
+                    vault_id="tenant-7cfe-canary",
+                    message="Person-Noah-canary",
+                    embed_fn=embed,
+                    coverage_loader=lambda _vault: {},
+                    daemon_active_probe=lambda: False,
+                ))
+        finally:
+            pipeline.logger.removeHandler(handler)
+        self.assertFalse(decision.handled)
+        line = self.output.getvalue()
+        self.assertIn("error_type=ValueError", line)
+        for canary in (
+            "tenant-7cfe-canary", "Person-Noah-canary",
+            "Service-Atlas-canary", "Traceback",
+        ):
+            self.assertNotIn(canary, line)
 
     def test_chat_entrypoints_bind_scoped_sinks_before_any_diagnostics(self) -> None:
         source = Path(__file__).with_name("main.py").read_text()

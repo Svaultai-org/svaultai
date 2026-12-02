@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass, field
 from typing import Awaitable, Callable, Optional
+from chat_diagnostic_log import ChatDiagnosticLogger
 
 from vault_followup_classifier import (
     classify_followup,
@@ -73,7 +74,7 @@ async def run_pipeline(
         try:
             last_result = get_last_assistant_result(vault_id)
         except Exception:
-            logger.exception("pipeline: get_last_assistant_result raised")
+            ChatDiagnosticLogger(logger).exception()
             last_result = None
 
     if last_result is None:
@@ -101,7 +102,7 @@ async def run_pipeline(
             last_result_summary=summary,
         )
     except Exception:
-        logger.exception("pipeline: classify_followup raised")
+        ChatDiagnosticLogger(logger).exception()
         return PipelineDecision(
             handled=False,
             reason="classifier_raised",
@@ -128,7 +129,7 @@ async def run_pipeline(
     try:
         coverage = coverage_loader(vault_id)
     except Exception:
-        logger.exception("pipeline: coverage_loader raised")
+        ChatDiagnosticLogger(logger).exception()
         coverage = {}
     try:
         daemon_active = bool(daemon_active_probe())

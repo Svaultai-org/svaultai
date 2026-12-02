@@ -6,6 +6,7 @@ import logging
 import re
 from dataclasses import dataclass
 from typing import Any, Optional
+from chat_diagnostic_log import ChatDiagnosticLogger
 
 
 logger = logging.getLogger(__name__)
@@ -235,10 +236,7 @@ def _query_matching_files(
         finally:
             conn.close()
     except Exception:
-        logger.exception(
-            "[PERSON-LOOKUP] query failed vault=%s",
-            (vault_id or "")[:8] + "...",
-        )
+        ChatDiagnosticLogger(logger).exception()
         return []
 
 
@@ -453,11 +451,7 @@ def _gather_broad_matches(
             else:
                 hits = searcher(vault_id, name_tokens)
         except Exception:
-            logger.exception(
-                "[PERSON-LOOKUP] broad source %s failed vault=%s",
-                searcher.__name__,
-                (vault_id or "")[:8] + "...",
-            )
+            ChatDiagnosticLogger(logger).exception()
             hits = []
         for h in hits:
             fid = str(h.get("file_id") or "")
