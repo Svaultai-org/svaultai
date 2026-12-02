@@ -285,9 +285,11 @@ def create_manifest(payload: Manifest, principal: SessionPrincipal = Depends(ver
                        ON CONFLICT (file_id) DO NOTHING
                        RETURNING file_id''', (payload.file_id, principal['vault_id'], payload.crypto_version, ct, payload.total_bytes, payload.chunk_size, payload.chunk_count, payload.migrating_legacy, payload.migration_metadata_version))
         inserted = cur.fetchone()
-        if inserted is not None and not payload.migrating_legacy:
-            # A staged new file has no uploaded_files quota marker yet. Count
-            # every unfinished manifest before accepting its chunk bytes.
+        if inserted is not None:
+            # Migration 0089 charges the actual manifest ciphertext to the
+            # vault/account counters in this INSERT transaction. New-file
+            # content is reserved separately until publish; legacy content
+            # was already charged through its existing uploaded_files row.
             cur.execute(
                 'SELECT total_bytes, account_id FROM vaults '
                 'WHERE vault_id=%s FOR UPDATE',
@@ -343,6 +345,13 @@ def put_chunk(payload: Chunk, principal: SessionPrincipal = Depends(verify_trust
         raise HTTPException(413, detail='file_v2_chunk_too_large')
     conn = get_db(); cur = conn.cursor()
     try:
+        # All stage mutations and legacy invalidation paths take this lock
+        # before file rows. Serialize the manifest quota trigger's vault-row
+        # debit with chunk writes, which take the vault row before the file.
+        cur.execute(
+            'SELECT pg_advisory_xact_lock(hashtext(%s), hashtext(%s))',
+            (principal['vault_id'], payload.file_id),
+        )
         cur.execute(
             'SELECT total_bytes, account_id FROM vaults '
             'WHERE vault_id=%s FOR UPDATE', (principal['vault_id'],),
@@ -565,6 +574,10 @@ def get_chunk(file_id: str, chunk_index: int, principal: SessionPrincipal = Depe
 def delete_file(file_id: str, principal: SessionPrincipal = Depends(verify_trusted_device)):
     _enabled(True); conn=get_db(); cur=conn.cursor()
     try:
+        cur.execute(
+            'SELECT pg_advisory_xact_lock(hashtext(%s), hashtext(%s))',
+            (principal['vault_id'], file_id),
+        )
         cur.execute('SELECT verification_state, lifecycle_state FROM file_v2_records WHERE file_id=%s AND vault_id=%s FOR UPDATE',(file_id,principal['vault_id']))
         record = cur.fetchone()
         if not record: conn.rollback(); raise HTTPException(404, detail='file_v2_not_found')

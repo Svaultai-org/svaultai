@@ -274,6 +274,10 @@ def test_manifest_persists_stage_marker_and_retry_cannot_change_it(monkeypatch):
                     self.result = (FILE_ID,)
                 else:
                     self.result = None
+            elif query.startswith("select total_bytes, account_id from vaults"):
+                self.result = (0, None)
+            elif "as staged_bytes" in query:
+                self.result = (0, 0)
             elif query.startswith("select 1 from file_v2_records"):
                 assert "migrating_legacy=%s" in query
                 self.result = (1,) if params[-3] == self.recorded_marker else None

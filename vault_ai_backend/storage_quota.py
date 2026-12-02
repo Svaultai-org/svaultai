@@ -2,7 +2,8 @@
 
 Callers lock the vault row before calling ``account_usage_for_update``. The
 account row then serializes reservations made by different vaults in the same
-account. V2 manifests are staged separately from the committed vault total.
+account. V2 manifest ciphertext is charged at staging; only new-file content
+bytes remain a separate reservation until publish.
 """
 
 from __future__ import annotations

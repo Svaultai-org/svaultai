@@ -1,9 +1,10 @@
 """Publish and delete fully encrypted, client-MVK V2 files.
 
 The existing manifest/chunk routes stage ciphertext. This module never sees a
-filename, PIN, MVK, file key or plaintext content. New files become visible and
-count against quota only after the client confirms its own GET/decrypt readback
-and this route verifies a complete, bounded ciphertext set.
+filename, PIN, MVK, file key or plaintext content. Manifest ciphertext is
+charged while staged; content bytes are reserved and become committed when
+the client confirms its own GET/decrypt readback and this route verifies a
+complete, bounded ciphertext set. New files become visible at that point.
 """
 
 from __future__ import annotations

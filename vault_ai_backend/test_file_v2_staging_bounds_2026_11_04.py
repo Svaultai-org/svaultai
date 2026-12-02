@@ -23,7 +23,9 @@ class _ChunkCursor:
 
     def execute(self, sql, params):
         compact = " ".join(sql.lower().split())
-        if compact.startswith("select total_bytes, account_id from vaults"):
+        if compact.startswith("select pg_advisory_xact_lock"):
+            self.result = None
+        elif compact.startswith("select total_bytes, account_id from vaults"):
             self.result = (0, None)
         elif "as staged_bytes" in compact:
             self.result = (self.state.get("staged_bytes", 3),
@@ -137,6 +139,8 @@ def test_v3_manifest_stage_preserves_large_extra_source(monkeypatch):
          len(source["relative_path"].encode())),
         tuple(source[field] for field in route.FILE_SOURCE_FIELDS),
         (payload.file_id,),
+        (len(source["encrypted_file_data"]), None),
+        (0, 0),
     ]
     monkeypatch.setattr(route, "get_db", lambda: conn)
     result = route.create_manifest(payload, {"vault_id": "synthetic-vault"})
