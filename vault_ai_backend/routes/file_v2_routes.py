@@ -27,6 +27,8 @@ MAX_MANIFEST_CIPHERTEXT_BYTES = 64 * 1024
 MAX_EXTRA_MANIFEST_CIPHERTEXT_BYTES = 512 * 1024
 MAX_EXTRA_V3_MANIFEST_CIPHERTEXT_BYTES = 2 * 1024 * 1024
 MAX_ENCRYPTED_SAVED_NAME_BYTES = 4096
+MAX_ENCRYPTED_RELATIVE_PATH_BYTES = 5500
+MAX_PATH_UPDATES = 256
 MAX_FILE_LIST_PAGE_SIZE = 100
 # vault_key_hierarchy.aesGcmWrap emits version(1) || nonce(12) ||
 # ciphertext || tag(16). The version byte is part of every client V2 chunk.
@@ -46,6 +48,9 @@ def _new_files_enabled():
 
 def _v2_rename_enabled():
     return os.getenv('VAULTAI_ZK_FILE_V2_RENAME_ENABLED', '').strip().lower() == 'true'
+
+def _v2_path_enabled():
+    return os.getenv('VAULTAI_ZK_FILE_V2_PATH_ENABLED', '').strip().lower() == 'true'
 
 def _extra_file_stage_enabled():
     return os.getenv('VAULTAI_ZK_LEGACY_FILE_EXTRA_STAGE_ENABLED', '').strip().lower() == 'true'
@@ -183,6 +188,24 @@ class EncryptedFileRename(BaseModel):
     zk_proof_token: str = Field(min_length=1, max_length=128)
     expected_name_version: int = Field(ge=0)
     saved_name_ciphertext: str = Field(min_length=1, max_length=5500)
+
+class EncryptedPathUpdate(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    file_id: str = Field(min_length=1, max_length=128)
+    expected_path_version: int = Field(ge=0)
+    relative_path_ciphertext: str | None = Field(default=None, max_length=7400)
+
+class EncryptedPathBatch(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    zk_proof_token: str = Field(min_length=1, max_length=128)
+    updates: list[EncryptedPathUpdate] = Field(min_length=1, max_length=MAX_PATH_UPDATES)
+
+    @model_validator(mode='after')
+    def unique_files(self):
+        ids = [item.file_id for item in self.updates]
+        if len(ids) != len(set(ids)):
+            raise ValueError('duplicate_file_path_update')
+        return self
 
 def _reject(data: dict):
     leaked = [k for k in FORBIDDEN if k in data]
@@ -478,7 +501,7 @@ def list_files(
 def get_manifest(file_id: str, principal: SessionPrincipal = Depends(verify_trusted_device)):
     _enabled(False); conn = get_db(); cur = conn.cursor(cursor_factory=RealDictCursor)
     try:
-        cur.execute('''SELECT file_id,crypto_version,manifest_ciphertext,total_bytes,chunk_size,chunk_count,lifecycle_state,verification_state,saved_name_override_ciphertext,name_version,migration_metadata_version FROM file_v2_records WHERE file_id=%s AND vault_id=%s''', (file_id, principal['vault_id'])); r=cur.fetchone()
+        cur.execute('''SELECT file_id,crypto_version,manifest_ciphertext,total_bytes,chunk_size,chunk_count,lifecycle_state,verification_state,saved_name_override_ciphertext,name_version,migration_metadata_version,relative_path_override_ciphertext,path_version FROM file_v2_records WHERE file_id=%s AND vault_id=%s''', (file_id, principal['vault_id'])); r=cur.fetchone()
         if not r: raise HTTPException(404, detail='file_v2_not_found')
         require_file_read(principal, int(r['total_bytes']))
         r['manifest_ciphertext']=base64.urlsafe_b64encode(bytes(r['manifest_ciphertext'])).decode().rstrip('=')
@@ -486,6 +509,11 @@ def get_manifest(file_id: str, principal: SessionPrincipal = Depends(verify_trus
         r['saved_name_override_ciphertext'] = (
             base64.urlsafe_b64encode(bytes(override)).decode().rstrip('=')
             if override is not None else None
+        )
+        path_override = r['relative_path_override_ciphertext']
+        r['relative_path_override_ciphertext'] = (
+            base64.urlsafe_b64encode(bytes(path_override)).decode().rstrip('=')
+            if path_override is not None else None
         )
         return dict(r)
     finally: conn.close()
@@ -559,6 +587,80 @@ def rename_ready_file(
     except Exception:
         pass
     return {'file_id': file_id, 'name_version': int(updated[0]), 'renamed': True}
+
+@router.post('/vault/file-v2/paths')
+def update_private_paths(
+    payload: EncryptedPathBatch,
+    principal: SessionPrincipal = Depends(verify_trusted_device),
+):
+    """Atomically replace client-encrypted paths for files in this vault."""
+    if not _v2_path_enabled():
+        raise HTTPException(404, detail='file_v2_path_disabled')
+    _enabled(True)
+    require_content_write(principal)
+    if not is_vault_zk_adopted(principal['vault_id']):
+        raise HTTPException(409, detail='zk_vault_required')
+    decoded: list[tuple[EncryptedPathUpdate, bytes | None]] = []
+    for item in payload.updates:
+        value = None if item.relative_path_ciphertext is None else _decode(
+            item.relative_path_ciphertext
+        )
+        if value is not None and not (
+            GCM_FRAMING_BYTES < len(value) <= MAX_ENCRYPTED_RELATIVE_PATH_BYTES
+        ):
+            raise HTTPException(400, detail='invalid_encrypted_relative_path')
+        decoded.append((item, value))
+    conn = get_db(); cur = conn.cursor()
+    try:
+        cur.execute(
+            'SELECT pg_advisory_xact_lock(hashtext(%s), 9173)',
+            (principal['vault_id'],),
+        )
+        for item, _ciphertext in decoded:
+            cur.execute(
+                'SELECT verification_state,lifecycle_state,path_version '
+                'FROM file_v2_records WHERE file_id=%s AND vault_id=%s '
+                'FOR UPDATE',
+                (item.file_id, principal['vault_id']),
+            )
+            state = cur.fetchone()
+            if state is None:
+                raise HTTPException(404, detail='file_v2_not_found')
+            if state[0] != 'client_verified' or state[1] not in (
+                'legacy_migration_retired', 'client_v2_ready',
+            ):
+                raise HTTPException(409, detail='file_v2_not_ready')
+            if int(state[2]) != item.expected_path_version:
+                raise HTTPException(409, detail='file_v2_path_version_conflict')
+        consume_recent_zk_proof(payload.zk_proof_token, principal)
+        versions = {}
+        for item, ciphertext in decoded:
+            cur.execute(
+                'UPDATE file_v2_records SET '
+                'relative_path_override_ciphertext=%s,path_version=path_version+1 '
+                'WHERE file_id=%s AND vault_id=%s AND path_version=%s '
+                "AND verification_state='client_verified' "
+                "AND lifecycle_state IN ('legacy_migration_retired','client_v2_ready') "
+                'RETURNING path_version',
+                (ciphertext, item.file_id, principal['vault_id'],
+                 item.expected_path_version),
+            )
+            row = cur.fetchone()
+            if row is None:
+                raise HTTPException(409, detail='file_v2_path_version_conflict')
+            versions[item.file_id] = int(row[0])
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+    try:
+        from vault_tool_result_cache import invalidate_for_event
+        invalidate_for_event(vault_id=principal['vault_id'], event='file_moved')
+    except Exception:
+        pass
+    return {'updated': versions}
 
 @router.get('/vault/file-v2/{file_id}/chunk/{chunk_index}')
 def get_chunk(file_id: str, chunk_index: int, principal: SessionPrincipal = Depends(verify_trusted_device)):

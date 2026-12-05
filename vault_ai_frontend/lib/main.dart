@@ -54,6 +54,8 @@ import 'services/legacy_stage_pin_lease.dart';
 import 'services/zk_pin_gate_migration_handoff.dart';
 import 'services/file_v2_writer.dart';
 import 'services/file_v2_reader.dart';
+import 'services/file_v2_path_updater.dart';
+import 'services/private_folder_path.dart';
 import 'services/wallet_v2_active_client.dart';
 import 'services/wallet_v2_migration.dart';
 import 'services/wallet_v2_owner_upgrade.dart';
@@ -742,6 +744,7 @@ class _VaultStoredFile {
   bool get v2Available => v2Retired || v2Ready;
 
   final String? relativePath;
+  final int pathVersion;
 
   const _VaultStoredFile({
     required this.id,
@@ -756,6 +759,7 @@ class _VaultStoredFile {
     this.cloudAnalysisAllowed = false,
     this.cloudAnalysisEligible = false,
     this.relativePath,
+    this.pathVersion = 0,
   });
 
   factory _VaultStoredFile.fromJson(Map<String, dynamic> json) {
@@ -772,6 +776,7 @@ class _VaultStoredFile {
       cloudAnalysisAllowed: json['cloud_analysis_allowed'] == true,
       cloudAnalysisEligible: json['cloud_analysis_eligible'] == true,
       relativePath: json['relative_path']?.toString(),
+      pathVersion: (json['path_version'] as num?)?.toInt() ?? 0,
     );
   }
 }
@@ -1015,6 +1020,11 @@ const bool kEnableFileV2UiRead = bool.fromEnvironment(
 // Requires the backend encrypted rename route and V2 reader in this build.
 const bool kEnableZkFileV2Rename = bool.fromEnvironment(
   'VAULTAI_ENABLE_ZK_FILE_V2_RENAME',
+  defaultValue: false,
+) && kEnableFileV2UiRead;
+
+const bool kEnableZkFileV2Path = bool.fromEnvironment(
+  'VAULTAI_ENABLE_ZK_FILE_V2_PATH',
   defaultValue: false,
 ) && kEnableFileV2UiRead;
 
@@ -17487,6 +17497,7 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
               'file_size': file.fileSize,
               'needs_naming': file.needsNaming,
               'relative_path': file.relativePath,
+              'path_version': file.pathVersion,
               'v2_retired': file.v2Retired,
               'v2_ready': file.v2Ready,
               'cloud_analysis_allowed': file.cloudAnalysisAllowed,
@@ -18156,6 +18167,7 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
               cloudAnalysisAllowed: file.cloudAnalysisAllowed,
               cloudAnalysisEligible: file.cloudAnalysisEligible,
               relativePath: file.relativePath,
+              pathVersion: file.pathVersion,
             )
           else file,
       ];
@@ -18298,6 +18310,160 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
     } finally {
       _fileRenameDialogOpen = false;
       controller.cancel();
+    }
+  }
+
+  Future<void> _openSavedFileMove(_VaultStoredFile file) async {
+    if (!kEnableZkFileV2Path || !file.v2Available || sending) return;
+    final app = context.read<AppState>();
+    final token = app.sessionToken;
+    final vaultId = app.vaultId;
+    final mvk = zk_mvk_store.ZkActiveMvk.current();
+    if (token == null || vaultId == null || mvk == null ||
+        zk_mvk_store.ZkActiveMvk.currentVaultId() != vaultId) {
+      _showSnack('Unlock your vault before moving a file.');
+      return;
+    }
+    final controller = TextEditingController(
+      text: file.relativePath == null ? '' :
+          file.relativePath!.split('/').take(
+            file.relativePath!.split('/').length - 1,
+          ).join('/'),
+    );
+    final target = await showDialog<String>(
+      context: context,
+      useRootNavigator: false,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Move file'),
+        content: TextField(
+          key: const Key('files_move_destination'),
+          controller: controller,
+          decoration: const InputDecoration(
+            labelText: 'Destination folder',
+            hintText: 'Leave blank for vault root',
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(
+              dialogContext, controller.text.trim()), child: const Text('Move')),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (target == null || !mounted) return;
+    String? destination;
+    try {
+      destination = normalizePrivateRelativePath(
+        target.isEmpty ? null : target,
+        maxBytes: 4096,
+      );
+    } on FormatException {
+      _showSnack('That folder path is not valid.');
+      return;
+    }
+    final fileName = file.relativePath?.split('/').last ?? file.fileName;
+    final nextPath = destination == null ? null : '$destination/$fileName';
+    bool current() => mounted && app.authed && app.unlocked &&
+        app.sessionToken == token && app.vaultId == vaultId &&
+        identical(mvk, zk_mvk_store.ZkActiveMvk.current());
+    try {
+      final proof = await resolveZkActionProof(
+        promptForPrivateSession: kPrivateOnlyUnlockEnabled,
+        promptPin: () => _promptForActionPin(context, 'Verify file move'),
+        cachedPin: _VaultCrypto.currentPinOrThrow,
+        verifyPin: (pin) => _zkActionProof(app, token, pin),
+      );
+      if (proof == null || !current()) return;
+      await VaultAIClient(baseUrl: backendBaseUrl).updateAvailableV2FilePaths(
+        authToken: token,
+        changes: [FileV2PathChange(fileId: file.id, relativePath: nextPath)],
+        zkProofToken: proof,
+        responseIsCurrent: current,
+      );
+      if (!current()) return;
+      await _loadVaultFiles();
+      if (mounted) _showSnack('File moved.');
+    } catch (e) {
+      if (mounted && !app.handleApiException(e)) {
+        _showSnack('Could not move the file. Please try again.');
+      }
+    }
+  }
+
+  Future<void> _renameCurrentFolder() async {
+    if (!kEnableZkFileV2Path || _currentFolderPath.isEmpty) return;
+    final oldPath = _currentFolderPath;
+    final segments = oldPath.split('/');
+    final controller = TextEditingController(text: segments.last);
+    final name = await showDialog<String>(
+      context: context, useRootNavigator: false,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Rename folder'),
+        content: TextField(key: const Key('files_folder_rename_field'),
+          controller: controller, decoration: const InputDecoration(
+            labelText: 'Folder name')),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(
+              dialogContext, controller.text.trim()), child: const Text('Rename')),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (name == null || name.isEmpty || !mounted) return;
+    String newPath;
+    try {
+      newPath = normalizePrivateRelativePath(
+        [...segments.take(segments.length - 1), name].join('/'),
+        maxBytes: 4096,
+      )!;
+    } on FormatException {
+      _showSnack('That folder name is not valid.');
+      return;
+    }
+    final affected = vaultFiles.where((file) {
+      final path = file.relativePath;
+      return path != null && (path.startsWith('$oldPath/'));
+    }).toList(growable: false);
+    if (affected.isEmpty) {
+      _navigateToFolder(segments.take(segments.length - 1).join('/'));
+      return;
+    }
+    final app = context.read<AppState>();
+    final token = app.sessionToken;
+    final vaultId = app.vaultId;
+    final mvk = zk_mvk_store.ZkActiveMvk.current();
+    if (token == null || vaultId == null || mvk == null) return;
+    bool current() => mounted && app.authed && app.unlocked &&
+        app.sessionToken == token && app.vaultId == vaultId &&
+        identical(mvk, zk_mvk_store.ZkActiveMvk.current());
+    try {
+      final proof = await resolveZkActionProof(
+        promptForPrivateSession: kPrivateOnlyUnlockEnabled,
+        promptPin: () => _promptForActionPin(context, 'Verify folder rename'),
+        cachedPin: _VaultCrypto.currentPinOrThrow,
+        verifyPin: (pin) => _zkActionProof(app, token, pin),
+      );
+      if (proof == null || !current()) return;
+      await VaultAIClient(baseUrl: backendBaseUrl).updateAvailableV2FilePaths(
+        authToken: token,
+        changes: [for (final file in affected) FileV2PathChange(
+          fileId: file.id,
+          relativePath: '$newPath${file.relativePath!.substring(oldPath.length)}',
+        )],
+        zkProofToken: proof, responseIsCurrent: current,
+      );
+      if (!current()) return;
+      _currentFolderPath = newPath;
+      await _loadVaultFiles();
+      if (mounted) _showSnack('Folder renamed.');
+    } catch (e) {
+      if (mounted && !app.handleApiException(e)) {
+        _showSnack('Could not rename the folder. Please try again.');
+      }
     }
   }
 
@@ -25135,6 +25301,33 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
                 if (_folderTreeData != null)
                   FolderBrowser(
                     treeData: _folderTreeData!,
+                    headerSlot: kEnableZkFileV2Path &&
+                            _currentFolderPath.isNotEmpty
+                        ? Row(
+                            children: [
+                              OutlinedButton.icon(
+                                key: const Key('files_folder_rename'),
+                                onPressed: _renameCurrentFolder,
+                                icon: const Icon(Icons.edit_outlined),
+                                label: const Text('Rename folder'),
+                              ),
+                              const SizedBox(width: 8),
+                              OutlinedButton.icon(
+                                key: const Key('files_folder_delete'),
+                                onPressed: _folderTreeData!.isEmpty
+                                    ? () {
+                                        final parts = _currentFolderPath.split('/');
+                                        _navigateToFolder(parts.length == 1
+                                            ? '' : parts.take(parts.length - 1).join('/'));
+                                        _showSnack('Empty folder removed.');
+                                      }
+                                    : null,
+                                icon: const Icon(Icons.delete_outline),
+                                label: const Text('Delete empty folder'),
+                              ),
+                            ],
+                          )
+                        : null,
                     isMobile: isMobile,
                     searchQuery: _folderSearchQuery,
                     onSearchChanged: (q) {
@@ -25292,6 +25485,22 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
                 color: VaultColors.accent,
               ),
             ),
+            if (kEnableZkFileV2Path && file.v2Available)
+              Semantics(
+                container: true,
+                identifier: 'files_file_move_${file.id}',
+                button: true,
+                child: IconButton(
+                  key: ValueKey('files_file_move_${file.id}'),
+                  tooltip: 'Move',
+                  onPressed: sending || _pendingLocalDelete != null ||
+                          _fileDeletesInFlight.contains(file.id) ||
+                          _fileRenamesInFlight.contains(file.id)
+                      ? null : () => _openSavedFileMove(file),
+                  icon: const Icon(Icons.drive_file_move_outline),
+                  color: VaultColors.accent,
+                ),
+              ),
             Semantics(
               container: true,
               identifier: 'files_file_delete_${file.id}',

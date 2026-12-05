@@ -38,6 +38,7 @@ class FileV2Manifest {
   final bool retired;
   final bool readyForUse;
   final int nameVersion;
+  final int pathVersion;
 
   const FileV2Manifest({
     required this.fileId,
@@ -56,6 +57,7 @@ class FileV2Manifest {
     required this.retired,
     required this.readyForUse,
     this.nameVersion = 0,
+    this.pathVersion = 0,
   });
 
   String get displayName => (savedName?.trim().isNotEmpty ?? false)
@@ -240,6 +242,22 @@ class FileV2Reader {
       }
     }
 
+    final pathVersion = response['path_version'] ?? 0;
+    final pathOverride = response['relative_path_override_ciphertext'];
+    if (pathVersion is! int || pathVersion < 0 ||
+        (pathVersion == 0 && pathOverride != null) ||
+        (pathVersion > 0 && pathOverride != null &&
+            (pathOverride is! String || pathOverride.isEmpty))) {
+      throw const FormatException('Invalid V2 file path version');
+    }
+    if (pathVersion > 0) {
+      relativePath = pathOverride == null ? null : normalizePrivateRelativePath(
+        utf8.decode(await aesGcmUnwrap(
+          metadataKey, b64urlDecode(pathOverride as String),
+        )), maxBytes: 4096,
+      );
+    }
+
     final typeFromMetadata = await unwrapMetadata('content_type_ciphertext');
     final contentType = typeFromMetadata ?? decoded['content_type'];
     if (contentType != null && contentType is! String) {
@@ -269,6 +287,7 @@ class FileV2Reader {
       retired: retired,
       readyForUse: ready,
       nameVersion: nameVersion,
+      pathVersion: pathVersion,
     );
   }
 

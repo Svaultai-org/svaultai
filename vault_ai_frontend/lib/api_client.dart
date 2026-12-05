@@ -27,6 +27,7 @@ import 'services/zk_private_chat.dart' as zk_private_chat;
 import 'services/zk_private_media_consent.dart' as zk_private_media;
 import 'services/file_v2_reader.dart';
 import 'services/file_v2_renamer.dart';
+import 'services/file_v2_path_updater.dart';
 import 'services/file_v2_writer.dart';
 import 'services/linked_inheritance_v2_stage.dart' as linked_inh_stage;
 import 'services/linked_inheritance_v2_keycheck.dart' as linked_inh_keycheck;
@@ -5563,6 +5564,7 @@ class VaultAIClient {
           'file_size': file.totalBytes,
           if (file.relativePath != null)
             'relative_path': file.relativePath,
+          'path_version': file.pathVersion,
           'needs_naming': false,
           'v2_retired': true,
         },
@@ -5586,6 +5588,7 @@ class VaultAIClient {
           'file_size': file.totalBytes,
           if (file.relativePath != null)
             'relative_path': file.relativePath,
+          'path_version': file.pathVersion,
           'needs_naming': false,
           'v2_retired': file.retired,
           'v2_ready': file.readyForUse && !file.retired,
@@ -5807,6 +5810,53 @@ class VaultAIClient {
     );
     checkAccess();
     return renamed;
+  }
+
+  Future<List<FileV2Manifest>> updateAvailableV2FilePaths({
+    required String authToken,
+    required List<FileV2PathChange> changes,
+    required String zkProofToken,
+    bool Function()? responseIsCurrent,
+  }) async {
+    final mvk = zk_mvk_store.ZkActiveMvk.current();
+    if (mvk == null) throw StateError('Vault encryption key is unavailable');
+    void checkAccess() {
+      if (!identical(mvk, zk_mvk_store.ZkActiveMvk.current()) ||
+          responseIsCurrent?.call() == false) {
+        throw StateError('File path access changed. Select it again.');
+      }
+    }
+    checkAccess();
+    final reader = _fileV2Reader(authToken: authToken);
+    final updater = FileV2PathUpdater(
+      mvk: mvk,
+      get: (path) async {
+        checkAccess();
+        final value = await reader.get(path);
+        checkAccess();
+        return value;
+      },
+      post: (path, body) async {
+        checkAccess();
+        final response = await _sessionHttpWithGuard(checkAccess).post(
+          Uri.parse('$baseUrl$path'),
+          headers: _defaultHeaders(authToken: authToken, json: true),
+          body: jsonEncode(body),
+        );
+        checkAccess();
+        if (response.statusCode != 200) {
+          _throwIfAuthExpired(response.statusCode, response.body);
+          _throwIfDeviceNotTrusted(response.statusCode, response.body);
+          throw FileV2ReadException(response.statusCode);
+        }
+        final decoded = jsonDecode(response.body);
+        if (decoded is! Map<String, dynamic>) {
+          throw const FormatException('Invalid private path response');
+        }
+        return decoded;
+      },
+    );
+    return updater.update(changes: changes, zkProofToken: zkProofToken);
   }
 
   Future<Map<String, dynamic>> deleteRetiredV2File({
