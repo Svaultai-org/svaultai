@@ -70,6 +70,11 @@ void main() {
     expect(wife?.kind, VaultLocalContentKind.login);
     expect(wife?.action, VaultLocalContentAction.delete);
     expect(wife?.query, 'wife');
+
+    final list = parseVaultLocalContentCommand('List my saved logins');
+    expect(list?.kind, VaultLocalContentKind.login);
+    expect(list?.action, VaultLocalContentAction.retrieve);
+    expect(list?.query, isEmpty);
   });
 
   test('parses an explicit personal fact as an encrypted memory save', () {
@@ -128,6 +133,14 @@ void main() {
       'Delete my mom birthday memory',
     );
     expect(birthday?.query, 'mom birthday');
+
+    for (final spelling in const ['favourite colour', 'favorite color']) {
+      final fact = parseVaultLocalContentCommand(
+        'What is my $spelling according to my memories?',
+      );
+      expect(fact?.kind, VaultLocalContentKind.memory);
+      expect(fact?.query, spelling, reason: spelling);
+    }
   });
 
   test('date questions recall a strong local memory without a special prompt',

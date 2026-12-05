@@ -72,7 +72,7 @@ final RegExp _deleteVerb = RegExp(
 );
 
 final RegExp _retrieveOpening = RegExp(
-  r"^\s*(?:please\s+)?(?:show(?:\s+me)?|find|view|open|retrieve|get|"
+  r"^\s*(?:please\s+)?(?:show(?:\s+me)?|find|list|view|open|retrieve|get|"
   r"tell\s+me|remind\s+me|do\s+you\s+remember|"
   r"what(?:\s+(?:date|day|time))?(?:\s+is|'s)|"
   r"when(?:\s+is|'s)|where(?:\s+is|'s)|who(?:\s+is|'s))\b",
@@ -461,9 +461,16 @@ String normalizeVaultLocalContentText(String value) {
 
 String _extractQuery(String text, RegExp noun) {
   var value = text.trim();
+  value = value.replaceAll(
+    RegExp(
+      r'\baccording\s+to\s+(?:(?:my|the)\s+)?(?:memories|memory|notes?|facts?)\b',
+      caseSensitive: false,
+    ),
+    ' ',
+  );
   value = value.replaceFirst(
     RegExp(
-      r"^\s*(?:please\s+)?(?:delete|remove|erase|forget|show(?:\s+me)?|"
+      r"^\s*(?:please\s+)?(?:delete|remove|erase|forget|show(?:\s+me)?|list|"
       r"find|view|open|retrieve|get|tell\s+me|remind\s+me|"
       r"do\s+you\s+remember|what(?:\s+(?:date|day|time))?(?:\s+is|'s)|"
       r"when(?:\s+is|'s)|"

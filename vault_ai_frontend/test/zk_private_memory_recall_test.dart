@@ -118,25 +118,27 @@ void main() {
   );
 
   test('US and UK spelling variants resolve the same private memory', () async {
-    final reply = await tryZkPrivateMemoryRecall(
-      prompt: 'What is my favorite color?',
-      readMemories: () async => <String, dynamic>{
-        'engine': 'ciphertext',
-        'items': <Map<String, dynamic>>[
-          {
-            'id': 'colour-memory',
-            'title': 'Favourite colour',
-            'memory_key': 'Favourite colour',
-            'value': 'blue',
-          },
-        ],
-        'unavailable_count': 0,
-        'complete_inventory': true,
-      },
-      accessIsCurrent: () => true,
-    );
-    expect(reply, contains('blue'));
-    expect(reply, contains('Favourite colour'));
+    for (final spelling in const ['favourite colour', 'favorite color']) {
+      final reply = await tryZkPrivateMemoryRecall(
+        prompt: 'What is my $spelling according to my memories?',
+        readMemories: () async => <String, dynamic>{
+          'engine': 'ciphertext',
+          'items': <Map<String, dynamic>>[
+            {
+              'id': 'colour-memory',
+              'title': 'QA-TEST-MEMORY-01',
+              'memory_key': 'QA-TEST-MEMORY-01',
+              'value': 'my favourite colour is now blue',
+            },
+          ],
+          'unavailable_count': 0,
+          'complete_inventory': true,
+        },
+        accessIsCurrent: () => true,
+      );
+      expect(reply, contains('blue'), reason: spelling);
+      expect(reply, contains('QA-TEST-MEMORY-01'), reason: spelling);
+    }
   });
 
   test(

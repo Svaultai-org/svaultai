@@ -10185,7 +10185,7 @@ MemoryProposalStripResult extractAndStripMemoryProposal({
 
 bool isClientSecureItemDeleteConfirmationPhrase(String message) {
   return RegExp(
-    r'^\s*(?:yes|confirm(?:\s+delete)?|delete\s+(?:it|that|now)|go\s+ahead(?:\s+and\s+delete\s+it)?|proceed|do\s+it)\s*[.!?]*\s*$',
+    r'^\s*(?:yes(?:,?\s+delete(?:\s+.+)?)?|confirm(?:\s+delete)?|delete\s+(?:it|that|now)|go\s+ahead(?:\s+and\s+delete\s+it)?|proceed|do\s+it)\s*[.!?]*\s*$',
     caseSensitive: false,
   ).hasMatch(message);
 }
@@ -22473,6 +22473,22 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
               .map((row) => Map<String, dynamic>.from(row))
               .where((row) => '${row['item_type'] ?? 'login'}' == 'login')
               .toList();
+          if (command.action == VaultLocalContentAction.retrieve &&
+              command.query.trim().isEmpty) {
+            final titles = rows
+                .map((row) => '${row['service'] ?? ''}'.trim())
+                .where((title) => title.isNotEmpty)
+                .toSet()
+                .toList()
+              ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+            _appendLocalVaultReply(
+              text,
+              titles.isEmpty
+                  ? 'You do not have any saved logins.'
+                  : 'Saved logins:\n${titles.map((title) => '- $title').join('\n')}',
+            );
+            return true;
+          }
           final matchIndex = resolveVaultLocalContentLabelIndex(
             query: command.query,
             labels: rows
@@ -23880,6 +23896,22 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
     }
 
     final zkChatMvk = zk_mvk_store.ZkActiveMvk.current();
+    // A selected saved-item confirmation and explicit saved-login commands
+    // are deterministic local vault actions. Resolve them before the general
+    // chat bridge can classify short replies such as "yes" or list requests.
+    if (attachments.isEmpty &&
+        _pendingClientSecureItemDeleteService != null &&
+        await _tryResolveClientSecureItemDelete(text)) {
+      return;
+    }
+    final localCommand = attachments.isEmpty
+        ? parseVaultLocalContentCommand(text) : null;
+    if (attachments.isEmpty &&
+        (_pendingLocalDelete?.kind == VaultLocalContentKind.login ||
+            localCommand?.kind == VaultLocalContentKind.login) &&
+        await _tryLocalVaultContentCommand(text)) {
+      return;
+    }
     final bridgeRoute = zk_general_bridge.resolveZkGeneralBridgeRoute(
       enabled: kEnableZkGeneralChatBridge || kEnableZkGeneralOnlyChatBridge,
       hasZkHandle: app.vaultHandle?.isNotEmpty == true,
@@ -23927,22 +23959,6 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
       return;
     }
     if (zkRoute == zk_chat_flow.ZkChatEntryRoute.privateChat) {
-      // Explicit saved-login actions use the local MVK-only item flow. They
-      // must run before private chat dispatch, including a pending Delete
-      // confirmation from the Logins page or a local login card.
-      if (attachments.isEmpty &&
-          _pendingClientSecureItemDeleteService != null &&
-          await _tryResolveClientSecureItemDelete(text)) {
-        return;
-      }
-      final localCommand = attachments.isEmpty
-          ? parseVaultLocalContentCommand(text) : null;
-      if (attachments.isEmpty &&
-          (_pendingLocalDelete?.kind == VaultLocalContentKind.login ||
-              localCommand?.kind == VaultLocalContentKind.login) &&
-          await _tryLocalVaultContentCommand(text)) {
-        return;
-      }
       await _sendZkPrivateChat(
         app: app, token: authToken, vaultId: activeVaultId!,
         mvk: zkChatMvk!, text: text,

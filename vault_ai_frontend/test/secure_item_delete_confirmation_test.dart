@@ -17,6 +17,12 @@ void main() {
     test('accepts an explicit confirmation', () {
       expect(isClientSecureItemDeleteConfirmationPhrase('yes'), isTrue);
       expect(
+        isClientSecureItemDeleteConfirmationPhrase(
+          'Yes, delete QA-TEST-LOGIN-02',
+        ),
+        isTrue,
+      );
+      expect(
         isClientSecureItemDeleteConfirmationPhrase('confirm delete'),
         isTrue,
       );
@@ -31,6 +37,21 @@ void main() {
       );
       expect(isClientSecureItemDeleteCancellationPhrase('yes'), isFalse);
     });
+  });
+
+  test('pending saved-item confirmation runs before the chat bridge', () {
+    final src = _readMain();
+    final send = src.indexOf('Future<void> _sendOnce()');
+    final pending = src.indexOf(
+      '_pendingClientSecureItemDeleteService != null &&',
+      send,
+    );
+    final bridge = src.indexOf(
+      'final bridgeRoute = zk_general_bridge.resolveZkGeneralBridgeRoute(',
+      send,
+    );
+    expect(pending, greaterThan(-1));
+    expect(bridge, greaterThan(pending));
   });
 
   group('Logins page Delete wiring', () {
