@@ -110,6 +110,7 @@ import 'services/vault_chat_stream_parser.dart' as vcs_parser;
 import 'ui/chat/duplicate_dialog.dart';
 import 'ui/chat/storage_limit_dialog.dart';
 import 'services/folder_picker.dart';
+import 'services/qa_file_fixtures.dart';
 import 'ui/folder_browser/folder_browser.dart';
 import 'device_id.dart';
 import 'device_pending_page.dart';
@@ -17860,6 +17861,20 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
     }
   }
 
+  void _queueQaFileFixtures() {
+    if (!kEnableQaFileHook) return;
+    final app = context.read<AppState>();
+    final mvk = zk_mvk_store.ZkActiveMvk.current();
+    if (!app.authed || !app.unlocked || app.sessionToken == null ||
+        app.vaultId == null || mvk == null ||
+        zk_mvk_store.ZkActiveMvk.currentVaultId() != app.vaultId) {
+      _showSnack('Unlock this QA vault before loading fixtures.');
+      return;
+    }
+    _ingestPickedFolderFiles(buildQaFileFixtures());
+    setState(() => selectedSection = _DashboardSection.chat);
+  }
+
   void _ingestPickedFiles(List<PlatformFile> files, {required String kind}) {
     final accepted = <_Attachment>[];
     final skippedReasons = <String>[];
@@ -25086,13 +25101,31 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
                           ],
                         ),
                       ),
-                      OutlinedButton.icon(
-                        key: const Key('files_refresh_button'),
-                        onPressed: _loadVaultFiles,
-                        icon: const Icon(Icons.refresh),
-                        label: Text(
-                          AppLocalizations.of(context).commonRefresh,
-                        ),
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          OutlinedButton.icon(
+                            key: const Key('files_refresh_button'),
+                            onPressed: _loadVaultFiles,
+                            icon: const Icon(Icons.refresh),
+                            label: Text(
+                              AppLocalizations.of(context).commonRefresh,
+                            ),
+                          ),
+                          if (kEnableQaFileHook) ...[
+                            const SizedBox(height: 8),
+                            Semantics(
+                              identifier: 'qa_file_hook_queue_fixtures',
+                              button: true,
+                              child: OutlinedButton.icon(
+                                key: const Key('qa_file_hook_queue_fixtures'),
+                                onPressed: _queueQaFileFixtures,
+                                icon: const Icon(Icons.science_outlined),
+                                label: const Text('Queue QA fixtures'),
+                              ),
+                            ),
+                          ],
+                        ],
                       ),
                     ],
                   ),
