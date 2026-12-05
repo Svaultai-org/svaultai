@@ -117,6 +117,28 @@ void main() {
     },
   );
 
+  test('US and UK spelling variants resolve the same private memory', () async {
+    final reply = await tryZkPrivateMemoryRecall(
+      prompt: 'What is my favorite color?',
+      readMemories: () async => <String, dynamic>{
+        'engine': 'ciphertext',
+        'items': <Map<String, dynamic>>[
+          {
+            'id': 'colour-memory',
+            'title': 'Favourite colour',
+            'memory_key': 'Favourite colour',
+            'value': 'blue',
+          },
+        ],
+        'unavailable_count': 0,
+        'complete_inventory': true,
+      },
+      accessIsCurrent: () => true,
+    );
+    expect(reply, contains('blue'));
+    expect(reply, contains('Favourite colour'));
+  });
+
   test(
     'explicit missing memory is qualified because legacy rows may be hidden',
     () async {

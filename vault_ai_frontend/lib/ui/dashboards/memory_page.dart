@@ -487,6 +487,7 @@ class MemoryPage extends StatefulWidget {
       deletePreparedLegacyMemory;
   final Future<void> Function(Map<String, dynamic> current)?
       promotePreparedLegacyMemory;
+  final VoidCallback? onChanged;
 
   const MemoryPage({
     super.key,
@@ -501,6 +502,7 @@ class MemoryPage extends StatefulWidget {
     this.editPreparedLegacyMemory,
     this.deletePreparedLegacyMemory,
     this.promotePreparedLegacyMemory,
+    this.onChanged,
   });
 
   @override
@@ -823,7 +825,7 @@ class _MemoryPageState extends State<MemoryPage> {
       }
       if (!mounted) return;
       _showSnack(row == null ? 'Memory saved' : 'Memory updated');
-      await _load();
+      await _notifyChangedOrReload();
     } catch (e) {
       if (!mounted) return;
       _showSnack(e is MemoryTitleConflictException
@@ -880,7 +882,7 @@ class _MemoryPageState extends State<MemoryPage> {
       }
       if (!mounted) return;
       _showSnack('Memory deleted');
-      await _load();
+      await _notifyChangedOrReload();
     } catch (e) {
       if (!mounted) return;
       _showSnack('Could not delete memory');
@@ -918,11 +920,20 @@ class _MemoryPageState extends State<MemoryPage> {
       await promote(row);
       if (!mounted) return;
       _showSnack('Memory upgraded');
-      await _load();
+      await _notifyChangedOrReload();
     } catch (_) {
       if (!mounted) return;
       _showSnack('Could not upgrade memory. Refresh and try again.');
     }
+  }
+
+  Future<void> _notifyChangedOrReload() async {
+    final changed = widget.onChanged;
+    if (changed != null) {
+      changed();
+      return;
+    }
+    await _load();
   }
 
   Future<void> _copyMemoryValue(Map<String, dynamic> row) async {

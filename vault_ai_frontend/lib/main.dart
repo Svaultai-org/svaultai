@@ -26262,6 +26262,9 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
                 current: current,
               )
           : null,
+      onChanged: () {
+        if (mounted) setState(() => _memoryRefreshGeneration++);
+      },
       onOpenMemory: (row, prompt) {
         if (!mounted ||
             app.sessionToken != token ||

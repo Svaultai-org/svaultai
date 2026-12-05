@@ -185,6 +185,18 @@ void main() {
     for (final path in [
       '/auth/zk-register-init',
       '/auth/zk-register-finalize',
+    ]) {
+      test('$path uses the production same-origin proxy', () {
+        expect(zkLoginRequestUri(
+          backendBaseUrl: 'https://api.svaultai.com',
+          path: path,
+          isWeb: true,
+          pageUri: Uri.parse('https://app.svaultai.com'),
+        ).toString(), 'https://app.svaultai.com/api$path');
+      });
+    }
+
+    for (final path in [
       '/auth/zk-repair-init',
       '/auth/zk-adopt',
       '/auth/login',

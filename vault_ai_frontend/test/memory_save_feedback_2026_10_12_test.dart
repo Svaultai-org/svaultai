@@ -39,7 +39,7 @@ class _MemoryClient extends VaultAIClient {
 }
 
 Future<void> _open(WidgetTester tester, _MemoryClient client,
-    {Size size = const Size(900, 800)}) async {
+    {Size size = const Size(900, 800), VoidCallback? onChanged}) async {
   await tester.binding.setSurfaceSize(size);
   addTearDown(() => tester.binding.setSurfaceSize(null));
   await tester.pumpWidget(MaterialApp(
@@ -52,6 +52,7 @@ Future<void> _open(WidgetTester tester, _MemoryClient client,
       authToken: 'synthetic-only',
       vaultName: 'Synthetic only',
       isMobile: size.width < 600,
+      onChanged: onChanged,
     )),
   ));
   await tester.pumpAndSettle();
@@ -94,6 +95,19 @@ void main() {
     expect(find.text('Could not save memory').hitTestable(), findsOneWidget);
     expect(find.text('Memory saved'), findsNothing);
     expect(find.textContaining('synthetic-secret'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('successful mutation notifies the parent inventory owner',
+      (tester) async {
+    final client = _MemoryClient();
+    var changed = 0;
+    await _open(tester, client, onChanged: () => changed++);
+    await _fill(tester, 'QA parent refresh memory');
+    await tester.tap(find.byKey(const Key('memory_dialog_save')));
+    await tester.pumpAndSettle();
+    expect(client.saves, 1);
+    expect(changed, 1);
     expect(tester.takeException(), isNull);
   });
 

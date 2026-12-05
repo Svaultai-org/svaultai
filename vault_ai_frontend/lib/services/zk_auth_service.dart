@@ -291,23 +291,27 @@ final Pbkdf2 _pinKdf = Pbkdf2(
   bits: 256,
 );
 
-/// Only the production web login exchange uses its existing same-origin
-/// proxy. Native, custom deployments, and every other auth path keep their
-/// configured backend URL.
+/// Production web registration and login use the app's same-origin proxy.
+/// Native and custom deployments retain their configured backend URL.
 Uri zkLoginRequestUri({
   required String backendBaseUrl,
   required String path,
   required bool isWeb,
   required Uri pageUri,
 }) {
-  const loginPaths = {'/auth/zk-login-init', '/auth/zk-login-finalize'};
+  const authPaths = {
+    '/auth/zk-register-init',
+    '/auth/zk-register-finalize',
+    '/auth/zk-login-init',
+    '/auth/zk-login-finalize',
+  };
   if (isWeb &&
       pageUri.scheme == 'https' &&
       pageUri.host == 'app.svaultai.com' &&
       pageUri.port == 443 &&
       pageUri.userInfo.isEmpty &&
       backendBaseUrl == 'https://api.svaultai.com' &&
-      loginPaths.contains(path)) {
+      authPaths.contains(path)) {
     return Uri.parse('https://app.svaultai.com/api$path');
   }
   return Uri.parse('$backendBaseUrl$path');

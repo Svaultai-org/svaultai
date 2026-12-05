@@ -450,6 +450,8 @@ int? resolveVaultLocalContentLabelIndex({
 String normalizeVaultLocalContentText(String value) {
   return value
       .toLowerCase()
+      .replaceAll(RegExp(r'\bfavourite\b'), 'favorite')
+      .replaceAll(RegExp(r'\bcolour\b'), 'color')
       .replaceAll(RegExp("[\"'`]+"), ' ')
       .replaceAll(RegExp(r'[_\-]+'), ' ')
       .replaceAll(RegExp(r'[^a-z0-9]+'), ' ')
