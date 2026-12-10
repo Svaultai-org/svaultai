@@ -23503,7 +23503,12 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
     if (!currentAccess()) return;
     if (attachments.isNotEmpty) {
       _zkPrivateUploadFollowup.clear();
-      if (safeBridgeOnly) {
+      // Private-only builds can save attachments locally encrypted without
+      // enabling the bridge to send attachment contents for analysis.
+      if (safeBridgeOnly &&
+          !(kPrivateOnlyUnlockEnabled &&
+              kEnableFileV2UiRead &&
+              kEnableNewFileV2Upload)) {
         _appendLocalVaultReply(text,
             'Private attachment analysis is unavailable in this version.');
         return;
