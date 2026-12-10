@@ -17832,7 +17832,10 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
     _ingestPickedFolderFiles(result);
   }
 
-  void _ingestPickedFolderFiles(FolderPickResult result) {
+  void _ingestPickedFolderFiles(
+    FolderPickResult result, {
+    bool preservePaths = true,
+  }) {
     final accepted = <_Attachment>[];
     final skippedReasons = <String>[...result.skipped];
 
@@ -17850,7 +17853,7 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
         readBytes: f.readBytes,
         size: f.size,
         mimeType: f.mimeType ?? _guessMimeTypeFromName(f.name),
-        relativePath: f.relativePath,
+        relativePath: preservePaths ? f.relativePath : null,
       ));
     }
 
@@ -17883,7 +17886,7 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
       _showSnack('Unlock this QA vault before loading fixtures.');
       return;
     }
-    _ingestPickedFolderFiles(buildQaFileFixtures());
+    _ingestPickedFolderFiles(buildQaFileFixtures(), preservePaths: false);
     setState(() => selectedSection = _DashboardSection.chat);
   }
 
