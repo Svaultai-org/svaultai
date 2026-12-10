@@ -25144,7 +25144,22 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
     );
   }
 
+  Widget _buildQaFileFixtureButton() {
+    return Semantics(
+      identifier: 'qa_file_hook_queue_fixtures',
+      button: true,
+      child: OutlinedButton.icon(
+        key: const Key('qa_file_hook_queue_fixtures'),
+        onPressed: _queueQaFileFixtures,
+        icon: const Icon(Icons.science_outlined),
+        label: const Text('Queue QA fixtures'),
+      ),
+    );
+  }
+
   Widget _buildFilesSection(bool isMobile) {
+    final showQaFixtures = kEnableQaFileHook &&
+        context.read<AppState>().unlocked;
     if (_fileListRefreshRequired) {
       return Center(
         child: ConstrainedBox(
@@ -25224,6 +25239,10 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
                       AppLocalizations.of(context).commonRefresh,
                     ),
                   ),
+                  if (showQaFixtures) ...[
+                    const SizedBox(height: 8),
+                    _buildQaFileFixtureButton(),
+                  ],
                 ],
               ),
             ),
@@ -25287,18 +25306,9 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
                               AppLocalizations.of(context).commonRefresh,
                             ),
                           ),
-                          if (kEnableQaFileHook) ...[
+                          if (showQaFixtures) ...[
                             const SizedBox(height: 8),
-                            Semantics(
-                              identifier: 'qa_file_hook_queue_fixtures',
-                              button: true,
-                              child: OutlinedButton.icon(
-                                key: const Key('qa_file_hook_queue_fixtures'),
-                                onPressed: _queueQaFileFixtures,
-                                icon: const Icon(Icons.science_outlined),
-                                label: const Text('Queue QA fixtures'),
-                              ),
-                            ),
+                            _buildQaFileFixtureButton(),
                           ],
                         ],
                       ),
