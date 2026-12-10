@@ -20817,6 +20817,10 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
 
       if (_isTextPreviewable(mime, msg.fileName!)) {
         final text = utf8.decode(bytes, allowMalformed: true);
+        final savedName = msg.payload?['saved_name'];
+        final displayName = savedName is String && savedName.trim().isNotEmpty
+            ? savedName
+            : msg.fileName!;
         if (!mounted) return;
         await showDialog(
           context: context,
@@ -20829,7 +20833,7 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
               insetPadding:
                   const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
               title: Text(
-                msg.fileName!,
+                displayName,
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
               ),
@@ -24091,7 +24095,7 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
     }
 
     final zkChatMvk = zk_mvk_store.ZkActiveMvk.current();
-    // A selected saved-item confirmation and explicit saved-login commands
+    // A pending local deletion and explicit saved-login commands
     // are deterministic local vault actions. Resolve them before the general
     // chat bridge can classify short replies such as "yes" or list requests.
     if (attachments.isEmpty &&
@@ -24102,7 +24106,7 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
     final localCommand = attachments.isEmpty
         ? parseVaultLocalContentCommand(text) : null;
     if (attachments.isEmpty &&
-        (_pendingLocalDelete?.kind == VaultLocalContentKind.login ||
+        (_pendingLocalDelete != null ||
             localCommand?.kind == VaultLocalContentKind.login) &&
         await _tryLocalVaultContentCommand(text)) {
       return;
