@@ -217,13 +217,13 @@ def publish_new_file(
                 "limit_bytes": limit,
             })
 
-        # NULL filename/content type are intentional: the only human-readable
-        # metadata is inside the MVK-encrypted manifest already staged.
+        # Override the legacy asset_type default. Only the MVK-encrypted
+        # manifest should carry descriptive metadata for this marker.
         cur.execute(
             "INSERT INTO uploaded_files "
             "(id,vault_id,file_name,content_type,file_size,encrypted_file_data,"
-            "storage_mode,upload_status) "
-            "VALUES (%s,%s,NULL,NULL,%s,NULL,'inline','complete')",
+            "storage_mode,upload_status,asset_type) "
+            "VALUES (%s,%s,NULL,NULL,%s,NULL,'inline','complete',NULL)",
             (file_id, vault_id, total),
         )
         cur.execute(

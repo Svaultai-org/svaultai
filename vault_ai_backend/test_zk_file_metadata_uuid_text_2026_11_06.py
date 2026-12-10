@@ -448,6 +448,25 @@ def test_signed_mixed_v2_file_offer_requires_consistent_ready_marker(monkeypatch
             conn, vault_id, allow_ready_v2=True,
         )
 
+        # Already-published native V2 rows may have inherited the legacy
+        # constant default. Descriptive plaintext must still fail the fence.
+        with conn.cursor() as cur:
+            cur.execute("UPDATE uploaded_files SET asset_type='file' "
+                        "WHERE id='v2-file'")
+        assert auth_zk_routes._pin_free_legacy_file_list_ready(
+            conn, vault_id, allow_ready_v2=True,
+        )
+        assert auth_zk_routes._pin_free_legacy_file_download_ready(
+            conn, vault_id, allow_ready_v2=True,
+        )
+        with conn.cursor() as cur:
+            cur.execute("UPDATE uploaded_files SET asset_type='document' "
+                        "WHERE id='v2-file'")
+        assert not auth_zk_routes._pin_free_ready_v2_files_consistent(
+            conn, vault_id,
+        )
+        conn.rollback()
+
         with conn.cursor() as cur:
             cur.execute("UPDATE file_v2_records SET total_bytes=15")
         assert not auth_zk_routes._pin_free_legacy_file_list_ready(

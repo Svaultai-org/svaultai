@@ -1291,7 +1291,12 @@ def _pin_free_ready_v2_files_consistent(conn, vault_id: str) -> bool:
                           OR u.content_type IS NOT NULL
                           OR u.detected_type IS NOT NULL
                           OR u.detected_service IS NOT NULL
-                          OR u.asset_type IS NOT NULL
+                          OR (u.asset_type IS NOT NULL
+                              AND NOT (
+                                  r.lifecycle_state = 'client_v2_ready'
+                                  AND r.migrating_legacy IS FALSE
+                                  AND u.asset_type = 'file'
+                              ))
                           OR u.relative_path IS NOT NULL
                           OR r.crypto_version <> 'client_mvk_v2'
                           OR LENGTH(r.file_id) > 128
