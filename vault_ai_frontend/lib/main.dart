@@ -5889,7 +5889,8 @@ Future<Map<String, dynamic>> _zkHttpPost(
     headers['Authorization'] = 'Bearer $bearerToken';
   }
   final requestBody = Map<String, dynamic>.from(body);
-  if (path == '/auth/zk-login-finalize' &&
+  if ((path == '/auth/zk-login-finalize' ||
+          path == '/auth/zk-register-finalize') &&
       deviceId != null &&
       deviceId.isNotEmpty) {
     requestBody.putIfAbsent('device_id', () => deviceId);
@@ -22620,7 +22621,12 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
         _appendLocalVaultReply(text, 'Okay. I kept "${pending.label}".');
         return true;
       }
-      if (!isVaultLocalDeleteConfirmation(text)) {
+      if (!isVaultLocalDeleteConfirmation(
+        text,
+        expectedLogin: pending.kind == VaultLocalContentKind.login
+            ? pending.label
+            : null,
+      )) {
         _appendLocalVaultReply(
           text,
           'Please reply yes to permanently delete "${pending.label}", '
@@ -26482,9 +26488,8 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
     final memoryMvk = zk_mvk_store.ZkActiveMvk.current();
     final memoryGeneration = st.SessionTermination.instance.generation;
     return MemoryPage(
-      key: ValueKey(
-        'memory-page-$vaultName-$_memoryRefreshGeneration',
-      ),
+      key: ValueKey('memory-page-$vaultName'),
+      refreshGeneration: _memoryRefreshGeneration,
       client: VaultAIClient(baseUrl: backendBaseUrl),
       authToken: token,
       vaultName: vaultName,
@@ -26520,9 +26525,6 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
                 current: current,
               )
           : null,
-      onChanged: () {
-        if (mounted) setState(() => _memoryRefreshGeneration++);
-      },
       onOpenMemory: (row, prompt) {
         if (!mounted ||
             app.sessionToken != token ||

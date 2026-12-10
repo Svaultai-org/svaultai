@@ -3,6 +3,18 @@ import 'package:vault_ai_frontend/l10n/app_localizations_en.dart';
 import 'package:vault_ai_frontend/services/vault_local_content_command.dart';
 
 void main() {
+  test('named delete confirmation must match the pending login', () {
+    const title = 'QA-TEST-LOGIN-02';
+    expect(isVaultLocalDeleteConfirmation('Yes, delete $title',
+        expectedLogin: title), isTrue);
+    expect(isVaultLocalDeleteConfirmation('Yes, delete "$title".',
+        expectedLogin: title), isTrue);
+    expect(isVaultLocalDeleteConfirmation('Yes, delete QA-TEST-LOGIN-01',
+        expectedLogin: title), isFalse);
+    expect(isVaultLocalDeleteConfirmation('Yes, delete $title and another',
+        expectedLogin: title), isFalse);
+  });
+
   test('actual memory-card question preserves and resolves its exact title',
       () {
     const title = 'QA-TEST Memory One';

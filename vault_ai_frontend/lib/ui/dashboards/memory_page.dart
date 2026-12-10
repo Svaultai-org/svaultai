@@ -476,6 +476,7 @@ class MemoryPage extends StatefulWidget {
   final String authToken;
   final String vaultName;
   final bool isMobile;
+  final int refreshGeneration;
   final void Function(String prompt)? onAskVaultAI;
   final void Function(Map<String, dynamic> row, String prompt)? onOpenMemory;
   final Future<void> Function()? prepareOlderMemories;
@@ -495,6 +496,7 @@ class MemoryPage extends StatefulWidget {
     required this.authToken,
     required this.vaultName,
     required this.isMobile,
+    this.refreshGeneration = 0,
     this.onAskVaultAI,
     this.onOpenMemory,
     this.prepareOlderMemories,
@@ -513,6 +515,7 @@ class _MemoryPageState extends State<MemoryPage> {
   List<Map<String, dynamic>>? _items;
   Map<String, dynamic> _counts = const {};
   bool _loading = true;
+  int _loadGeneration = 0;
   String? _error;
   String? _typeFilter;
   int _unavailableMemoryCount = 0;
@@ -540,13 +543,19 @@ class _MemoryPageState extends State<MemoryPage> {
     super.didUpdateWidget(old);
     if (old.vaultName != widget.vaultName ||
         old.authToken != widget.authToken) {
+      _items = null;
+      _counts = const {};
+      _unavailableMemoryCount = 0;
       _revealedMemoryIds.clear();
+      _load();
+    } else if (old.refreshGeneration != widget.refreshGeneration) {
       _load();
     }
   }
 
   Future<void> _load() async {
     if (!mounted) return;
+    final generation = ++_loadGeneration;
     setState(() {
       _loading = true;
       _error = null;
@@ -557,7 +566,7 @@ class _MemoryPageState extends State<MemoryPage> {
         authToken: widget.authToken,
         limit: 0,
       );
-      if (!mounted) return;
+      if (!mounted || generation != _loadGeneration) return;
       final raw = (res['items'] as List?) ?? const [];
       final counts = (res['counts'] is Map)
           ? (res['counts'] as Map).cast<String, dynamic>()
@@ -571,7 +580,7 @@ class _MemoryPageState extends State<MemoryPage> {
         _loading = false;
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || generation != _loadGeneration) return;
       setState(() {
         _error = '$e';
         _loading = false;
@@ -928,12 +937,8 @@ class _MemoryPageState extends State<MemoryPage> {
   }
 
   Future<void> _notifyChangedOrReload() async {
-    final changed = widget.onChanged;
-    if (changed != null) {
-      changed();
-      return;
-    }
     await _load();
+    if (mounted) widget.onChanged?.call();
   }
 
   Future<void> _copyMemoryValue(Map<String, dynamic> row) async {

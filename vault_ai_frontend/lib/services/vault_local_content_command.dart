@@ -353,9 +353,17 @@ VaultLocalContentCommand? parseVaultLocalContentCommand(String message) {
   );
 }
 
-bool isVaultLocalDeleteConfirmation(String message) {
-  return RegExp(
+bool isVaultLocalDeleteConfirmation(String message, {String? expectedLogin}) {
+  if (RegExp(
     r'^\s*(?:yes|confirm|delete|do\s+it|yes,?\s+delete(?:\s+it)?)\s*[.!]?\s*$',
+    caseSensitive: false,
+  ).hasMatch(message)) {
+    return true;
+  }
+  if (expectedLogin == null || expectedLogin.trim().isEmpty) return false;
+  final title = RegExp.escape(expectedLogin.trim());
+  return RegExp(
+    '^\\s*yes,?\\s+delete\\s+(?:$title|"$title"|“$title”)\\s*[.!]?\\s*\$',
     caseSensitive: false,
   ).hasMatch(message);
 }
