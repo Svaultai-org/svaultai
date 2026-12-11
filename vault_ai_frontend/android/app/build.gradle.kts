@@ -16,7 +16,12 @@ plugins {
 // If key.properties is missing or incomplete, release builds fail
 // closed. Debug builds still use the normal debug signing config.
 // ---------------------------------------------------------------
-val keystorePropertiesFile = rootProject.file("key.properties")
+val externalKeystoreProperties = System.getenv("VAULTAI_ANDROID_KEY_PROPERTIES")
+val keystorePropertiesFile = if (externalKeystoreProperties.isNullOrBlank()) {
+    rootProject.file("key.properties")
+} else {
+    file(externalKeystoreProperties)
+}
 val keystoreProperties = Properties()
 if (keystorePropertiesFile.exists()) {
     keystoreProperties.load(FileInputStream(keystorePropertiesFile))
