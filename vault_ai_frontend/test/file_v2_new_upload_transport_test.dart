@@ -71,6 +71,7 @@ void main() {
       lazyThresholdBytes: 1,
     );
     final writes = <http.Request>[];
+    final reads = <http.Request>[];
     final chunks = <int, String>{};
     var manifestStored = false;
     var published = false;
@@ -85,7 +86,11 @@ void main() {
       expect(request.body, isNot(contains('synthetic-private-bytes')));
       expect(request.body, isNot(contains('Private/Photos')));
       expect(request.body, isNot(contains('"pin"')));
-      if (request.method != 'GET') writes.add(request);
+      if (request.method != 'GET') {
+        writes.add(request);
+      } else {
+        reads.add(request);
+      }
       final path = request.url.path;
       if (path == '/vault/file-v2/${prepared.fileId}/manifest' &&
           request.method == 'GET') {
@@ -195,6 +200,7 @@ void main() {
           prepared: prepared,
           originalBytes: plain,
           mvk: mvk,
+          resumeExisting: false,
         ),
         throwsStateError);
     final retried = await client.uploadNewV2File(
@@ -202,12 +208,29 @@ void main() {
       prepared: prepared,
       originalBytes: plain,
       mvk: mvk,
+      resumeExisting: true,
     );
     expect(retried['status'], 'already_published');
     expect(writes.where((r) => r.url.path == '/vault/file-v2/manifest'),
         hasLength(1));
     expect(writes.where((r) => r.url.path == '/vault/file-v2/chunk'),
         hasLength(prepared.chunkCount));
+    expect(
+      reads.where((r) =>
+          r.url.path == '/vault/file-v2/${prepared.fileId}/manifest'),
+      hasLength(4),
+      reason: 'The first attempt skips only the redundant preflight; '
+          'readback, retry, and final published-state checks remain.',
+    );
+    for (var index = 0; index < prepared.chunkCount; index++) {
+      expect(
+        reads.where((r) => r.url.path ==
+            '/vault/file-v2/${prepared.fileId}/chunk/$index'),
+        hasLength(3),
+        reason: 'The first attempt skips the redundant chunk preflight; '
+            'readback plus retry checks remain.',
+      );
+    }
     expect(publishCalls, 2);
     final listed = await client.listZkVaultFilesWithRetiredV2(
       authToken: 'synthetic-session',

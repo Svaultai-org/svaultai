@@ -138,6 +138,16 @@ void main() {
     );
   });
 
+  test('one MiB upload uses two body-limit-safe chunks', () async {
+    final prepared = await writer.prepare(
+      fileId: FileV2Writer.newFileId(),
+      fileName: 'one-mib.bin',
+      bytes: Uint8List(1024 * 1024),
+    );
+    expect(prepared.chunkSize, 512 * 1024);
+    expect(prepared.chunkCount, 2);
+  });
+
   test('a file above the old 64 MiB cap uses bounded 1 MiB chunks',
       () async {
     final bytes = Uint8List(65 * 1024 * 1024);

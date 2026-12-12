@@ -17066,6 +17066,9 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
           mvk: ctx.v2Mvk!,
           responseIsCurrent: accessIsCurrent,
           onProgress: reportProgress,
+          // A fresh random file ID cannot already exist. Retries inspect the
+          // staged data so a lost response resumes without duplicating bytes.
+          resumeExisting: job.attempts > 1,
         );
       } on StorageLimitExceededException catch (e) {
         throw StorageLimitDuringUploadException(

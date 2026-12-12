@@ -5410,6 +5410,7 @@ class VaultAIClient {
     required SecretKey mvk,
     bool Function()? responseIsCurrent,
     void Function(double progress)? onProgress,
+    bool resumeExisting = true,
   }) async {
     if (originalBytes.length != prepared.totalBytes ||
         !identical(mvk, zk_mvk_store.ZkActiveMvk.current())) {
@@ -5475,8 +5476,10 @@ class VaultAIClient {
 
     final encodedId = Uri.encodeComponent(prepared.fileId);
     final manifestPath = '/vault/file-v2/$encodedId/manifest';
-    final existingManifest = await getOptional(manifestPath);
-    if (existingManifest == null) {
+    final existingManifest = resumeExisting
+        ? await getOptional(manifestPath)
+        : null;
+    if (!resumeExisting || existingManifest == null) {
       await mutate('POST', '/vault/file-v2/manifest',
           prepared.toManifestBody());
     } else if (existingManifest['file_id'] != prepared.fileId ||
@@ -5495,8 +5498,10 @@ class VaultAIClient {
         index, originalBytes, contentKey,
       );
       final chunkPath = '/vault/file-v2/$encodedId/chunk/$index';
-      final existing = await getOptional(chunkPath);
-      if (existing == null) {
+      final existing = resumeExisting
+          ? await getOptional(chunkPath)
+          : null;
+      if (!resumeExisting || existing == null) {
         await mutate('PUT', '/vault/file-v2/chunk',
             expectedChunk);
       } else if (existing['file_id'] != prepared.fileId ||

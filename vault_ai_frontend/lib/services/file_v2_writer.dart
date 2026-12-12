@@ -91,7 +91,9 @@ bool _sameBytes(List<int> left, List<int> right) {
 
 class FileV2Writer {
   static const int maxFileBytes = FileV2Reader.maxDownloadBytes;
-  static const int defaultChunkSize = 256 * 1024;
+  // Base64 JSON remains below the backend's 1 MiB body limit while the
+  // larger frame halves request count versus the original 256 KiB chunks.
+  static const int defaultChunkSize = 512 * 1024;
   static const int largeChunkSize = 1024 * 1024;
   static const int lazyCiphertextThresholdBytes = 64 * 1024 * 1024;
 
