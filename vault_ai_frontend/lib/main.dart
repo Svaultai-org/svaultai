@@ -104,6 +104,7 @@ import 'services/saved_file_rename.dart';
 import 'services/zk_action_proof_prompt.dart';
 import 'services/zk_proof_token_guard.dart';
 import 'services/vault_local_content_command.dart';
+import 'services/vault_assistant_navigation.dart';
 import 'services/memory_title_identity.dart';
 import 'services/zk_private_memory_recall.dart' as zk_memory_recall;
 import 'services/monero_scanner.dart';
@@ -24075,6 +24076,38 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
     }
   }
 
+  bool _tryVaultAssistantNavigation(String text) {
+    final command = parseVaultAssistantNavigation(text);
+    if (command == null) return false;
+
+    final section = switch (command.destination) {
+      VaultAssistantDestination.dashboard => _DashboardSection.dashboard,
+      VaultAssistantDestination.chat => _DashboardSection.chat,
+      VaultAssistantDestination.files => _DashboardSection.files,
+      VaultAssistantDestination.logins => _DashboardSection.logins,
+      VaultAssistantDestination.assets => _DashboardSection.cryptoVault,
+      VaultAssistantDestination.concierge => _DashboardSection.concierge,
+      VaultAssistantDestination.expiry => _DashboardSection.expiry,
+      VaultAssistantDestination.memory => _DashboardSection.memory,
+      VaultAssistantDestination.inheritance => _DashboardSection.inheritance,
+      VaultAssistantDestination.settings => _DashboardSection.settings,
+      VaultAssistantDestination.storage => null,
+    };
+
+    setState(() {
+      msgs.add(_Msg('user', text));
+      msgs.add(_Msg('assistant', 'Opening ${command.label}.'));
+      input.clear();
+      if (section != null) selectedSection = section;
+    });
+    if (command.destination == VaultAssistantDestination.storage) {
+      Navigator.pushNamed(context, '/storage');
+    } else {
+      Navigator.of(context).maybePop();
+    }
+    return true;
+  }
+
   Future<void> _sendOnce() async {
     final text = input.text.trim();
     if ((text.isEmpty && attachments.isEmpty) || sending) return;
@@ -24112,6 +24145,9 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
         (_pendingLocalDelete != null ||
             localCommand?.kind == VaultLocalContentKind.login) &&
         await _tryLocalVaultContentCommand(text)) {
+      return;
+    }
+    if (attachments.isEmpty && _tryVaultAssistantNavigation(text)) {
       return;
     }
     final bridgeRoute = zk_general_bridge.resolveZkGeneralBridgeRoute(
