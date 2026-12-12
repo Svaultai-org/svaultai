@@ -237,6 +237,26 @@ void main() {
         reason: 'Signup must not spin forever on a half-open connection',
       );
     });
+
+    test('post-signup device registration cannot hold the creating UI forever',
+        () {
+      final src = _readLib('main.dart');
+      final start = src.indexOf(
+        'Future<void> _registerDeviceBestEffort(String authToken)',
+      );
+      final end = src.indexOf(
+        'void _refreshSessionListsBestEffort(AppState app)',
+        start,
+      );
+      final window = src.substring(start, end);
+
+      expect(
+        window.contains('.timeout(const Duration(seconds: 12))'),
+        isTrue,
+        reason: 'A created vault must not remain on Creating while device '
+            'registration waits on a half-open mobile connection',
+      );
+    });
   });
 
   group('UnlockPage cache invariants', () {

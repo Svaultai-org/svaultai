@@ -5438,7 +5438,7 @@ Future<void> _registerDeviceBestEffort(String authToken) async {
       authToken: authToken,
       deviceId: id,
       label: currentDeviceLabel(),
-    );
+    ).timeout(const Duration(seconds: 12));
   } catch (_) {}
 }
 
