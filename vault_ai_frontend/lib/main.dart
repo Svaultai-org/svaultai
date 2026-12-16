@@ -11413,7 +11413,8 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
   final Set<int> _upgradingPendingBeneficiaryIds = <int>{};
   bool loadingBeneficiaries = false;
   bool loadingInheritances = false;
-  bool _inheritanceLoadedOnce = false;
+  int? _beneficiariesVerifiedEpoch;
+  int? _inheritancesVerifiedEpoch;
 
   // Monotonic generation counter for _loadBeneficiaries. 2026-07-22:
   // ``_loadBeneficiaries`` is called from ~10 UI sites (dialog
@@ -11433,7 +11434,11 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
     final token = app.sessionToken;
     if (token == null || app.vaultName == null) return;
 
-    setState(() => loadingBeneficiaries = true);
+    final epoch = app._sessionEpoch;
+    setState(() {
+      loadingBeneficiaries = true;
+      _beneficiariesVerifiedEpoch = null;
+    });
     // Per-invocation correlation id sent on the wire so an
     // operator can align nginx access-log entries with the
     // client-diagnostic log line. Never used for auth. Bounded
@@ -11459,16 +11464,16 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
       // what should populate the panel.
       if (!mounted || myGen != _loadBeneficiariesGen) return;
       final raw = result['beneficiaries'];
-      final resolved = raw is List
-          ? await Future.wait(raw
+      if (raw is! List) throw const FormatException('Invalid beneficiary list');
+      final resolved = await Future.wait(raw
               .whereType<Map>()
               .map((m) => resolveOwnerBeneficiaryLabelForDisplay(
                     Map<String, dynamic>.from(m),
-                  )))
-          : <Map<String, dynamic>>[];
-      if (!mounted || myGen != _loadBeneficiariesGen) return;
+                  )));
+      if (!mounted || myGen != _loadBeneficiariesGen || app._sessionEpoch != epoch) return;
       setState(() {
         beneficiaries = resolved;
+        _beneficiariesVerifiedEpoch = epoch;
       });
     } catch (e) {
       // Skip stale errors — a newer invocation is in flight or
@@ -11556,7 +11561,11 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
     final token = app.sessionToken;
     if (token == null || app.vaultName == null) return;
 
-    setState(() => loadingInheritances = true);
+    final epoch = app._sessionEpoch;
+    setState(() {
+      loadingInheritances = true;
+      _inheritancesVerifiedEpoch = null;
+    });
     try {
       final credential = await _beneficiaryCredential(context, app, token);
       if (credential == null || !mounted) return;
@@ -11568,14 +11577,11 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
         authToken: token,
       );
       final raw = result['inheritances'];
-      if (!mounted) return;
+      if (raw is! List) throw const FormatException('Invalid inheritance list');
+      if (!mounted || app._sessionEpoch != epoch) return;
       setState(() {
-        inheritances = raw is List
-            ? raw
-                .whereType<Map>()
-                .map((m) => Map<String, dynamic>.from(m))
-                .toList()
-            : <Map<String, dynamic>>[];
+        _inheritancesVerifiedEpoch = epoch;
+        inheritances = raw.whereType<Map>().map((m) => Map<String, dynamic>.from(m)).toList();
       });
     } catch (e) {
       if (app.handleApiException(e)) return;
@@ -14543,13 +14549,9 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
   }
 
   Widget _buildInheritanceSection(bool isMobile) {
-    if (!_inheritanceLoadedOnce) {
-      _inheritanceLoadedOnce = true;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        _loadBeneficiaries();
-        _loadInheritances();
-      });
-    }
+    final epoch = context.watch<AppState>()._sessionEpoch;
+    final ownerVerified = _beneficiariesVerifiedEpoch == epoch;
+    final recipientVerified = _inheritancesVerifiedEpoch == epoch;
 
     String statusLabel(Map<String, dynamic> row) {
       final status = (row['status'] ?? '').toString();
@@ -14648,11 +14650,9 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
                       actions: [
                         OutlinedButton.icon(
                           key: const Key('inheritance_refresh_button'),
-                          onPressed: _loadBeneficiaries,
-                          icon: const Icon(Icons.refresh, size: 18),
-                          label: Text(
-                            AppLocalizations.of(context).commonRefresh,
-                          ),
+                          onPressed: loadingBeneficiaries || loadingInheritances ? null : _loadBeneficiaries,
+                          icon: Icon(ownerVerified ? Icons.refresh : Icons.lock_outline, size: 18),
+                          label: Text(ownerVerified ? AppLocalizations.of(context).commonRefresh : 'View beneficiaries'),
                         ),
                         FilledButton.icon(
                           key: const Key('inheritance_add_beneficiary_button'),
@@ -14672,6 +14672,8 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
                         padding: EdgeInsets.all(20),
                         child: CircularProgressIndicator(),
                       ))
+                    else if (!ownerVerified)
+                      const Text('Use Add beneficiary to set up inheritance.')
                     else if (beneficiaries.isEmpty)
                       const Padding(
                         padding: EdgeInsets.symmetric(vertical: 16),
@@ -15072,11 +15074,9 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
                         OutlinedButton.icon(
                           key: const Key(
                               'inheritance_refresh_inheritances_button'),
-                          onPressed: _loadInheritances,
-                          icon: const Icon(Icons.refresh, size: 18),
-                          label: Text(
-                            AppLocalizations.of(context).commonRefresh,
-                          ),
+                          onPressed: loadingBeneficiaries || loadingInheritances ? null : _loadInheritances,
+                          icon: Icon(recipientVerified ? Icons.refresh : Icons.lock_outline, size: 18),
+                          label: Text(recipientVerified ? AppLocalizations.of(context).commonRefresh : 'View inheritances'),
                         ),
                         FilledButton.icon(
                           key: const Key('inheritance_enter_code_button'),
@@ -15095,6 +15095,8 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
                         padding: EdgeInsets.all(20),
                         child: CircularProgressIndicator(),
                       ))
+                    else if (!recipientVerified)
+                      const Text('Use Enter code if someone shared a pairing code with you.')
                     else if (inheritances.isEmpty)
                       const Padding(
                         padding: EdgeInsets.symmetric(vertical: 16),
