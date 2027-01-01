@@ -99,6 +99,7 @@ class CredentialExtractionConfirmationTests(unittest.TestCase):
 
     def _pending(self, records):
         envelope = self.main._build_credential_extraction_review_envelope(
+            encrypted_review=True,
             file_id="file-current",
             file_name="synthetic.csv",
             saved_name=None,

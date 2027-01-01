@@ -340,6 +340,8 @@ class PendingFileAtomicSaveTests(unittest.TestCase):
                 self.rowcount = 0
 
             def fetchone(self):
+                if "FROM file_v2_records" in self.statements[-1][0]:
+                    return None
                 return {
                     "id": _FILE_ID,
                     "file_name": "synthetic-example.txt",

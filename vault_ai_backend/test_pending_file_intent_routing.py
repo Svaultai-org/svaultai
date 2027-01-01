@@ -824,10 +824,13 @@ class PersistNamingTextClassificationTests(unittest.TestCase):
         self.assertEqual(first_params[4], 0.85)                       
 
                                                  
-        second_sql = conn.cursors[1].executed[0][0].lower()
+        statements = conn.cursors[1].executed
+        self.assertIn("pg_advisory_xact_lock", statements[0][0])
+        self.assertIn("file_v2_records", statements[1][0])
+        second_sql = statements[-1][0].lower()
         self.assertIn("update uploaded_files", second_sql)
         self.assertIn("set asset_type", second_sql)
-        second_params = conn.cursors[1].executed[0][1]
+        second_params = conn.cursors[1].executed[-1][1]
         self.assertEqual(second_params[0], "id_image")
 
     def test_passport_pdf_refreshes_asset_type_to_id_document(self):
@@ -844,7 +847,7 @@ class PersistNamingTextClassificationTests(unittest.TestCase):
             )
         self.assertEqual(out, "passport")
                                      
-        second_params = conn.cursors[1].executed[0][1]
+        second_params = conn.cursors[1].executed[-1][1]
         self.assertEqual(second_params[0], "id_document")
 
     def test_receipt_path_writes_metadata_but_no_asset_type_refresh(self):

@@ -372,8 +372,7 @@ class TestTelemetryRedaction(unittest.TestCase):
 
         joined = "\n".join(r.getMessage() for r in records)
                                                                    
-        self.assertIn("tool_raised", joined)
-        self.assertIn("ConnectionError", joined)
+        self.assertEqual(set(joined.splitlines()), {"chat_diagnostic event=redacted"})
                                                         
         for forbidden in (
             "Bob Smith", "bob smith",

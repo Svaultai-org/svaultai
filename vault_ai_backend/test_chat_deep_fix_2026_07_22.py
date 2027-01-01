@@ -684,13 +684,21 @@ class TestChatStateBackendResolvedLog(unittest.TestCase):
             prev_level = root.level
             root.setLevel(_logging.DEBUG)
             try:
-                b = get_chat_state_backend()
+                from unittest.mock import patch
+                with patch.object(root, "warning", wraps=root.warning) as emitted:
+                    b = get_chat_state_backend()
+                before_redaction = [
+                    _logging.LogRecord(root.name, _logging.WARNING, __file__, 0,
+                                       call.args[0], call.args[1:], None)
+                    for call in emitted.call_args_list
+                ]
             finally:
                 root.removeHandler(handler)
                 root.setLevel(prev_level)
 
+            self.assertIn("chat_diagnostic event=redacted", captured)
             matches = [
-                line for line in captured
+                line for line in (record.getMessage() for record in before_redaction)
                 if "[CHAT-STATE] backend_resolved" in line
             ]
             self.assertEqual(
@@ -745,13 +753,21 @@ class TestChatStateBackendResolvedLog(unittest.TestCase):
             prev_level = root.level
             root.setLevel(_logging.DEBUG)
             try:
-                b = get_chat_state_backend()
+                from unittest.mock import patch
+                with patch.object(root, "error", wraps=root.error) as emitted:
+                    b = get_chat_state_backend()
+                before_redaction = [
+                    _logging.LogRecord(root.name, _logging.ERROR, __file__, 0,
+                                       call.args[0], call.args[1:], None)
+                    for call in emitted.call_args_list
+                ]
             finally:
                 root.removeHandler(handler)
                 root.setLevel(prev_level)
 
+            self.assertIn("ERROR:chat_diagnostic event=redacted", captured)
             error_lines = [
-                l for l in captured
+                l for l in (f"{r.levelname}:{r.getMessage()}" for r in before_redaction)
                 if l.startswith("ERROR:")
                 and "PRODUCTION IS NOT CROSS-WORKER SAFE" in l
             ]

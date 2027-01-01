@@ -218,7 +218,8 @@ class AiStreamIntegrationGuards(unittest.TestCase):
             "followup = await stream_client.chat.completions.create",
         )
         self.assertGreater(synth_idx, -1)
-        nearby = self._src[synth_idx: synth_idx + 400]
+        nearby = self._src[self._src.rindex("_followup_kwargs = dict(", 0, synth_idx): synth_idx + 160]
+        self.assertIn("**_followup_kwargs", nearby)
         self.assertIn("max_tokens=_output_cap", nearby)
 
     def test_output_cap_is_env_overridable(self):

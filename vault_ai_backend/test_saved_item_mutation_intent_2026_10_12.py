@@ -50,7 +50,7 @@ def test_no_id_safe_create_never_uses_update(database, body):
     result = route.vault_item_upsert_ciphertext(request(**body), principal={"vault_id": "synthetic"})
     assert result.item_id == 42 and result.created is True
     assert cursor.execute.call_args.args[0].lstrip().startswith("INSERT")
-    assert cursor.execute.call_args.args[1] == ("synthetic", b"\x01", b"\x02", b"\x03")
+    assert cursor.execute.call_args.args[1] == ("synthetic", b"\x01", b"\x02", b"\x03", None)
     connection.commit.assert_called_once()
 
 
@@ -67,12 +67,15 @@ def test_explicit_edit_is_exact_id_and_authenticated_vault_scoped(database):
 def test_explicit_edit_cannot_become_insert_when_id_is_foreign_or_deleted(database):
     _, connection, cursor = database
     cursor.rowcount = 0
+    cursor.fetchone.return_value = None
     with pytest.raises(HTTPException) as raised:
         route.vault_item_upsert_ciphertext(request(item_id=42, mutation_intent="edit"),
                                             principal={"vault_id": "other-synthetic"})
     assert raised.value.status_code == 404
-    assert len(cursor.execute.call_args_list) == 1
-    assert cursor.execute.call_args.args[0].lstrip().startswith("UPDATE")
+    update, lookup = cursor.execute.call_args_list
+    assert update.args[0].lstrip().startswith("UPDATE")
+    assert lookup.args[0].lstrip().startswith("SELECT")
+    assert update.args[1][-2:] == lookup.args[1] == (42, "other-synthetic")
     connection.commit.assert_not_called()
     connection.rollback.assert_called_once()
 

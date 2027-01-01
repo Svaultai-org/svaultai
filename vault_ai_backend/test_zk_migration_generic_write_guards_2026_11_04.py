@@ -25,6 +25,13 @@ class _FileCursor:
     def execute(self, sql, params):
         normalized = " ".join(sql.lower().split())
         self.queries.append(normalized)
+        if normalized.startswith("select total_bytes, account_id from vaults"):
+            assert "for update" in normalized
+            self.result = (0, None)
+            return
+        if normalized.startswith("select pg_advisory_xact_lock"):
+            self.result = None
+            return
         if normalized.startswith("select") and "from file_v2_records" in normalized:
             self.result = self.state
         elif normalized.startswith(("insert", "delete", "update")):
@@ -133,6 +140,10 @@ class _LegacyDeleteCursor:
     def execute(self, sql, params):
         normalized = " ".join(sql.lower().split())
         self.queries.append(normalized)
+        if normalized.startswith("select total_bytes, account_id from vaults"):
+            assert "for update" in normalized
+            self.result = (0, None)
+            return
         if normalized.startswith("select pg_advisory_xact_lock"):
             self.result = None
             return

@@ -469,10 +469,8 @@ def test_log_line_does_not_leak_file_names_or_names_or_query():
     assert "IODATO" not in joined
     assert "super-secret" not in joined
                                     
-    assert "hits=" in joined
-    assert "cards=" in joined
-    assert "thumbs_image=" in joined or "thumbs_pdf=" in joined
-    assert "capped=" in joined
+    assert records
+    assert set(joined.splitlines()) == {"chat_diagnostic event=redacted"}
 
 
 def test_find_in_vault_remains_never_cacheable():

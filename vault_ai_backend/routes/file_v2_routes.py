@@ -262,17 +262,14 @@ def create_manifest(payload: Manifest, principal: SessionPrincipal = Depends(ver
             )
             length_row = cur.fetchone()
             if length_row is None:
-                conn.rollback()
                 raise HTTPException(409, detail='legacy_file_source_missing')
             if int(length_row[0]) > MAX_SOURCE_CIPHERTEXT_CHARS:
-                conn.rollback()
                 raise HTTPException(413, detail='file_migration_streaming_required')
             if payload.migration_metadata_version == 3 and (
                 length_row[1] is None or
                 not 64 * 1024 < int(length_row[1]) <= 256 * 1024 or
                 int(length_row[2] or 0) > 4096
             ):
-                conn.rollback()
                 raise HTTPException(413, detail='file_extra_v3_size_required')
             cur.execute(
                 f'SELECT {", ".join(FILE_SOURCE_FIELDS)} FROM uploaded_files '
@@ -282,7 +279,6 @@ def create_manifest(payload: Manifest, principal: SessionPrincipal = Depends(ver
             )
             source = cur.fetchone()
             if source is None:
-                conn.rollback()
                 raise HTTPException(409, detail='legacy_file_source_missing')
             source_values = dict(zip(FILE_SOURCE_FIELDS, source))
             if payload.migration_metadata_version == 3 and (
@@ -290,13 +286,11 @@ def create_manifest(payload: Manifest, principal: SessionPrincipal = Depends(ver
                 not 64 * 1024 < len(source_values['extracted_text'].encode('utf-8')) <= 256 * 1024 or
                 len((source_values.get('relative_path') or '').encode('utf-8')) > 4096
             ):
-                conn.rollback()
                 raise HTTPException(413, detail='file_extra_v3_size_required')
             if legacy_source_snapshot(
                 'file', source_values,
                 vault_id=principal['vault_id'], record_id=payload.file_id,
             ) != payload.source_snapshot:
-                conn.rollback()
                 raise HTTPException(409, detail='legacy_source_changed')
             if not _migration_size_allowed(
                 payload.total_bytes, source_values.get('file_size'),
@@ -351,7 +345,6 @@ def create_manifest(payload: Manifest, principal: SessionPrincipal = Depends(ver
                          payload.migrating_legacy,
                          payload.migration_metadata_version, ct))
             if cur.fetchone() is None:
-                conn.rollback()
                 raise HTTPException(409, detail='file_v2_manifest_conflict')
         conn.commit()
     except Exception:

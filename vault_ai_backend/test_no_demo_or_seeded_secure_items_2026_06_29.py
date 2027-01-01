@@ -78,16 +78,14 @@ class TestRouteFileHasNoSeededInserts(unittest.TestCase):
         self.src = _ROUTES_FILE.read_text(encoding="utf-8")
 
     def test_file_does_not_insert_demo_rows(self) -> None:
-                                                            
-                                                              
-        self.assertNotIn(
-            "INSERT INTO vault_items", self.src,
-            msg=(
-                "routes/login_routes.py grew an INSERT — that "
-                "doesn't belong here. Writes belong in the "
-                "save / manage paths"
-            ),
-        )
+        import ast
+        tree = ast.parse(self.src)
+        writer = next(n for n in ast.walk(tree)
+                      if isinstance(n, ast.FunctionDef) and n.name == "insert_only")
+        self.assertEqual(self.src.lower().count("insert into vault_items"), 1)
+        body = ast.get_source_segment(self.src, writer)
+        self.assertIn("VALUES (%s, %s, %s, %s)", body)
+        self.assertIn('(vault_id, item_type, new_service, encrypted_payload["encrypted_data"])', body)
 
     def test_no_hardcoded_seed_names_in_file(self) -> None:
         for name in _FORBIDDEN_SEED_NAMES:

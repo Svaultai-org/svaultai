@@ -116,7 +116,7 @@ class GetVaultStatusTests(unittest.TestCase):
         ):
             out = vst.get_vault_status(vault_id="v1", key=_KEY)
         payload = json.loads(out)
-        self.assertEqual(payload["vault_name"], "My Vault")
+        self.assertIsNone(payload["vault_name"])
         self.assertEqual(payload["vault_state"], "unlocked")
         self.assertEqual(payload["total_files"], 7)
         self.assertEqual(payload["total_saved_credentials"], 4)

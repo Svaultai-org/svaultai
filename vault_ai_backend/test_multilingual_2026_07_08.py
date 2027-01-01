@@ -480,10 +480,11 @@ class TestSpanLoggingRemainsSafeUnderMultilingual(unittest.TestCase):
             logger.setLevel(prev_level)
         return "\n".join(buf)
 
-    def test_extra_with_language_hint_is_kept(self):
+    def test_extra_with_language_hint_stays_out_of_logs(self):
         out = self._emit_and_capture("fast_path=1 lang=ko")
 
-        self.assertIn("fast_path=1 lang=ko", out)
+        self.assertIn("intent=vault_faq", out)
+        self.assertNotIn("lang=ko", out)
 
         self.assertNotIn("vault-abc-123", out)
 

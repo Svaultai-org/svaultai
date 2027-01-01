@@ -694,18 +694,37 @@ class TestReadImageWithVisionNormalises(unittest.TestCase):
             "saved_name": file_name,
             "file_name": file_name,
         }
-        with patch(
-            "vault_inspection_tools._fetch_file_row",
-            return_value=row,
-        ), patch(
-            "vault_inspection_tools._decrypt_file_bytes",
-            return_value=raw_bytes,
+        import json
+
+        pending = {}
+
+        def issue(**request):
+            pending["synthetic"] = request
+            return "synthetic"
+
+        def consume(*, code, **request):
+            return pending.pop(code, None) == request
+
+        with (
+            patch.dict("os.environ", {"VAULTAI_MEDIA_EXACT_APPROVAL_ENABLED": "1"}),
+            patch("vault_inspection_tools._fetch_file_row", return_value=row),
+            patch("vault_inspection_tools._decrypt_file_bytes", return_value=raw_bytes),
+            patch("vault_ai_analysis_consent.trusted_cloud_analysis_consented", return_value=True),
+            patch("vault_ai_analysis_consent.file_cloud_analysis_allowed", return_value=True),
+            patch("vault_file_excerpt_approval.issue_approval", side_effect=issue),
+            patch("vault_file_excerpt_approval.consume_approval", side_effect=consume),
         ):
-            return read_image_with_vision(
-                vault_id="v1", key=b"\x00" * 32,
-                file_id="fid-1",
-                question="Is this an ID?",
-            )
+            args = dict(vault_id="v1", key=b"\x00" * 32, file_id="fid-1",
+                        question="Is this an ID?", session_id="synthetic-session")
+            first = read_image_with_vision(**args)
+            self.assertFalse(self._stub_client.captured_data_url)
+            review = json.loads(first)
+            if "error" in review:
+                return first
+            self.assertEqual(review["type"], "cloud_media_approval")
+            result = read_image_with_vision(**args, approved_code=review["approval_code"])
+            self.assertFalse(pending)
+            return result
 
     def test_jpeg_passes_through_as_jpeg(self):
         out = self._run_vision(_jpeg(), "image/jpeg", "id.jpg")

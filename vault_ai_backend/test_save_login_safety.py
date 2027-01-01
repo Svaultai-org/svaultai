@@ -322,6 +322,7 @@ class SaveSecretToolSuccessfulSaveTests(unittest.TestCase):
 
     def test_explicit_unique_title_edit_updates_only_its_selected_id(self):
         cursor = self.fake_conn.cursor.return_value
+        cursor.rowcount = 1
         cursor.fetchone.side_effect = None
         cursor.fetchone.return_value = {
             "id": 42, "encrypted_data": "original", "matching_count": 1,
@@ -342,6 +343,7 @@ class SaveSecretToolSuccessfulSaveTests(unittest.TestCase):
     def test_explicit_title_edit_still_refuses_multiple_matching_ids(self):
         import main
         cursor = self.fake_conn.cursor.return_value
+        cursor.rowcount = 1
         cursor.fetchone.side_effect = None
         cursor.fetchone.return_value = {
             "id": 42, "encrypted_data": "original", "matching_count": 2,

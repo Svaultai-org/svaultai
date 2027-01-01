@@ -215,6 +215,7 @@ def test_manifest_and_inventory_read_back_same_override(monkeypatch, rename_gate
                 "lifecycle_state": "client_v2_ready",
                 "verification_state": "client_verified",
                 "saved_name_override_ciphertext": override, "name_version": 1,
+                "relative_path_override_ciphertext": None, "path_version": 0, "migration_metadata_version": 1,
             }
 
         def close(self):

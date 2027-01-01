@@ -74,6 +74,7 @@ def _records() -> list[dict]:
 
 def _review_state() -> tuple[dict, list[dict]]:
     envelope = main._build_credential_extraction_review_envelope(
+        encrypted_review=True,
         file_id="synthetic-fidelity-file",
         file_name="synthetic-field-fidelity.pdf",
         saved_name=None,

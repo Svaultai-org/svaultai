@@ -331,35 +331,35 @@ class InvalidationFiresOnlyAfterCommit(unittest.TestCase):
         self.assertGreater(idx, -1)
                                                                  
                                        
-        before = src[max(0, idx - 600): idx]
+        before = src[src.rindex("def ", 0, idx):idx]
         self.assertIn("conn.commit()", before)
 
     def test_file_rename_invalidates_after_conn_commit(self):
         src = self._read("routes/vault_manage_routes.py")
         idx = src.find('event="file_renamed"')
         self.assertGreater(idx, -1)
-        before = src[max(0, idx - 600): idx]
+        before = src[src.rindex("def ", 0, idx):idx]
         self.assertIn("conn.commit()", before)
 
     def test_credential_edit_invalidates_after_conn_commit(self):
         src = self._read("routes/vault_manage_routes.py")
         idx = src.find('event="credential_edited"')
         self.assertGreater(idx, -1)
-        before = src[max(0, idx - 600): idx]
+        before = src[src.rindex("def ", 0, idx):idx]
         self.assertIn("conn.commit()", before)
 
     def test_credential_delete_invalidates_after_conn_commit(self):
         src = self._read("routes/vault_manage_routes.py")
         idx = src.find('event="credential_deleted"')
         self.assertGreater(idx, -1)
-        before = src[max(0, idx - 600): idx]
+        before = src[src.rindex("def ", 0, idx):idx]
         self.assertIn("conn.commit()", before)
 
     def test_expiry_invalidates_after_conn_commit(self):
         src = self._read("expiry_engine.py")
         idx = src.find('event="expiry_updated"')
         self.assertGreater(idx, -1)
-        before = src[max(0, idx - 600): idx]
+        before = src[src.rindex("def ", 0, idx):idx]
         self.assertIn("conn.commit()", before)
 
     def test_analysis_status_invalidates_after_conn_commit(self):
@@ -368,7 +368,7 @@ class InvalidationFiresOnlyAfterCommit(unittest.TestCase):
         src = self._read("vault_analysis.py")
         idx = src.find('event="file_analysis_changed"')
         self.assertGreater(idx, -1)
-        before = src[max(0, idx - 600): idx]
+        before = src[src.rindex("def ", 0, idx):idx]
         self.assertIn("wrote = bool(affected)", before)
         self.assertIn("if wrote and vault_id", before)
 

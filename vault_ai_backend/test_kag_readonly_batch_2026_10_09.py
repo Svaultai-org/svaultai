@@ -9,7 +9,7 @@ def install(monkeypatch, reply):
     seen = []
     def handle(_transport, request):
         seen.append(json.loads(request.content))
-        return httpx.Response(200, json=reply, request=request)
+        return httpx.Response(200, stream=httpx.ByteStream(json.dumps(reply).encode()), request=request)
     monkeypatch.setattr(httpx.HTTPTransport, "handle_request", handle)
     return seen
 

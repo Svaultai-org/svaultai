@@ -14,9 +14,6 @@ os.environ.setdefault("VAULT_SESSION_SECRET", "x" * 48)
 os.environ.setdefault("VAULTAI_ENV", "dev")
 os.environ.setdefault("VAULTAI_DEVICE_GATE_DEV_DISABLE", "true")
 
-# Force a low KDF target so tests aren't dominated by PBKDF2 time.
-# vault_core reads this at import time — must be set BEFORE.
-os.environ["KDF_TARGET_ITERATIONS"] = "1000"
 
 import vault_core
 import durable_personal_memory as dpm
@@ -287,7 +284,7 @@ class RotateResponseAuthoritativeTests(unittest.TestCase):
             result["kdf_iterations"], post_row["kdf_iterations"],
         )
         self.assertEqual(
-            result["kdf_iterations"], KDF_TARGET_ITERATIONS,
+            result["kdf_iterations"], vault_core.KDF_TARGET_ITERATIONS,
         )
 
     def test_rotation_reencrypts_ciphertext_personal_memories(self) -> None:
@@ -409,7 +406,7 @@ class VaultMetaMatchesDbAfterRotationTests(unittest.TestCase):
             meta_row["kdf_iterations"], db_row["kdf_iterations"],
         )
         self.assertEqual(
-            meta_row["kdf_iterations"], KDF_TARGET_ITERATIONS,
+            meta_row["kdf_iterations"], vault_core.KDF_TARGET_ITERATIONS,
         )
 
 

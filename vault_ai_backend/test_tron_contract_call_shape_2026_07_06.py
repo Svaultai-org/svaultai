@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import io
+import io
 import json
 import logging
 import unittest
@@ -27,7 +28,7 @@ _HOLDER = "TXLAQ63Xg1NAzckPwKHvzw7CSEmLMEqcdj"
 class _FakeUrlopenResp:
 
     def __init__(self, body_obj):
-        self._body = json.dumps(body_obj).encode("utf-8")
+        self._body = io.BytesIO(json.dumps(body_obj).encode("utf-8"))
 
     def __enter__(self):
         return self
@@ -35,8 +36,8 @@ class _FakeUrlopenResp:
     def __exit__(self, *a):
         return False
 
-    def read(self):
-        return self._body
+    def read(self, size=-1):
+        return self._body.read(size)
 
 
 def _capture_request(dest: list, body_obj):

@@ -516,6 +516,9 @@ class TestMainWiring(unittest.TestCase):
             Path(__file__).parent / "main.py"
         ).read_text(encoding="utf-8")
 
+        # Explicit credential extraction from a current attachment has
+        # its own processing step before general intent routing.
+        src = src[src.index("import chat_fast_path as _cfp"):]
         idx_can_skip = src.find("can_skip_drains")
         idx_drain = src.find("drain_text_extraction")
         self.assertGreater(idx_can_skip, 0)
@@ -533,6 +536,9 @@ class TestMainWiring(unittest.TestCase):
         src = (
             Path(__file__).parent / "main.py"
         ).read_text(encoding="utf-8")
+        # Explicit credential extraction from a current attachment has
+        # its own processing step before general intent routing.
+        src = src[src.index("import chat_fast_path as _cfp"):]
         idx_can_skip = src.find("can_skip_drains")
         idx_drain = src.find("drain_ocr")
         self.assertGreater(idx_can_skip, 0)
@@ -544,6 +550,9 @@ class TestMainWiring(unittest.TestCase):
         src = (
             Path(__file__).parent / "main.py"
         ).read_text(encoding="utf-8")
+        # Explicit credential extraction from a current attachment has
+        # its own processing step before general intent routing.
+        src = src[src.index("import chat_fast_path as _cfp"):]
         idx_can_skip = src.find("can_skip_drains")
         idx_drain = src.find("drain_relationship_building")
         self.assertGreater(idx_can_skip, 0)

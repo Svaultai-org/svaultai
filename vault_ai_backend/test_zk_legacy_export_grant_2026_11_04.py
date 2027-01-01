@@ -101,6 +101,7 @@ class _Db:
                        "ciphertext_chars": 11}]
         self.files = [{
             "id": "synthetic-file-1", "file_size": 42,
+            "extra_text_bytes": 0, "extra_path_bytes": 0,
             "content_type": "text/plain", "ciphertext_chars": 12,
             **{name: None for name in (
                 "file_name_ciphertext", "saved_name_ciphertext",

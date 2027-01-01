@@ -357,6 +357,7 @@ class MainnetErc20BalanceAndGasCheck(unittest.TestCase):
         _clear_all_env()
         _enable_mainnet_send()
         self._client, self._app, self._wallet_mod = _make_app_client()
+        _seed_wallet(self._wallet_mod)
         self._wallet_mod.reset_mainnet_safety_state_for_tests()
         import evm_rpc
         self._chain_patch = mock.patch.multiple(

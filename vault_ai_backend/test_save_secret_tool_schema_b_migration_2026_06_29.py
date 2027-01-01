@@ -126,6 +126,7 @@ class _BaseHarness(unittest.TestCase):
                 cursor._next = "select"
                 return
             if sql_upper.startswith("UPDATE"):
+                cursor.rowcount = 1
                 writes.append(("UPDATE", params))
                 cursor._next = "update"
                 return
@@ -211,6 +212,7 @@ class TestUpdateLegacySchemaANormalisesToSchemaB(_BaseHarness):
 
     def test_password_update_on_legacy_row_writes_schema_b(self):
         save_secret_tool(
+            update_existing=True,
             vault_id="00000000-0000-4000-8000-0000000000aa",
             args={
                 "secret_type": "login",
@@ -259,6 +261,7 @@ class TestUpdateSchemaBStaysSchemaB(_BaseHarness):
 
     def test_envelope_keys_never_leak_into_inner_fields(self):
         save_secret_tool(
+            update_existing=True,
             vault_id="00000000-0000-4000-8000-0000000000aa",
             args={
                 "secret_type": "login",
@@ -357,6 +360,7 @@ class TestNoPrivateValueInLogs(_BaseHarness):
             "encrypted_data": legacy_blob,
         }
         save_secret_tool(
+            update_existing=True,
             vault_id="00000000-0000-4000-8000-0000000000aa",
             args={
                 "secret_type": "login",
@@ -432,6 +436,7 @@ class TestStorageQuotaUsesNewBlobSize(_BaseHarness):
             "encrypted_data": legacy_blob,
         }
         save_secret_tool(
+            update_existing=True,
             vault_id="00000000-0000-4000-8000-0000000000aa",
             args={
                 "secret_type": "login",

@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import io
+import io
 import json
 import os
 import sys
@@ -29,10 +30,10 @@ _SECRET_URL     = "https://mock.trongrid.example.internal/wallet"
 
 class _FakeUrlopenResp:
     def __init__(self, body_obj):
-        self._body = json.dumps(body_obj).encode("utf-8")
+        self._body = io.BytesIO(json.dumps(body_obj).encode("utf-8"))
     def __enter__(self): return self
     def __exit__(self, *a): return False
-    def read(self): return self._body
+    def read(self, size=-1): return self._body.read(size)
 
 
 def _import_script_main():
@@ -340,6 +341,7 @@ class CheckTronUsdtBalanceEnvLoaderTests(unittest.TestCase):
         return env_path
 
 
+    @mock.patch.dict(os.environ, {"PYTHON_DOTENV_DISABLED": "0"})
     def test_load_backend_env_finds_dotenv_and_populates_os_environ(self):
 
         try:

@@ -16,7 +16,6 @@ from fastapi import HTTPException
 
 from routes.auth_routes import (              
     PIN_MAX_LENGTH,
-    SignupRequest,
     LoginRequest,
     _validate_pin_shape,
 )
@@ -100,27 +99,24 @@ class TestPinShapeOnLogin(unittest.TestCase):
 
 class TestRequestModelsCapAt64(unittest.TestCase):
 
-    def test_signup_request_accepts_64_digit_pin(self):
-        SignupRequest(
-            vault_name="abc", pin="1" * 64, confirm_pin="1" * 64,
-            acknowledged_irrecoverable=True,
-        )
+    def test_registration_never_requests_raw_pin(self):
+        from routes.auth_zk_routes import ZkRegisterInitRequest, ZkRegisterFinalizeRequest
+        for model in (ZkRegisterInitRequest, ZkRegisterFinalizeRequest):
+            self.assertTrue({"pin", "confirm_pin"}.isdisjoint(model.model_fields))
 
-    def test_signup_request_rejects_65_digit_pin(self):
-        from pydantic import ValidationError
-        with self.assertRaises(ValidationError):
-            SignupRequest(
-                vault_name="abc", pin="1" * 65, confirm_pin="1" * 65,
-                acknowledged_irrecoverable=True,
-            )
+    def test_signup_pin_boundary(self):
+        _validate_pin_shape("1" * 64, is_signup=True)
+        with self.assertRaises(HTTPException) as error:
+            _validate_pin_shape("1" * 65, is_signup=True)
+        self.assertEqual(error.exception.status_code, 400)
 
     def test_login_request_accepts_64_digit_pin(self):
-        LoginRequest(vault_name="abc", pin="1" * 64)
+        LoginRequest(username_lookup="abc", pin="1" * 64)
 
     def test_login_request_rejects_65_digit_pin(self):
         from pydantic import ValidationError
         with self.assertRaises(ValidationError):
-            LoginRequest(vault_name="abc", pin="1" * 65)
+            LoginRequest(username_lookup="abc", pin="1" * 65)
 
 
 class TestValidatorNeverLogsPin(unittest.TestCase):

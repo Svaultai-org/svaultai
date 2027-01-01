@@ -102,27 +102,19 @@ class AdminGrantExpiryTests(unittest.TestCase):
         billing._PRICING_CACHE.clear()
         billing._PRICING_CACHE.update(self._pricing)
 
-    def test_live_admin_grant_satisfies_crypto_entitlement_shape(self):
-        with patch("billing.get_db",
-                   return_value=_FakeConn(
-                       _entitlement_row(admin_grant_expired=False))):
-            ent = billing.get_entitlement(TEST_ACCOUNT_ID)
-
-        self.assertEqual(ent.source, "admin_grant")
-        self.assertEqual(ent.status, "active")
-        self.assertEqual(ent.block_count, 1)
-        self.assertEqual(ent.purchased_bytes, BLOCK_BYTES)
-
-    def test_expired_admin_grant_fails_closed(self):
-        with patch("billing.get_db",
-                   return_value=_FakeConn(
-                       _entitlement_row(admin_grant_expired=True))):
-            ent = billing.get_entitlement(TEST_ACCOUNT_ID)
-
-        self.assertEqual(ent.source, "admin_grant")
-        self.assertEqual(ent.status, "expired")
-        self.assertEqual(ent.block_count, 0)
-        self.assertEqual(ent.purchased_bytes, 0)
+    def test_historical_grants_cannot_replace_verified_entitlements(self):
+        for expired in (False, True):
+            with self.subTest(expired=expired), patch(
+                "billing.get_db", return_value=_FakeConn(
+                    _entitlement_row(admin_grant_expired=expired))
+            ), patch("billing_entitlements.get_normalized_account_entitlement",
+                     return_value=None) as ledger:
+                ent = billing.get_entitlement(TEST_ACCOUNT_ID)
+                ledger.assert_called_once_with(TEST_ACCOUNT_ID)
+                self.assertEqual(ent.source, "none")
+                self.assertEqual(ent.status, "none")
+                self.assertEqual(ent.block_count, 0)
+                self.assertEqual(ent.purchased_bytes, 0)
 
 
 class QaEntitlementOperatorGateTests(unittest.TestCase):

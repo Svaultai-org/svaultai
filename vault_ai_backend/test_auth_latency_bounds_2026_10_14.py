@@ -178,11 +178,11 @@ def test_real_blackhole_socket_is_bounded_and_auth_fails_closed():
 
 def test_redis_url_cannot_override_socket_or_retry_bounds():
     pytest.importorskip("redis")
-    backend = backends.RedisRateLimitBackend(url="redis://127.0.0.1:1/0?socket_timeout=16&socket_connect_timeout=16&retry_on_timeout=True&health_check_interval=30")
+    backend = backends.RedisRateLimitBackend(url="redis://127.0.0.1:1/0?socket_timeout=16&socket_connect_timeout=16&retry_on_timeout=True&health_check_interval=999")
     kwargs = backend._client.connection_pool.connection_kwargs
     assert kwargs["socket_timeout"] == kwargs["socket_connect_timeout"] == 0.2
     assert kwargs["retry_on_timeout"] is False
-    assert kwargs["retry_on_error"] == [] and kwargs["health_check_interval"] == 0
+    assert kwargs["retry_on_error"] == [] and kwargs["health_check_interval"] == 30
     assert kwargs["retry"].get_retries() == 0
     backend._client.close()
 

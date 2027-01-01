@@ -66,7 +66,7 @@ _KEY_NAMESPACE: str = "rl:v1"
 
 # Redis client defaults vary by version. Explicit socket bounds and zero
 # network retries keep auth waits predictable without abandoning workers.
-_REDIS_SOCKET_TIMEOUT_SECONDS: float = 0.5
+_REDIS_SOCKET_TIMEOUT_SECONDS: float = 0.2
 _REDIS_IDLE_HEALTH_CHECK_SECONDS: int = 30
 
 
@@ -379,9 +379,7 @@ class RedisRateLimitBackend(RateLimitBackend):
                     self._script_sha = self._script_sha.decode("ascii")
                 break
             except Exception as e:
-                if attempt == 0 and type(e).__name__ in {
-                    "ConnectionError", "TimeoutError",
-                }:
+                if attempt == 0 and type(e).__name__ == "ConnectionError":
                     continue
                 logger.warning("Redis SCRIPT LOAD failed (%s)", type(e).__name__)
                 self._script_sha = None
@@ -428,7 +426,9 @@ class RedisRateLimitBackend(RateLimitBackend):
             except Exception as exc:
                 if connection is not None:
                     connection.disconnect()
-                if attempt or not isinstance(
+                # Only retry an idle socket check. A new connection timeout
+                # must not multiply across both retry loops.
+                if connection is None or attempt or not isinstance(
                     exc, (RedisConnectionError, RedisTimeoutError, OSError)
                 ):
                     raise

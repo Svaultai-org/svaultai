@@ -39,7 +39,7 @@ class TestBackendFaqAlignment(unittest.TestCase):
         for phrase in (
             "master key", "developer backdoor", "cannot open your vault",
             "cannot browse protected uploads", "saved credential values",
-            "six months", "logging in resets", "subscribed vaults are not",
+            "does not delete a vault because it is inactive", "vault owner",
             "non-custodial", "explicitly approve", "vaultai@svaultai.com",
         ):
             with self.subTest(phrase=phrase):
@@ -52,7 +52,8 @@ class TestBackendFaqAlignment(unittest.TestCase):
             "wallet-non-custodial",
         ):
             answer = FAQ_BY_ID[faq_id]["answer"]
-            self.assertIn(answer, frontend)
+            joined = re.sub(r"'\s*\n\s*'", "", frontend)
+            self.assertIn(answer, joined.replace("Svaultai", "SVaultAI"))
 
     def test_every_question_routes_to_itself(self):
         for entry in FAQ_ENTRIES:

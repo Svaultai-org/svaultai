@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import os
+
+# Integration probes send this origin to the in-process ASGI app.
+os.environ.setdefault("CORS_ALLOWED_ORIGIN_REGEX", r"https://(?:synthetic\.example|app\.svaultai\.com)")
 import secrets
 
 import pytest
@@ -60,6 +63,7 @@ def _install_fake_mainnet_control_store():
     reset_shared_fake()
     fake = get_shared_fake()
     original = getattr(_routes, "_mainnet_store", None)
+    original_loader = _routes._load_wallet_account_record
     _routes._mainnet_store = fake
     try:
         import vault_config
@@ -71,6 +75,7 @@ def _install_fake_mainnet_control_store():
         yield fake
     finally:
         _routes._mainnet_store = original
+        _routes._load_wallet_account_record = original_loader
         try:
             import vault_config
             if original_pause is None:

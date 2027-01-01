@@ -57,6 +57,7 @@ def test_owner_list_returns_label_ciphertext_for_zk_rows(monkeypatch) -> None:
             "decision_at": None,
             "credentials_saved": True,
             "credential_crypto_version": 1,
+            "zk_pairing_v2": False,
             "credential_updated_at": None,
         },
     ])
@@ -87,5 +88,5 @@ def test_owner_list_returns_label_ciphertext_for_zk_rows(monkeypatch) -> None:
     row = result["beneficiaries"][0]
     assert row["label"] is None
     assert row["passer_label_ciphertext"] == _b64url(label_ciphertext)
-    assert conn.cursor_obj.params == (_VAULT_ID,)
+    assert conn.cursor_obj.params == ("zk-beneficiary-v2:no-server-key", _VAULT_ID)
     assert conn.closed is True

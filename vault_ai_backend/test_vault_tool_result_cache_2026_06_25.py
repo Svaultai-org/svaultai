@@ -452,6 +452,7 @@ class WiringSourceGuards(unittest.TestCase):
             "async def handle_tool_call(\n"
             "    tool_name: str, args: dict, vault_id: str, key: bytes,\n"
             "    token_id: str = \"\",\n"
+            "    allowed_tool_names: frozenset[str] | None = None,\n"
             "):",
             self._src,
         )

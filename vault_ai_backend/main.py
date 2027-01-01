@@ -5259,13 +5259,17 @@ def _build_credential_extraction_review_envelope(
     records: list[dict],
     message: str,
     text_available: bool,
+    encrypted_review: bool = False,
     analysis_counts: Optional[dict] = None,
 ) -> str:
 
 
     safe_records: list[dict] = []
     source_label = (saved_name or file_name or "this file").strip()
-    for raw_index, raw in enumerate(records[:MAX_SECURE_DOCUMENT_RECORDS]):
+    # Only the encrypted review and its confirmation fingerprint need
+    # full fields. Ordinary summaries never include secret values.
+    limit = MAX_SECURE_DOCUMENT_RECORDS if encrypted_review else 50
+    for raw_index, raw in enumerate(records[:limit]):
         if not isinstance(raw, dict):
             continue
         fields = raw.get("fields") if isinstance(raw.get("fields"), dict) else {}
@@ -5317,7 +5321,7 @@ def _build_credential_extraction_review_envelope(
             "login_identifier":  login_identifier,
             "login_identifier_type": login_identifier_type,
             "website":           website,
-            "fields":            exact_fields,
+            "fields":            exact_fields if encrypted_review else {},
             "password_present":  bool(exact_fields.get("password")),
             "pin_present":       bool(exact_fields.get("pin")),
             "note_present":      bool(
@@ -5327,7 +5331,7 @@ def _build_credential_extraction_review_envelope(
                 f"{source_label}, page {provenance.get('page_number')}"
                 if provenance.get("page_number") else source_label
             ),
-            "provenance":        provenance,
+            "provenance":        provenance if encrypted_review else {},
         })
     payload = {
         "type":           "credential_extraction_review",
@@ -5486,6 +5490,7 @@ def _confirm_credential_extraction_review(
         return "No valid reviewed secure records remained, so nothing was saved."
 
     review_json = _build_credential_extraction_review_envelope(
+        encrypted_review=True,
         file_id=file_id,
         file_name=file_row.get("file_name"),
         saved_name=file_row.get("saved_name"),
@@ -5556,6 +5561,7 @@ def _credential_extraction_review_records(
         )
     records, _rejected = _valid_extracted_secure_records(extracted)
     review_json = _build_credential_extraction_review_envelope(
+        encrypted_review=True,
         file_id=file_id,
         file_name=file_row.get("file_name"),
         saved_name=file_row.get("saved_name"),
@@ -6065,6 +6071,7 @@ def _handle_extract_logins_from_file(
     )
     if not file_row:
         return _build_credential_extraction_review_envelope(
+            encrypted_review=True,
             file_id=None,
             file_name=None,
             saved_name=None,
@@ -6085,6 +6092,7 @@ def _handle_extract_logins_from_file(
 
     if not plaintext:
         return _build_credential_extraction_review_envelope(
+            encrypted_review=True,
             file_id=file_id,
             file_name=file_name,
             saved_name=saved_name,
@@ -6112,6 +6120,7 @@ def _handle_extract_logins_from_file(
 
     if not records:
         return _build_credential_extraction_review_envelope(
+            encrypted_review=True,
             file_id=file_id,
             file_name=file_name,
             saved_name=saved_name,
@@ -6137,6 +6146,7 @@ def _handle_extract_logins_from_file(
             "row(s)."
         )
     return _build_credential_extraction_review_envelope(
+        encrypted_review=True,
         file_id=file_id,
         file_name=file_name,
         saved_name=saved_name,

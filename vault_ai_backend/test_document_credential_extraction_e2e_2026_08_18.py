@@ -115,6 +115,7 @@ def _records() -> list[dict]:
 
 def _pending(records: list[dict]) -> tuple[dict, list[dict]]:
     envelope = main._build_credential_extraction_review_envelope(
+        encrypted_review=True,
         file_id="file-synthetic",
         file_name="synthetic-three-logins.pdf",
         saved_name=None,
@@ -174,6 +175,7 @@ class DocumentCredentialExtractionE2ETests(unittest.TestCase):
         root.addHandler(handler)
         try:
             main._build_credential_extraction_review_envelope(
+                encrypted_review=True,
                 file_id="file-synthetic",
                 file_name="synthetic.pdf",
                 saved_name=None,
@@ -296,6 +298,7 @@ class DocumentCredentialExtractionE2ETests(unittest.TestCase):
     def test_review_envelope_exposes_exact_values_only_in_encrypted_payload(self):
         records = _records()
         envelope = main._build_credential_extraction_review_envelope(
+            encrypted_review=True,
             file_id="file-synthetic",
             file_name="synthetic-three-logins.pdf",
             saved_name=None,

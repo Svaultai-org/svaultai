@@ -206,14 +206,10 @@ class TronDevLogIsSafeNoSecretsTests(unittest.TestCase):
             _BACKEND_ROOT / 'routes' / 'crypto_wallet_routes.py'
         ).read_text(encoding='utf-8')
 
-        start = src.find('def _tron_dev_log(')
-        self.assertGreater(start, 0,
-            '_tron_dev_log helper must be defined')
-        end = src.find('def _tron_balance(', start)
-        self.assertGreater(end, start)
-        block = src[start:end]
-
-
+        import ast
+        function = next(node for node in ast.parse(src).body
+                        if isinstance(node, ast.FunctionDef) and node.name == "_tron_dev_log")
+        block = ast.get_source_segment(src, function)
 
         banned = [
             'tron_api_key', 'TRON_API_KEY',

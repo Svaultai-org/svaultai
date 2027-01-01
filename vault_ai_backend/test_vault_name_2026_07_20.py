@@ -165,13 +165,15 @@ class TestStaticSystemPromptShape:
 
 
 class TestRequestModels:
-    def test_zk_register_finalize_accepts_vault_name(self):
+    def test_zk_register_finalize_omits_raw_vault_name(self):
         from routes.auth_zk_routes import ZkRegisterFinalizeRequest
-        assert "vault_name" in ZkRegisterFinalizeRequest.model_fields
+        assert "vault_name" not in ZkRegisterFinalizeRequest.model_fields
+        assert "display_name_ciphertext" in ZkRegisterFinalizeRequest.model_fields
 
-    def test_zk_login_finalize_accepts_vault_name(self):
+    def test_zk_login_finalize_omits_raw_vault_name(self):
         from routes.auth_zk_routes import ZkLoginFinalizeRequest
-        assert "vault_name" in ZkLoginFinalizeRequest.model_fields
+        assert "vault_name" not in ZkLoginFinalizeRequest.model_fields
+        assert "slot_id" in ZkLoginFinalizeRequest.model_fields
 
     def test_me_response_carries_optional_vault_name(self):
         from routes.auth_routes import MeResponse
