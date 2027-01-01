@@ -75,7 +75,7 @@ RUN pip install --no-cache-dir --upgrade pip \
 # and ensures the shipped wheel matches the production Linux runtime.
 COPY opaque_server_crate/ ./opaque_server_crate/
 RUN cd opaque_server_crate \
-    && maturin build --release --interpreter /opt/venv/bin/python \
+    && maturin build --locked --release --interpreter /opt/venv/bin/python \
     && /opt/venv/bin/pip install --no-cache-dir --force-reinstall \
         target/wheels/vaultai_opaque_server-*.whl \
     && /opt/venv/bin/python -c "import vaultai_opaque_server; \
