@@ -11,6 +11,34 @@ import 'package:vault_ai_frontend/services/upload_queue.dart';
 import 'package:vault_ai_frontend/services/zk_active_mvk.dart';
 
 void main() {
+  test('manual retry reuses a single-subscription private upload', () async {
+    final writer = FileV2Writer(SecretKey(List<int>.filled(32, 50)));
+    var reads = 0;
+    final job = UploadJob(id: 'one', name: 'one.txt', kind: 'file', size: 2,
+      readBytes: () async {
+        if (++reads > 1) throw StateError('Already read');
+        return Uint8List.fromList([1,2]);
+      });
+    final c = UploadQueueController(parallelByteLimit: 2048,
+      action: (j, bytes, progress) async {
+        if (j.preparedNewV2 == null) {
+          j.preparedNewV2 = await writer.prepare(fileId: FileV2Writer.newFileId(),
+            fileName: j.name, bytes: bytes);
+          throw StateError('failed write');
+        }
+        return UploadResult(fileId:j.preparedNewV2!.fileId);
+      });
+    addTearDown(c.dispose);
+    c.enqueue(job);
+    await c.waitForIdle();
+    expect(job.status, UploadJobStatus.failed);
+    c.retry(job.id);
+    await c.waitForIdle();
+    expect(job.status, UploadJobStatus.uploaded);
+    expect(job.cachedBytes,isNull);
+    expect(reads,1);
+  });
+
   test('automatic queue retry retains one prepared encrypted file ID',
       () async {
     final mvk = SecretKey(List<int>.filled(32, 67));

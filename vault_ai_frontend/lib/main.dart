@@ -17077,6 +17077,7 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
         throw StateError('Private import session is unavailable');
       }
       final writer = FileV2Writer(ctx.v2Mvk!);
+      final resuming = job.preparedNewV2 != null;
       final prepared = job.preparedNewV2 ??= await writer.prepare(
         fileId: FileV2Writer.newFileId(),
         fileName: job.name,
@@ -17099,7 +17100,7 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
           onProgress: reportProgress,
           // A fresh random file ID cannot already exist. Retries inspect the
           // staged data so a lost response resumes without duplicating bytes.
-          resumeExisting: job.attempts > 1,
+          resumeExisting: resuming || job.attempts > 1,
         );
       } on StorageLimitExceededException catch (e) {
         throw StorageLimitDuringUploadException(
@@ -17964,6 +17965,7 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
   }
 
   void _clearAttachments() {
+    _uploadQueue.clearTerminal();
     setState(() => attachments.clear());
   }
 

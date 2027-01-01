@@ -395,9 +395,21 @@ class UploadQueueController extends ChangeNotifier {
   }
 
   
+  // Browser file streams are single-use. Retain a bounded retry buffer
+  // only while the failed item is attached to this live queue.
+  void _releaseUnlessRetryable(UploadJob job) {
+    final retained = _jobs.where((j) => j.isTerminal)
+        .fold<int>(0, (n, j) => n + (j.cachedBytes?.length ?? 0));
+    if (_disposed || parallelByteLimit == null ||
+        retained > 8 * 1024 * 1024 || job.preparedNewV2 == null) {
+      job.cachedBytes = null;
+    }
+  }
+
   void cancelAll() {
     var changed = false;
     for (final j in _jobs) {
+      j.cachedBytes = null;
       if (!j.isTerminal) {
         j.status = UploadJobStatus.cancelled;
         j.cachedBytes = null;
@@ -644,7 +656,7 @@ class UploadQueueController extends ChangeNotifier {
           if (job.attempts >= maxAttempts) {
             job.status = UploadJobStatus.failed;
             job.errorMessage = e.reason;
-            job.cachedBytes = null;
+            _releaseUnlessRetryable(job);
             notifyListeners();
             return;
           }
@@ -666,7 +678,7 @@ class UploadQueueController extends ChangeNotifier {
         } catch (e) {
           job.status = UploadJobStatus.failed;
           job.errorMessage = '$e';
-          job.cachedBytes = null;
+          _releaseUnlessRetryable(job);
           notifyListeners();
           return;
         }
@@ -705,6 +717,7 @@ class UploadQueueController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    for (final j in _jobs) { j.cachedBytes = null; }
     _resumeTimer?.cancel();
     super.dispose();
   }
