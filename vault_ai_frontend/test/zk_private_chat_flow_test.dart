@@ -5,6 +5,22 @@ import 'package:vault_ai_frontend/services/zk_private_chat_flow.dart';
 import 'package:vault_ai_frontend/services/zk_private_chat_index.dart';
 
 void main() {
+  test('last file follows the full seven-file display order after refresh', () async {
+    final files = List.generate(7, (i) => ZkLocalChatRecord(
+      kind: ZkLocalChatKind.file, id: 'id-$i', title: 'doc-$i.txt',
+    ));
+    final flow = ZkPrivateChatFlow(
+      accessIsCurrent: () => true,
+      loadIndex: () async => ZkPrivateChatIndex(
+        savedItems: [], files: files.reversed.toList(), incomplete: false,
+      ),
+      sendGeneral: (_, __) async => throw StateError('must remain local'),
+    );
+    flow.rememberLocalMatches(files);
+    final reply = await flow.run('show the last one');
+    expect(reply.local.selection?.id, 'id-6');
+  });
+
   test('flagged ZK chat routes by MVK before any legacy key requirement', () {
     expect(
       resolveZkChatEntryRoute(

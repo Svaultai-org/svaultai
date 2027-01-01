@@ -189,7 +189,7 @@ def _fake_session_principal() -> dict:
 def _build_label_ciphertext_client(fake_conn: _FakeConn):
     """Build a FastAPI TestClient that mounts only the ciphertext
     write router with (a) the DB seam patched to ``fake_conn`` and
-    (b) ``verify_session_token`` short-circuited to a fixed
+    (b) ``verify_trusted_device`` short-circuited to a fixed
     ``SessionPrincipal`` via FastAPI's ``dependency_overrides``.
     """
     from fastapi import FastAPI
@@ -212,7 +212,7 @@ def _build_label_ciphertext_client(fake_conn: _FakeConn):
 
     app = FastAPI()
     app.include_router(vcwr.router)
-    app.dependency_overrides[vcwr.verify_session_token] = (
+    app.dependency_overrides[vcwr.verify_trusted_device] = (
         _override_session_principal
     )
     client = TestClient(app)

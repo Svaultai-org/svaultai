@@ -23259,7 +23259,7 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
         throw const FormatException('Invalid private file list');
       }
       if (records.length > 1) {
-        _zkPrivateChatFlow?.rememberLocalMatches(records.take(5).toList());
+        _zkPrivateChatFlow?.rememberLocalMatches(records);
       } else if (records.isNotEmpty) {
         _zkPrivateChatFlow?.rememberLocalSelection(records.single);
       } else {
