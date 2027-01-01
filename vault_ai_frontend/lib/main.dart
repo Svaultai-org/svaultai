@@ -23245,10 +23245,19 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
     required bool Function() accessIsCurrent,
   }) async {
     if (zk_private_chat.isPrivateFileListRequest(text)) {
-      final records = await _pinFreePrivateChatFileRecords(
-        client: client, token: token, accessIsCurrent: accessIsCurrent,
-      );
+      // Mirror Files for read-only listing, including standalone V2 uploads.
+      // Keep the stricter legacy proof requirements for opening an item.
       if (!accessIsCurrent()) return true;
+      final inventory = await client.listZkVaultFilesWithRetiredV2(authToken: token);
+      if (!accessIsCurrent()) return true;
+      final rows = inventory['files'] as List;
+      final records = rows.map((row) => _privateChatFileRecord(
+        _VaultStoredFile.fromJson(Map<String, dynamic>.from(row as Map)),
+      )).toList();
+      if (records.any((r) => r.id.isEmpty) ||
+          records.map((r) => r.id).toSet().length != records.length) {
+        throw const FormatException('Invalid private file list');
+      }
       if (records.length > 1) {
         _zkPrivateChatFlow?.rememberLocalMatches(records.take(5).toList());
       } else if (records.isNotEmpty) {
