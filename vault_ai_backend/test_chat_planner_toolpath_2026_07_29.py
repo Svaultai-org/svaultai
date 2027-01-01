@@ -39,9 +39,7 @@ import unittest
 from unittest import mock
 
 
-# ---------------------------------------------------------------------------
 # Layer 1: named-object resolver in vault_complete_search
-# ---------------------------------------------------------------------------
 
 class NamedObjectResolverTest(unittest.TestCase):
     """Bug 1 core regression tests. The resolver runs BEFORE the
@@ -208,9 +206,7 @@ class FindInVaultNamedObjectIntegrationTest(unittest.TestCase):
         )
 
 
-# ---------------------------------------------------------------------------
 # Layer 2: extended generate_credential_draft tool
-# ---------------------------------------------------------------------------
 
 class GenerateCredentialDraftSchemaTest(unittest.TestCase):
     """Bug 2 schema fix — the tool JSON schema now accepts the
@@ -236,7 +232,22 @@ class GenerateCredentialDraftSchemaTest(unittest.TestCase):
 
 
 class GenerateCredentialDraftHandlerTest(unittest.TestCase):
-    """Bug 2 handler fix — supplied values must be used verbatim."""
+    """Preserve supplied fields and generate only the missing ones."""
+
+    def setUp(self):
+        adoption = mock.patch(
+            "vault_inspection_tools._client_owned_credential_draft", return_value=True,
+        )
+        self.adoption = adoption.start()
+        self.addCleanup(adoption.stop)
+
+    def test_failed_adoption_lookup_never_stores_a_draft(self):
+        self.adoption.side_effect = RuntimeError("synthetic database outage")
+        with self._stub_store() as store:
+            result = json.loads(self._run(username="sample"))
+        store.assert_not_called()
+        self.assertIn("unavailable", str(result))
+
 
     def _run(self, **kwargs):
         from vault_inspection_tools import generate_credential_draft
@@ -265,8 +276,9 @@ class GenerateCredentialDraftHandlerTest(unittest.TestCase):
                 return dict(self._payload)
         def stub_store(
             *, vault_id, service_name, username, password,
-            opaque_server_storage=False,
+            opaque_server_storage, generated,
         ):
+            self.assertTrue(opaque_server_storage)
             return _StubDraft(service_name, username, password)
         return mock.patch(
             "vault_credential_draft.store_draft", side_effect=stub_store,
@@ -319,18 +331,20 @@ class GenerateCredentialDraftHandlerTest(unittest.TestCase):
         self.assertNotIn("disney", payload["username"].lower())
 
     def test_explicit_password_preserved(self):
-        with self._stub_store():
+        with self._stub_store() as store:
             raw = self._run(
                 username="chosen2026",
                 password="MY-Sup3r-Secret!",
             )
+        self.assertIs(store.call_args.kwargs["generated"], False)
         payload = json.loads(raw)
         self.assertEqual(payload["password"], "MY-Sup3r-Secret!")
         self.assertIn("password", payload["explicit_fields"])
 
     def test_generated_password_when_not_supplied(self):
-        with self._stub_store():
+        with self._stub_store() as store:
             raw = self._run(username="chosen2026")
+        self.assertIs(store.call_args.kwargs["generated"], True)
         payload = json.loads(raw)
         self.assertNotIn("password", payload["explicit_fields"])
         # Generated passwords are 20 chars.
@@ -448,9 +462,7 @@ class GenerateCredentialDraftDispatchTest(unittest.TestCase):
         self.assertIn("username", payload["explicit_fields"])
 
 
-# ---------------------------------------------------------------------------
 # Layer 3: system-prompt guidance
-# ---------------------------------------------------------------------------
 
 class SystemPromptGuidanceTest(unittest.TestCase):
     """The system prompt must explicitly instruct the LLM to pass
@@ -480,9 +492,7 @@ class SystemPromptGuidanceTest(unittest.TestCase):
         self.assertIn("+15551234567", prompt)
 
 
-# ---------------------------------------------------------------------------
 # Layer 4: response headers + chat_path tagging
-# ---------------------------------------------------------------------------
 
 class ResponseHeaderTest(unittest.TestCase):
 
@@ -570,9 +580,7 @@ class SecurityHeadersMiddlewareTest(unittest.TestCase):
         )
 
 
-# ---------------------------------------------------------------------------
 # Layer 5: diagnostic emit uses print() (survives log-config no-op)
-# ---------------------------------------------------------------------------
 
 class DiagnosticEmitTest(unittest.TestCase):
     """The BRAIN-TRACE-DXR emits were switched to print(..., flush=True)

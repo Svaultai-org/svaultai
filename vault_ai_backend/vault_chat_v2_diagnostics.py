@@ -96,9 +96,7 @@ from vault_chat_v2_versions import (
 logger = logging.getLogger(__name__)
 
 
-# =====================================================================
 # ValidationReport (config-side)
-# =====================================================================
 
 VALIDATION_OK:       str = "OK"
 VALIDATION_WARN:     str = "WARN"
@@ -198,9 +196,7 @@ def validate_shadow_configuration() -> ValidationReport:
     )
 
 
-# =====================================================================
 # Enum-consistency check (commit 8)
-# =====================================================================
 
 def check_enum_consistency() -> tuple[bool, list[str]]:
     """Assert every closed-set enum is internally consistent.
@@ -313,9 +309,7 @@ def check_enum_consistency() -> tuple[bool, list[str]]:
     return (len(violations) == 0, sorted(violations))
 
 
-# =====================================================================
 # SelfTestReport (pipeline-side)
-# =====================================================================
 
 @dataclass(frozen=True)
 class SelfTestStage:
@@ -549,9 +543,7 @@ def run_startup_self_test(
     )
 
 
-# =====================================================================
 # HealthReport (commit 8: split dimensions + confidence tier)
-# =====================================================================
 
 # Overall status
 HEALTH_READY:     str = "READY"
@@ -799,9 +791,7 @@ def shadow_health_summary(
     )
 
 
-# =====================================================================
 # Authoritative readiness gate (commit 8a: evidence-driven)
-# =====================================================================
 
 @dataclass(frozen=True)
 class ReadinessGateReport:

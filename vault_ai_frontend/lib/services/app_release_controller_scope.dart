@@ -1,4 +1,4 @@
-/// 2026-07-14 (Round 11 — real controller wiring): `InheritedWidget`
+/// `InheritedWidget`
 /// that owns the `AppReleaseController` for the lifetime of the
 /// running app, keeps it responsive to lifecycle + browser
 /// visibility events, and makes it reachable from any descendant

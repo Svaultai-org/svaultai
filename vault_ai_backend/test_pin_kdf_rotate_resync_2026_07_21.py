@@ -1,43 +1,4 @@
-# Root-cause repro for the c2f917e production regression:
-#
-#   Sign in -> Enter PIN -> Vault unlocks -> Send any first chat
-#   message -> "Your vault unlock session expired or no longer
-#   matches this vault. Please enter your PIN again."
-#
-# Enter the PIN a second time and every chat request afterward
-# works. The second unlock fixes it because the pin_salt DB write
-# committed during the first /rotate-vault-kdf; the second unlock's
-# /vault-meta returns the post-rotation salt so the client derives
-# a matching key. But the FIRST unlock's derive uses the
-# pre-rotation salt and the rotate response's re-derive branch is
-# fragile — any failure there leaves the client key out of sync
-# with the DB, and the very first /chat POST fails
-# server-side at `decrypt_message(payload.encrypted_message, key)`
-# with "Invalid PIN or corrupted data" (raised in
-# vault_core.decrypt_message, mapped to
-# InvalidVaultUnlockException on the client).
-#
-# THIS backend suite locks in the two contracts the frontend fix
-# will rely on:
-#
-#   1. /rotate-vault-kdf ALWAYS returns a valid pin_salt +
-#      kdf_iterations for the CURRENT DB row, in BOTH the
-#      rotated=true and rotated=false branches. The client can
-#      therefore use the response fields as authoritative without
-#      gating on the `rotated` flag (which was the fragile step —
-#      any client-side type-coercion / null-parse failure caused
-#      the guarded re-derive to be silently skipped by the
-#      `try { ... } catch (_) {}` wrapper at main.dart:1652-1671).
-#
-#   2. After a successful rotation, /vault-meta returns the
-#      POST-rotation salt/iter. This is the recovery path the
-#      client's `refetch /vault-meta after rotate` fix relies on
-#      to catch a "server committed but response was malformed"
-#      race.
-#
-# We use the same in-memory PG fake pattern as
-# test_auth_login_case_insensitive_2026_07_20 so this runs without
-# a real DB.
+# A PIN change invalidates cached key derivation settings.
 
 from __future__ import annotations
 
@@ -71,10 +32,8 @@ from vault_core import (
 )
 
 
-# ---------------------------------------------------------------------------
 # Minimal in-memory PG fake — only the SQL that vault_core.rotate_vault_kdf_if_needed
 # and vault_core.verify_vault_pin issue.
-# ---------------------------------------------------------------------------
 
 
 class _FakeCursor:

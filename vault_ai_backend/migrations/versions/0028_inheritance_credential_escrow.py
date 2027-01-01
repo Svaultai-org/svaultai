@@ -80,7 +80,7 @@ _ALLOWED_PAIRING_STATES = (
 
 
 def upgrade() -> None:
-    # ---- beneficiary_links: additive state columns ----------------
+    # beneficiary_links: additive state columns
     op.execute(
         """
         ALTER TABLE beneficiary_links
@@ -112,7 +112,7 @@ def upgrade() -> None:
         """
     )
 
-    # ---- inheritance_credentials: the encrypted escrow package ----
+    # inheritance_credentials: the encrypted escrow package
     op.execute(
         """
         CREATE TABLE IF NOT EXISTS inheritance_credentials (

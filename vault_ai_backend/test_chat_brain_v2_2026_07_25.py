@@ -88,9 +88,7 @@ class _FingerprintFixture:
         sr.reset_fingerprint_secret_for_tests()
 
 
-# =====================================================================
 # Feature flag reader
-# =====================================================================
 
 class ReadBrainModeTest(unittest.TestCase):
 
@@ -123,9 +121,7 @@ class ReadBrainModeTest(unittest.TestCase):
             self.assertFalse(vbv2.v1_fallback_enabled())
 
 
-# =====================================================================
 # Snapshot construction -- no secrets
-# =====================================================================
 
 class SnapshotRedactionTest(unittest.TestCase):
     """Broad snapshot-redaction assertions. Every one of these
@@ -353,9 +349,7 @@ class SnapshotRedactionTest(unittest.TestCase):
         self.assertNotIn(rec.auth_id, prompt)
 
 
-# =====================================================================
 # Feature-flag OFF: run_chat_brain never invokes v2
-# =====================================================================
 
 class FlagOffTest(unittest.TestCase):
 
@@ -385,9 +379,7 @@ class FlagOffTest(unittest.TestCase):
         m_shadow.assert_not_called()
 
 
-# =====================================================================
 # Feature-flag SHADOW: v2 runs read-only, no writes
-# =====================================================================
 
 class FlagShadowTest(unittest.TestCase):
 
@@ -450,9 +442,7 @@ class FlagShadowTest(unittest.TestCase):
             st.reset_chat_state_backend_for_tests()
 
 
-# =====================================================================
 # SHADOW pipeline: full read-only stack, NEVER any side effect
-# =====================================================================
 
 class ShadowFullStackTest(unittest.TestCase, _FingerprintFixture):
     """The shadow pipeline must run snapshot -> decider -> policy
@@ -694,9 +684,7 @@ class ShadowFullStackTest(unittest.TestCase, _FingerprintFixture):
         self.assertIsNotNone(captured["record"].router_view)
 
 
-# =====================================================================
 # Feature-flag ON: v2 authoritative; v1 legacy path not called
-# =====================================================================
 
 class FlagOnTest(unittest.TestCase):
 
@@ -786,9 +774,7 @@ class FlagOnTest(unittest.TestCase):
             self.assertIn("Sorry", r.reply_text)
 
 
-# =====================================================================
 # V2ExecutionPhase-aware fallback (commit 5a)
-# =====================================================================
 
 class PhaseAwareFallbackTest(unittest.TestCase):
     """V1_FALLBACK env is honored only for READ_ONLY-phase failures.
@@ -851,9 +837,7 @@ class PhaseAwareFallbackTest(unittest.TestCase):
         self.assertIn("v2_controlled_error", r.fallthrough_reason)
 
 
-# =====================================================================
 # Runtime-readiness guard (commit 5a)
-# =====================================================================
 
 class ActionKindPartitionTest(unittest.TestCase):
     """The action-kind partition MUST cover ACTION_KINDS exactly
@@ -1052,9 +1036,7 @@ class OnModeReadinessGuardTest(unittest.TestCase):
         self.assertEqual(shadow_called["count"], 1)
 
 
-# =====================================================================
 # No mixed V1/V2 execution in a single request
-# =====================================================================
 
 class NoMixedExecutionTest(unittest.TestCase):
 
@@ -1138,9 +1120,7 @@ class NoMixedExecutionTest(unittest.TestCase):
             self.assertEqual(fake_v2.call_count, 1)
 
 
-# =====================================================================
 # Shadow diff record generation
-# =====================================================================
 
 class ShadowDiffGenerationTest(unittest.TestCase, _FingerprintFixture):
 

@@ -1,24 +1,4 @@
-// Corrective-release regression tests (2026-07-20).
-//
-// Two production symptoms in the 492a6e0 build:
-//
-//   1. Dashboard and drawer painted the internal VLT-* vault handle
-//      as the user's account name.
-//   2. Logging back in with username + PIN surfaced a raw Dart
-//      exception ("Login failed. Null check operator used on a null
-//      value") because a bang somewhere in the ZK login pipeline
-//      blew up and the outer catch stringified it verbatim.
-//
-// The fix separates the state contract — displayUsername (UI),
-// vaultHandle (backend lookup), vaultName (legacy compat) — and
-// wraps every login/unlock exit path in controlled error copy plus
-// diagnostic vlogs.
-//
-// This suite locks the pieces the widget tree can reason about
-// without a live backend: source-scan invariants for the UI
-// bindings, the preflight validation shape, the persisted hint
-// keys, and the controlled-error copy that must survive future
-// refactors.
+// Check which identity the sign-in form sends for validation.
 
 import 'dart:io';
 
@@ -104,7 +84,7 @@ void main() {
       final src = _readLib('main.dart');
       final idx = src.indexOf('Future<void> setSession(');
       expect(idx, greaterThan(-1));
-      final window = src.substring(idx, (idx + 2000).clamp(0, src.length));
+      final window = src.substring(idx, src.indexOf('\n  }\n', idx));
       expect(window.contains('String? vaultHandleValue'), isTrue);
       expect(window.contains('String? displayNameValue'), isTrue);
       expect(
@@ -122,18 +102,19 @@ void main() {
       final src = _readLib('main.dart');
       final idx = src.indexOf('Future<void> hydrate(');
       expect(idx, greaterThan(-1));
-      final window = src.substring(idx, (idx + 3500).clamp(0, src.length));
+      final window = src.substring(idx, src.indexOf('\n  }\n', idx));
       final restoreIdx =
           window.indexOf("NativeSecureStore.readString('last_display_name')");
       final legacyIdx = window.indexOf("sp.getString('last_display_username')");
-      final authMeIdx = window.indexOf('client.authMe(');
+      final validation = window.indexOf('await validateCurrentSession()');
       expect(restoreIdx, greaterThan(-1),
           reason: 'hydrate must restore the new displayName key');
       expect(legacyIdx, greaterThan(-1),
           reason: 'legacy last_display_username key must be readable '
               'as a fallback for one-time migration');
-      expect(authMeIdx, greaterThan(-1));
-      expect(restoreIdx, lessThan(authMeIdx),
+      expect(validation, greaterThan(-1));
+      expect(window.indexOf('displayName = persistedDisplay'), greaterThan(legacyIdx));
+      expect(window.indexOf('displayName = persistedDisplay'), lessThan(validation),
           reason: 'friendly-name paint must precede the /auth/me '
               'round-trip');
     });

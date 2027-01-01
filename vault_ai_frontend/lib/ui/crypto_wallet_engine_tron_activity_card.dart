@@ -22,7 +22,7 @@ const String kTronActivityDisabledKey = 'tron_activity_disabled';
 const String kTronActivityEmptyKey = 'tron_activity_empty';
 
 
-// 2026-07-14 (Round 7 hardening): the TRON activity card is now
+// The TRON activity card is now
 // stateful and consumes the LocalOutgoingTxStore + the durable
 // history store. Three-source merge with the same precedence as
 // ETH: indexer > durable > local. The indexer branch stays as a

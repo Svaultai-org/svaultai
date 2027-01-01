@@ -35,9 +35,7 @@ os.environ.setdefault("VAULTAI_ENV", "dev")
 os.environ.setdefault("VAULTAI_DEVICE_GATE_DEV_DISABLE", "true")
 
 
-# ---------------------------------------------------------------- #
 # Login 0/1/many
-# ---------------------------------------------------------------- #
 
 
 def _login_row(row_id: str, service: str, username: str, password: str):
@@ -201,9 +199,7 @@ class LoginDuplicateTitleDisambiguation(unittest.TestCase):
         )
 
 
-# ---------------------------------------------------------------- #
 # Crypto access-question broadener
-# ---------------------------------------------------------------- #
 
 
 class CryptoAccessQuestionBroadener(unittest.TestCase):

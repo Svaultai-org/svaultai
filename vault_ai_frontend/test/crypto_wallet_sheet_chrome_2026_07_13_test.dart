@@ -1,17 +1,4 @@
-// 2026-07-13 regression tests for the shared crypto-wallet sheet
-// chrome that fixes the "no visible close/back control on Receive"
-// production report.
-//
-// Every crypto Receive/Send bottom sheet now presents its body inside
-// [CryptoWalletSheetChrome] via [showCryptoWalletSheet], which
-// supplies a drag handle, a top title bar, and an explicit close X
-// icon in the top-right corner. The chrome sits OUTSIDE the scrolling
-// body so it remains visible even when the wallet content overflows
-// the sheet.
-//
-// Suite covers: presentation, discoverability, tap-to-close,
-// keyboard Escape dismissal, safe-area on mobile widths, source-
-// guard that no receive/send sheet-caller uses bare showModalBottomSheet.
+// Shared layout for wallet sheets on small screens.
 
 import 'dart:io';
 import 'package:flutter/material.dart';

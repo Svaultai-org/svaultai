@@ -1,44 +1,4 @@
-# Pending-draft continuity regression (2026-07-21).
-#
-# Proves that an unrelated conversational question during a pending
-# credential-draft workflow does NOT:
-#   * hijack the answer,
-#   * discard the draft,
-#   * silently save it,
-#   * or make it impossible to resume the original workflow.
-#
-# The full 9-step scenario the deliverable requires:
-#
-#   1. User:    "Save my Netflix login."
-#   2. VaultAI: creates/holds a pending credential draft.
-#   3. User:    "Actually, what are you?"       (identity question)
-#   4. VaultAI: answers the identity question normally.
-#   5.          — No save tool runs.
-#   6.          — No credential is written.
-#   7.          — The pending draft is preserved (not deleted /
-#                 not corrupted).
-#   8. User:    "Save it now."                  (deterministic resume)
-#   9. VaultAI: consumes and saves the original Netflix draft.
-#
-# Also runs the same continuity flow with "who are you?" and
-# "what can you do?" per the deliverable.
-#
-# What this suite proves at the unit-test layer (no LLM required):
-#
-#   * The deterministic pending-draft confirmation regex
-#     (vault_pending_draft_confirm.is_pending_draft_confirm_phrase)
-#     REJECTS identity/capability questions and the initial save
-#     request — none of them consume the draft.
-#   * The in-process draft store (vault_credential_draft._store) is
-#     unmodified across those turns; consume_draft is only entered
-#     when the CURRENT message matches the confirmation regex.
-#   * On the resume turn, the canonical "save it now" confirmation
-#     phrase matches, consume_draft returns the original draft with
-#     saved=True and the same service/username/password fields, and
-#     the store is left empty.
-#   * The 2026-07-21 save-guard fix (f3c3f13) does NOT touch the
-#     draft store on capability-answer turns — guard_response_text
-#     is pure w.r.t. the draft store.
+# Keep the current draft available across follow-up messages.
 
 from __future__ import annotations
 
@@ -89,10 +49,8 @@ def _place_netflix_draft() -> CredentialDraft:
     )
 
 
-# ---------------------------------------------------------------------------
 # Confirmation regex boundary — the doorway that decides whether the
 # NEXT turn consumes the pending draft or leaves it alone.
-# ---------------------------------------------------------------------------
 
 
 class TestConfirmPhraseBoundary:
@@ -163,10 +121,8 @@ class TestConfirmPhraseBoundary:
         ) is False
 
 
-# ---------------------------------------------------------------------------
 # Full 9-step continuity — unrelated turn between draft creation and
 # resume must not disturb the draft.
-# ---------------------------------------------------------------------------
 
 
 class TestPendingDraftContinuity:
@@ -259,12 +215,10 @@ class TestPendingDraftContinuity:
         assert get_draft(vault_id=VAULT_ID) is None
 
 
-# ---------------------------------------------------------------------------
 # Multi-turn survival — the same draft must survive N unrelated turns
 # in a row, not just one. Protects against a subtle bug where the
 # first unrelated turn preserves the draft but a follow-up turn
 # accidentally clears it.
-# ---------------------------------------------------------------------------
 
 
 class TestMultipleUnrelatedTurnsPreserveDraft:
@@ -294,9 +248,7 @@ class TestMultipleUnrelatedTurnsPreserveDraft:
         assert consumed.service_name == "Netflix"
 
 
-# ---------------------------------------------------------------------------
 # No silent side-effect from the unrelated turn's guard pass.
-# ---------------------------------------------------------------------------
 
 
 class TestGuardHasNoDraftSideEffect:

@@ -107,9 +107,7 @@ class SecureItemDeleteIntent:
 _LOGIN_LIKE_TYPES: frozenset[str] = frozenset({"login", "credential"})
 
 
-# ---------------------------------------------------------------------
 # Cross-worker persistence (Redis-backed shared state)
-# ---------------------------------------------------------------------
 #
 # The 2026-07-23 root cause fix. Previously ``_store`` was a
 # per-process dict; the sentinel + "yes" round-robined across

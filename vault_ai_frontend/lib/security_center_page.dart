@@ -1257,7 +1257,7 @@ class _SecurityCenterPageState extends State<SecurityCenterPage> {
     );
   }
 
-  // 2026-07-14 (Round 11 — release wiring): the running-release
+  // The running-release
   // diagnostic. Support uses this to confirm which bundle a user's
   // browser is actually running when a stale-cache complaint comes
   // in.

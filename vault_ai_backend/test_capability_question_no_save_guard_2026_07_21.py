@@ -1,40 +1,4 @@
-# Root-cause repro for the production intent-routing failure
-# reported 2026-07-21:
-#
-#   User:  "what are you"
-#   Bot:   "I created the login draft, but I haven't saved it yet.
-#           Say \"save it\" when you want me to store it in your vault."
-#
-# The trace (see the investigation report on this branch) is:
-#
-#   1. planner classifies "what are you" as capability_question,
-#      skips tools, no save is attempted.
-#   2. The LLM answers naturally and its answer contains descriptive
-#      prose like "credentials are stored securely in your vault" —
-#      because tools.STATIC_VAULT_SYSTEM_PROMPT and the capability-
-#      question context hint actively coach it to describe stored
-#      credentials.
-#   3. vault_chat_save_guard.guard_response_text sees
-#      save_tool_succeeded=False, matches one of the descriptive
-#      _SAVE_CLAIM_PATTERNS ("credentials_are_saved",
-#      "stored_in_vault", "secured_in_vault", "login_is_saved",
-#      "added_to_vault"), and REPLACES the entire reply with the
-#      hardcoded SAFE_CORRECTION_TEXT.
-#
-# Root cause: the guard treats any surface-level save-shaped
-# phrasing as a save-claim lie, regardless of whether the current
-# turn even attempted to save anything. On a capability answer this
-# rewrites a correct identity reply into a fabricated "I created a
-# login draft" claim.
-#
-# The fix must:
-#   * Keep firing when the LLM lies about a save it did not perform
-#     (existing invariant — see test_vault_chat_save_guard_2026_06_27).
-#   * NOT fire when the current turn had no save intent — descriptive
-#     capability prose is legitimate then.
-#
-# This test suite is written FIRST so it fails against the current
-# code; the fix in vault_chat_save_guard.py will make it pass.
+# Asking what the vault can save must never create a record.
 
 from __future__ import annotations
 
@@ -46,9 +10,7 @@ from vault_chat_save_guard import (
 )
 
 
-# ---------------------------------------------------------------------------
 # Capability-answer prose must NOT be rewritten when intent was not to save.
-# ---------------------------------------------------------------------------
 
 # Realistic capability replies the LLM produces for "what are you",
 # "who are you", "what can you do", etc. All of these contain
@@ -114,9 +76,7 @@ def test_capability_reply_never_returns_hardcoded_correction() -> None:
     )
 
 
-# ---------------------------------------------------------------------------
 # The guard MUST STILL fire on real hallucinated save claims.
-# ---------------------------------------------------------------------------
 
 # When the assistant WAS asked to save (intent_was_save=True) and it
 # then claims to have saved when the tool did not succeed, the guard
@@ -170,9 +130,7 @@ def test_strong_first_person_claim_rewritten_even_without_intent_flag(
     assert corrected == SAFE_CORRECTION_TEXT
 
 
-# ---------------------------------------------------------------------------
 # Descriptive-only prose during a save-intent turn is STILL suspicious.
-# ---------------------------------------------------------------------------
 
 def test_descriptive_prose_during_save_intent_still_rewritten() -> None:
     # If the planner routed this turn as a save intent (the user
@@ -189,9 +147,7 @@ def test_descriptive_prose_during_save_intent_still_rewritten() -> None:
     assert slug is not None
 
 
-# ---------------------------------------------------------------------------
 # When a save DID succeed, nothing gets rewritten.
-# ---------------------------------------------------------------------------
 
 def test_save_tool_success_disables_the_guard() -> None:
     reply = (
@@ -207,9 +163,7 @@ def test_save_tool_success_disables_the_guard() -> None:
     assert slug is None
 
 
-# ---------------------------------------------------------------------------
 # Backward compatibility.
-# ---------------------------------------------------------------------------
 
 def test_guard_still_callable_without_intent_kwarg() -> None:
     # Existing callers that don't yet pass intent_was_save must
@@ -225,11 +179,9 @@ def test_guard_still_callable_without_intent_kwarg() -> None:
     assert slug is not None
 
 
-# ---------------------------------------------------------------------------
 # The `intent_was_save` derivation the /chat orchestrator computes must
 # be safe: capability/identity/casual intents must produce False; the
 # specific save-related intents must produce True.
-# ---------------------------------------------------------------------------
 
 def _fake_planner(
     *, intent: str, planned_tools: tuple[str, ...] = (),

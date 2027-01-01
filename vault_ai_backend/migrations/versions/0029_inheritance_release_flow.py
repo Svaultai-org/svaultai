@@ -42,7 +42,7 @@ depends_on: Union[str, list[str], None] = None
 
 
 def upgrade() -> None:
-    # ---- inheritance_device_authorizations ------------------------
+    # inheritance_device_authorizations
     # One-time enrollment token that lets a beneficiary's device
     # complete trusted-device enrollment on the INHERITED owner's
     # account without waiting for a second trusted device to approve.

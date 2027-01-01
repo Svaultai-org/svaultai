@@ -76,9 +76,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
-# ---------------------------------------------------------------------
 # Byte-length invariants
-# ---------------------------------------------------------------------
 
 _NONCE_BYTES = 12
 _X25519_PUB_BYTES = 32
@@ -90,9 +88,7 @@ _WRAPPED_KEY_MAX = 4 * 1024
 _SUPPORTED_CRYPTO_VERSION = 1
 
 
-# ---------------------------------------------------------------------
 # Helpers
-# ---------------------------------------------------------------------
 
 
 def _b64url_decode_bytes(
@@ -126,9 +122,7 @@ def _b64url_encode_bytes(raw: bytes) -> str:
     return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
 
 
-# ---------------------------------------------------------------------
 # Request / response models
-# ---------------------------------------------------------------------
 
 
 class _CredentialPackageBase(BaseModel):
@@ -179,9 +173,7 @@ class BeneficiaryPubKeyResponse(BaseModel):
     crypto_version_hint: int = _SUPPORTED_CRYPTO_VERSION
 
 
-# ---------------------------------------------------------------------
 # Shared query helpers
-# ---------------------------------------------------------------------
 
 
 def _fetch_owned_link(
@@ -400,9 +392,7 @@ def _clear_release_timestamps_if_stale(
     )
 
 
-# ---------------------------------------------------------------------
 # Endpoints
-# ---------------------------------------------------------------------
 
 
 @router.get(
@@ -752,9 +742,7 @@ def credential_status(
     )
 
 
-# ---------------------------------------------------------------------
 # Client-side diagnostic ingest
-# ---------------------------------------------------------------------
 
 
 # -- Dedup window ---

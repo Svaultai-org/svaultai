@@ -1,43 +1,4 @@
-// 2026-07-13 (v2): regression tests for the iPhone Safari
-// "Camera couldn't start" root cause.
-//
-// What broke in production (iPhone Safari retest):
-//   * `initState()` called `_initMobileScanner()` which immediately
-//     awaited `controller.start()`.
-//   * The `MobileScanner` widget was NOT in the tree yet (the sheet
-//     rendered a plain loading spinner during `_LiveState.
-//     initializing`), so `controller.attach()` never fired.
-//   * `MobileScannerController.start()` timed out waiting on
-//     `_isAttachedCompleter` after 500 ms and threw
-//     `MobileScannerException(controllerNotAttached)`.
-//   * The classifier fell through to the vague "Camera couldn't
-//     start" (unknown category).
-//   * Facing fallback swapped to `CameraFacing.unknown`, which
-//     `mobile_scanner_web` maps to `'environment'` — same as
-//     `CameraFacing.back`. The fallback was a no-op.
-//
-// This file locks in the invariants that make the fix stick:
-//
-//   1. The production controller factory ALWAYS uses
-//      `autoStart: false` (no double-start with the widget).
-//   2. The production controller factory rejects
-//      `CameraFacing.unknown` (facing fallback must actually
-//      change the constraint).
-//   3. The scanner-init classifier maps
-//      "controllerNotAttached" → webStartTimeout, NOT unknown, so
-//      the code shown on screen is the operator-actionable
-//      `WEB_START_TIMEOUT`.
-//   4. The classifier maps video-track messages →
-//      videoTrackNotReady → `VIDEO_TRACK_NOT_READY`.
-//   5. Every category exposes a stable, non-empty
-//      `userFacingCode` — screenshots can be triaged offline.
-//   6. Retry through the injected path stops the fake scanner
-//      exactly once and starts it again (no double-start, no
-//      leaked instance).
-//   7. Reopen after close creates a fresh scanner (no reuse of
-//      the disposed one).
-//   8. Diagnostic-code text renders on the failure UI with the
-//      expected code.
+// The camera must stop when the recipient scanner closes.
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';

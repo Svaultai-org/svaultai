@@ -55,9 +55,7 @@ from vault_chat_state_store import compose_key, get_chat_state_backend
 logger = logging.getLogger(__name__)
 
 
-# -------------------------------------------------------------------
 # Focus kinds
-# -------------------------------------------------------------------
 
 FOCUS_KIND_DRAFT:          str = "draft"
 FOCUS_KIND_PENDING_ACTION: str = "pending_action"
@@ -72,9 +70,7 @@ FOCUS_KINDS: frozenset[str] = frozenset({
 })
 
 
-# -------------------------------------------------------------------
 # Assistant acts
-# -------------------------------------------------------------------
 
 FOCUS_ACT_PRESENTED_FOR_CONFIRMATION: str = "presented_for_confirmation"
 FOCUS_ACT_ASKED_CLARIFICATION:        str = "asked_clarification"
@@ -89,27 +85,21 @@ FOCUS_ACTS: frozenset[str] = frozenset({
 })
 
 
-# -------------------------------------------------------------------
 # TTL
-# -------------------------------------------------------------------
 
 FOCUS_TTL_SECONDS: int = 180
 
 
-# -------------------------------------------------------------------
 # Payload schema version — strict discipline per design memo rev 4.
 # Redis JSON payloads MUST carry this exact version; deserializers
 # reject any other value. Bumping this constant requires an
 # explicit forward-migration path (or dropping in-flight focus
 # records — acceptable, focus is short-lived).
-# -------------------------------------------------------------------
 
 FOCUS_SCHEMA_VERSION: int = 1
 
 
-# -------------------------------------------------------------------
 # Dataclass
-# -------------------------------------------------------------------
 
 @dataclass(frozen=True)
 class ConversationalFocus:
@@ -196,9 +186,7 @@ class ConversationalFocus:
 NONE_FOCUS_SINGLETON = None  # sentinel; use read_focus() → Optional[Focus]
 
 
-# -------------------------------------------------------------------
 # Storage
-# -------------------------------------------------------------------
 
 _BUCKET: str = "focus"
 

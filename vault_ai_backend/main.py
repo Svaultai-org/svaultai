@@ -16722,33 +16722,8 @@ async def chat_endpoint(
                 pass
             return encrypted_reply(_review_reply)
 
-        # ------------------------------------------------------------------
-        # [DETERMINISTIC-ROUTER] — 2026-07-31 relocation.
-        #
-        # The deterministic pre-router runs HERE, BEFORE any AI entry
-        # point in chat_endpoint: BEFORE run_chat_brain (semantic
-        # decider), BEFORE route_crypto_question, BEFORE the state-
-        # machine pre-cascade, BEFORE the direct-tools short-circuit,
-        # BEFORE all Phase 2 pipelines.
-        #
-        # Original placement (between the state-machine and the direct
-        # -tools branch) meant `run_chat_brain` still ran on every
-        # turn under VAULTAI_CHAT_BRAIN_MODE=shadow — the "shadow"
-        # decider hits OpenAI to log a comparison decision, even for
-        # requests my router would then handle. Codex's 4th blocker
-        # made this explicit: shadow-mode invokes AI on every turn,
-        # so the sentinel-based termination proof does not hold with
-        # the router downstream of the brain.
-        #
-        # Moving the router HERE fixes that: when it resolves, we
-        # return before any AI-invoking function is called.
-        #
-        # Guards:
-        #   - VAULTAI_DETERMINISTIC_ROUTER_ENABLED (default "true")
-        #     lets ops disable without a redeploy.
-        #   - Skip when a pending draft is live so the state machine
-        #     downstream still owns "save it" / "cancel" turns.
-        # ------------------------------------------------------------------
+        # [DETERMINISTIC-ROUTER] Even shadow mode calls the model. Resolve local
+        # requests first, but let the draft handler own "save it" and "cancel".
         try:
             _det_pending_draft = memory.get("pending_login_draft")
         except Exception:
@@ -16844,7 +16819,6 @@ async def chat_endpoint(
                 )
                 return encrypted_reply(_det_outcome.envelope_json)
 
-        # -----------------------------------------------------------
         # 2026-07-24 chat-brain rebuild — semantic decider band.
         #
         # Runs BEFORE the deterministic pending-confirm cascade so
@@ -17674,7 +17648,6 @@ async def chat_endpoint(
             )
             return encrypted_reply(_crypto_result["message"])
 
-        # -----------------------------------------------------------
         # Older decision-boundary traces are suppressed by the scoped
         # print binding; failure events retain a code-site marker.
         _dxr_req = str(_chat_request_id or "")[:16]
@@ -17689,7 +17662,6 @@ async def chat_endpoint(
             flush=True,
         )
 
-        # -----------------------------------------------------------
         # Bug 2 (2026-07-25 deep fix): pending-draft state machine.
         #
         # BEFORE the LLM intent classifier can misroute a "change the
@@ -18052,14 +18024,6 @@ async def chat_endpoint(
                     _save_signal,
                 )
                 return encrypted_reply("\n".join(_save_lines))
-
-        # 2026-07-31 note: the deterministic pre-router previously
-        # lived here. It has been RELOCATED to run BEFORE run_chat_brain
-        # (line ~13840) so no AI entry point — the semantic decider,
-        # brain pipelines, planner — fires when the router resolves.
-        # Codex's 4th blocker: "Move deterministic routing ahead of
-        # every AI entry point." Done. See the router wiring block
-        # tagged `[DETERMINISTIC-ROUTER]` earlier in this function.
 
         if _direct_ai_tools_enabled:
             logger.info(

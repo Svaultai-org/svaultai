@@ -66,14 +66,14 @@ class RecipientQrParseResult {
   final String? rejectReason;
   final String? rejectMessage;
 
-  /// 2026-07-14 (Round 7 hardening): optional EIP-681 amount, in
+  /// Optional EIP-681 amount, in
   /// wei (or asset base units). Null if the QR did not carry one,
   /// or if the amount was malformed. The caller MUST NOT silently
   /// overwrite a manually entered amount — it must explicitly
   /// confirm before replacing.
   final BigInt? parsedAmountBaseUnits;
 
-  /// 2026-07-14 (Round 7 hardening): the QR's chain ID hint (from
+  /// The QR's chain ID hint (from
   /// `@<chain>` in EIP-681). Null when the QR did not carry one.
   final int? uriChainId;
 
@@ -271,7 +271,7 @@ class RecipientQrParser {
             'only accepts a plain recipient address.',
           );
         }
-        // 2026-07-14 (Round 7 hardening): parse `value=` in wei.
+        // Parse `value=` in wei.
         // The caller MUST NOT silently overwrite a manually entered
         // amount — it requires explicit user confirmation. The
         // parser only extracts + surfaces the value; the panel

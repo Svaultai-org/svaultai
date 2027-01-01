@@ -49,9 +49,7 @@ from inheritance_error_codes import (
 )
 
 
-# ---------------------------------------------------------------------
 # Router surface
-# ---------------------------------------------------------------------
 
 
 def test_router_exposes_only_phase_one_endpoints() -> None:
@@ -83,9 +81,7 @@ def test_router_exposes_only_phase_one_endpoints() -> None:
     )
 
 
-# ---------------------------------------------------------------------
 # Byte-length invariants
-# ---------------------------------------------------------------------
 
 
 def _b64u(raw: bytes) -> str:
@@ -127,9 +123,7 @@ def test_b64url_decode_operator_safe_on_malformed() -> None:
     assert "traceback" not in str(detail).lower()
 
 
-# ---------------------------------------------------------------------
 # Pydantic request-model contract
-# ---------------------------------------------------------------------
 
 
 def test_save_request_rejects_missing_fields() -> None:
@@ -196,9 +190,7 @@ def test_credential_package_repr_never_contains_ciphertext() -> None:
     assert "link=42" in s
 
 
-# ---------------------------------------------------------------------
 # Error catalog
-# ---------------------------------------------------------------------
 
 
 def test_every_error_carries_a_stable_reference() -> None:
@@ -237,9 +229,7 @@ def test_inheritance_http_error_returns_operator_safe_detail(
     )
 
 
-# ---------------------------------------------------------------------
 # Log redaction
-# ---------------------------------------------------------------------
 
 
 def test_scrub_mapping_replaces_credential_keys() -> None:
@@ -306,9 +296,7 @@ def test_install_redaction_is_idempotent() -> None:
     assert len(matches) <= 1
 
 
-# ---------------------------------------------------------------------
 # Source-scan invariants
-# ---------------------------------------------------------------------
 
 
 _PROJECT_ROOT = None

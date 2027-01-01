@@ -107,9 +107,7 @@ def _make_client(vault_id: str = _VAULT):
     return TestClient(app), app, m
 
 
-# ---------------------------------------------------------------
 # SOL draft state machine
-# ---------------------------------------------------------------
 
 
 class SolDraftBinding(unittest.TestCase):
@@ -330,9 +328,7 @@ class SolOutgoingHistory(unittest.TestCase):
         self.assertNotIn("vault_id", raw)
 
 
-# ---------------------------------------------------------------
 # TRON draft state machine
-# ---------------------------------------------------------------
 
 
 def _valid_tron_signed_tx() -> dict:
@@ -493,9 +489,7 @@ class TronOutgoingHistory(unittest.TestCase):
         self.assertEqual(row["decimals"], 6)
 
 
-# ---------------------------------------------------------------
 # XMR blocked-path regression
-# ---------------------------------------------------------------
 
 
 class XmrSendPathIsAlwaysBlocked(unittest.TestCase):

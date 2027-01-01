@@ -42,9 +42,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:vault_ai_frontend/services/inheritance_credentials.dart';
 
 
-// ---------------------------------------------------------------------
 // Helpers
-// ---------------------------------------------------------------------
 
 
 String _b64u(List<int> raw) =>
@@ -103,11 +101,9 @@ Future<DecryptedInheritanceCredentials> _roundTrip({
 Random get _rng => Random.secure();
 
 
-// ---------------------------------------------------------------------
 // Reproduction of the production failure — POSITIVE roundtrip must
 // succeed on the Dart VM. If it doesn't, the pipeline itself is
 // broken and this test tells us the exact failing stage.
-// ---------------------------------------------------------------------
 
 
 void main() {
@@ -189,12 +185,10 @@ void main() {
     });
   });
 
-  // -------------------------------------------------------------------
   // Every stage individually forced to fail — the wrapper must always
   // surface an InheritanceRevealStageException with the correct
   // stage tag. This is the guarantee that ``stage=None`` never
   // appears in a diagnostic log line again.
-  // -------------------------------------------------------------------
   group('revealInheritanceCredentialsStaged — every stage identified',
       () {
 
@@ -425,11 +419,9 @@ void main() {
     });
   });
 
-  // -------------------------------------------------------------------
   // The main.dart reveal wrap must never emit stage=None: any
   // exception outside the staged pipeline gets bucketed as
   // UNSTAGED_UNKNOWN. This is a source-level guarantee locked below.
-  // -------------------------------------------------------------------
   group('_beneficiaryRevealCredentials — source contract '
       '(no stage=None allowed)', () {
 

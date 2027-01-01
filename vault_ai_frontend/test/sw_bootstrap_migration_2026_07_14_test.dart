@@ -1,28 +1,4 @@
-// 2026-07-14 (Round 12): regression suite for the explicit
-// service-worker retirement bootstrap.
-//
-// Round 11 shipped a migration SW body but the production build
-// (`--pwa-strategy=none`) never registered it — Flutter's own
-// bootstrap issues no `.register()` in that mode. Existing users
-// stuck on the pre-Round-11 offline-first SW therefore never
-// received the migration. This suite locks in:
-//
-//   1. `web/index.html` loads `vaultai-sw-bootstrap.js`
-//      SYNCHRONOUSLY (no `async`) BEFORE the async
-//      `flutter_bootstrap.js`.
-//   2. The bootstrap template registers
-//      `/flutter_service_worker.js?v=<full-sha>` at scope `/`.
-//   3. `controllerchange` reload has a per-session, per-release
-//      loop guard via `sessionStorage['vaultai_sw_migration_reloaded']`.
-//   4. The migration SW body remains pass-through (no `fetch`
-//      handler; still calls `skipWaiting`, `clients.claim`,
-//      `flutter*` cache drain, `client.navigate`).
-//   5. Neither build script silently uses a 'dev' SHA — both
-//      require `RELEASE_SHA` or an explicit `--allow-dev-release`
-//      opt-in.
-//   6. `.gitattributes` enforces LF endings on `.sh` files.
-//   7. The Nginx cache contract from Round 11 is unchanged for
-//      shell files, `release.json`, and the SW file.
+// Builds without Flutter service worker registration still need to retire older workers.
 
 import 'dart:io';
 

@@ -176,7 +176,7 @@ void main() {
   );
 
   test(
-    'legacy-only vault retains its existing PIN list route',
+    'missing vault key blocks saved item listing without sending a PIN',
     () async {
       ZkActiveMvk.clear();
       final requests = <http.Request>[];
@@ -187,14 +187,19 @@ void main() {
           return http.Response('{"items":[]}', 200);
         }),
       );
-      await client.listVaultSecureItems(
-        vaultName: 'Synthetic',
-        pin: pin,
-        authToken: token,
+      await expectLater(
+        client.listVaultSecureItems(
+          vaultName: 'Synthetic',
+          pin: pin,
+          authToken: token,
+        ),
+        throwsA(isA<StateError>().having(
+          (error) => error.message,
+          'message',
+          'Vault encryption key is unavailable',
+        )),
       );
-      expect(requests.single.url.path, '/list-secure-items');
-      expect((jsonDecode(requests.single.body) as Map)['pin'], pin);
+      expect(requests, isEmpty);
     },
-    skip: !kEnableZkPinFreeSavedItemIndex,
   );
 }

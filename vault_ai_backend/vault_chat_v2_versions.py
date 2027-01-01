@@ -48,9 +48,7 @@ from types import MappingProxyType
 from typing import Mapping
 
 
-# =====================================================================
 # Per-layer revisions
-# =====================================================================
 
 BRAIN_V2_REVISION:           int = 1
 POLICY_V2_REVISION:          int = 1
@@ -60,7 +58,6 @@ PROMPT_REVISION:             int = 1
 INTEGRATION_V2_REVISION:     int = 1
 
 
-# =====================================================================
 # Revision-invariants floor (commit 8b)
 #
 # Each entry is the MINIMUM acceptable value for the matching
@@ -74,7 +71,6 @@ INTEGRATION_V2_REVISION:     int = 1
 # Monotonicity policy: revisions are append-only per repo
 # history. Do NOT decrement. Never re-use a stamp for a
 # different observable behavior.
-# =====================================================================
 
 MIN_LAYER_REVISIONS: Mapping[str, int] = MappingProxyType({
     "brain":              1,
@@ -86,9 +82,7 @@ MIN_LAYER_REVISIONS: Mapping[str, int] = MappingProxyType({
 })
 
 
-# =====================================================================
 # Combined stamp
-# =====================================================================
 
 def compute_v2_revision_stamp() -> str:
     """Return a compact multi-layer stamp for embedding in shadow

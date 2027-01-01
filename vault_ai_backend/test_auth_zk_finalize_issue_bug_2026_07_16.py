@@ -98,9 +98,7 @@ import pytest
 import auth_local
 
 
-# ============================================================
 # 1. Signature contract — permanent behavioral guards
-# ============================================================
 
 
 class IssueSessionTokenSignatureContractTests(unittest.TestCase):
@@ -130,9 +128,7 @@ class IssueSessionTokenSignatureContractTests(unittest.TestCase):
         self.assertIn("client_label", str(cm.exception))
 
 
-# ============================================================
 # 2. Normalize client label — behavioral
-# ============================================================
 
 
 class NormalizeClientLabelTests(unittest.TestCase):
@@ -221,14 +217,12 @@ class NormalizeClientLabelTests(unittest.TestCase):
         self.assertEqual(auth_local.normalize_client_label([]), "Unknown device")      # type: ignore[arg-type]
 
 
-# ============================================================
 # 3+4. TestClient behavioral fixtures for the ZK finalize routes.
 #
 # Structure: a small ``_FakeConn`` / ``_FakeCursor`` pair plays back a
 # preset sequence of ``fetchone()`` results. The route code executes
 # unchanged; only its I/O boundaries (DB, OPAQUE, rate limit,
 # ``issue_session_token``) are stubbed.
-# ============================================================
 
 
 def _b64url_no_pad(data: bytes) -> str:
@@ -341,9 +335,7 @@ class _ZkRouteHarness(unittest.TestCase):
         }
 
 
-# ------------------------------------------------------------
 # 3. ZK REGISTER FINALIZE
-# ------------------------------------------------------------
 
 
 class ZkRegisterFinalizeBehavioralTests(_ZkRouteHarness):
@@ -532,9 +524,7 @@ class ZkRegisterFinalizeBehavioralTests(_ZkRouteHarness):
         self.assertNotIn("Chrome/126", blob)
 
 
-# ------------------------------------------------------------
 # 4. ZK LOGIN FINALIZE
-# ------------------------------------------------------------
 
 
 class ZkLoginFinalizeBehavioralTests(_ZkRouteHarness):
@@ -634,7 +624,6 @@ class ZkLoginFinalizeBehavioralTests(_ZkRouteHarness):
         self.assertNotIn("Chrome/126", blob)
 
 
-# ============================================================
 # 5. Signup / legacy login — client_label wiring smoke tests
 #
 # These use ``mock.patch.object`` to intercept ``issue_session_token``
@@ -644,7 +633,6 @@ class ZkLoginFinalizeBehavioralTests(_ZkRouteHarness):
 # ``issue_session_token``, it passes ``client_label`` derived from
 # the User-Agent. Full end-to-end coverage of signup/login belongs
 # in test_auth_routes.py's real-DB integration suite.
-# ============================================================
 
 
 def _skip_if_no_test_db() -> None:
@@ -777,7 +765,6 @@ class LegacyLoginBehavioralWiringTest(unittest.TestCase):
         self.assertEqual(recorded[1]["client_label"], "Safari on macOS")
 
 
-# ============================================================
 # 6. Real-Postgres integration for the ZK finalize routes.
 #
 # These tests execute the actual auth_sessions INSERT and prove that
@@ -787,7 +774,6 @@ class LegacyLoginBehavioralWiringTest(unittest.TestCase):
 # they SKIP with a clear reason. Skips are NOT completion evidence;
 # see the file docstring — these must run in a Linux CI with the
 # Docker builder stage prerequisites installed.
-# ============================================================
 
 
 def _skip_if_no_opaque_wheel() -> None:

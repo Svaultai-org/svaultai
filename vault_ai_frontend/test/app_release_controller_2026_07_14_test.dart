@@ -1,23 +1,4 @@
-// 2026-07-14 (Round 10 — stale-cache fix): regression suite for
-// AppReleaseController.
-//
-// The controller MUST:
-//   * treat matching running/server release as a no-op;
-//   * treat differing running/server release as
-//     `updateAvailable == true`;
-//   * survive a failed release.json fetch WITHOUT clearing a
-//     previously-detected update signal;
-//   * survive a malformed release.json response WITHOUT crashing
-//     the session;
-//   * on `applyUpdateAndReload`:
-//       - unregister the service worker exactly once;
-//       - clear ONLY app-code cache entries (never auth/wallet);
-//       - reload the page exactly once;
-//       - record the target release for loop protection.
-//   * expose `sendShouldBeBlocked()` returning true when an update
-//     is pending — consumers gate Send on this.
-//   * suppress reload while a caller-provided `reloadAllowed`
-//     returns false (active broadcast).
+// An open tab can keep running an older build after deployment.
 
 import 'dart:convert';
 

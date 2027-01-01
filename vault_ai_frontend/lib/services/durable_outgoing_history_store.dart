@@ -147,7 +147,7 @@ class DurableOutgoingTx {
       return double.tryParse(s);
     }
 
-    // 2026-07-14 (Round 7 hardening): make the parser polymorphic
+    // Make the parser polymorphic
     // across ETH / SOL / TRON. Each backend history endpoint uses
     // the same overall shape but with network-specific identity /
     // fee field names. Resolve to the same client-facing

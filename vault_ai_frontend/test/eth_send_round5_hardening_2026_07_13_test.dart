@@ -1,25 +1,4 @@
-// 2026-07-13 (Round 5 hardening): regression fixtures for the
-// second-canary + production-UX fixes.
-//
-// Round-4 landed the visibility gate + integer-exact fee gate
-// under Sepolia unit tests. Round 5 wires the production path
-// (asset-detail Send opener) to actually pass the wei-balance hooks
-// so the exact fee gate runs, adds a Max action, an "Available:"
-// line, and an optimistic-debit callback on successful broadcast.
-// This file locks that in and adds the SUCCESSFUL production
-// canary as a positive regression alongside the failed one.
-//
-// Production canary that SUCCEEDED (do NOT rebroadcast — fixtures
-// are declarative):
-//   sender      = 0xDA3D577784075Eb7011E60Cb8A5f0AE33f682855
-//   recipient   = 0x7C49215A2cB86aaC3e6308EA4D6206912578e870
-//   amount      = 0.0056 ETH
-//   local hash  = 0x103efd24c2d6692f2f282f1cf1985ead4bbee00ee654a69dfdc92b224d84de4b
-//   backend outcome: submitted → later confirmed on-chain
-//   Activity showed the outgoing tx immediately.
-//
-// The failed canary regression (Round 4) still lives in
-// `eth_send_canary_correctness_2026_07_13_test.dart`.
+// Check send visibility and exact fee handling on the production path.
 
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -315,7 +294,7 @@ void main() {
   });
 
   group('Max action — integer-exact reservation', () {
-    // 2026-07-14 (Round 8 hardening): the Round-5 Max button used a
+    // The Round-5 Max button used a
     // hard-coded `21000 * 100 gwei` reserve. That was replaced with
     // an authoritative-fee-only architecture: Max fails closed
     // when no draft exists so the fee is unknown, and uses the
@@ -325,7 +304,7 @@ void main() {
         'ETH Max without destination fails closed asking for '
         'destination (no hard-coded reserve, no draft required)',
         (tester) async {
-      // 2026-07-14 (Round 10 — Max UX): the property this test
+      // The property this test
       // originally proved — no hard-coded 21000×100 gwei fallback —
       // is still enforced by the source-level assertion in the
       // Round-8 test file. Under the Round-10 architecture, Max
@@ -390,7 +369,7 @@ void main() {
     testWidgets(
         'Max when balance-wei hook returns null → hard-gate error, '
         'no draft', (tester) async {
-      // 2026-07-14 (Round 10 — Max UX): Max now requires a valid
+      // Max now requires a valid
       // destination before it can consult the balance hook (fee
       // estimate depends on the destination). Enter one so the
       // balance-null branch is what actually blocks.
@@ -572,7 +551,7 @@ void main() {
         'input': '0x0000000000000000000000000000000000000000',
         'expectError': null
       },
-      // 2026-07-14 (Round 6): the lowercase-legal case was
+      // The lowercase-legal case was
       // previously the sender's own address in lowercase. Since
       // self-send now blocks, use a DIFFERENT recipient.
       {

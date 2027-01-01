@@ -39,7 +39,7 @@ void main() {
 
       final start = src.indexOf('Future<void> _loadAddressAndBalance');
       expect(start, greaterThan(0));
-      final scope = src.substring(start, start + 4000);
+      final scope = src.substring(start, src.indexOf('\n  }', start));
 
 
 
@@ -66,7 +66,8 @@ void main() {
 
 
       expect(
-        scope.contains("_balanceReason = 'no_wallet_yet'"),
+        scope.substring(scope.indexOf('case DashboardAssetLiveStateKind.noWallet:'))
+            .split('break;').first.contains("_balanceReason = 'no_wallet_yet'"),
         isTrue,
         reason: 'noWallet kind from the shared loader must map to '
             '_balanceReason=no_wallet_yet, not rpc_error.',
@@ -94,7 +95,7 @@ void main() {
 
     test('_loadAddressAndBalance only calls _loadBalance AFTER a '
         'non-empty address is confirmed', () {
-      // 2026-07-13 (Round 5 hardening): the scope-window heuristic
+      // The scope-window heuristic
       // this test used (`start + 3500`) fell out of alignment when
       // `_loadAddressAndBalance` grew a raw-integer-balance follow-
       // up call. Instead, verify the semantic directly by searching

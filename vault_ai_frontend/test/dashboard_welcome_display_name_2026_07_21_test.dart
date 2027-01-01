@@ -1,14 +1,4 @@
-// Regression for the c2f917e production report:
-//
-//   Dashboard welcome shows "Welcome to Yola" where "Yola" is the
-//   vault_name. The vault_name is the user's login identity and
-//   AI identity — it should NOT be the visible greeting. Use the
-//   display_name instead.
-//
-// Fix contract:
-//   * Primary greeting reads from app.displayName.
-//   * Neutral fallback "Welcome to your vault" when no displayName.
-//   * Never greets using the vault_name.
+// Greet the user by their display name, keeping the vault name private.
 
 import 'dart:io';
 

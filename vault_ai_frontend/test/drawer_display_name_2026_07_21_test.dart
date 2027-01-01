@@ -1,12 +1,4 @@
-// Regression for the 2026-07-21 production report:
-//
-//   The hamburger drawer header still displays the internal
-//   vault_name ("Yola") after deployment e797516. The vault_name is
-//   the login/AI identity — never a user-visible label. Every
-//   user-facing surface must use display_name with a neutral fallback.
-//
-// This file locks the drawer + adjacent user-visible surfaces to
-// display_name.
+// Show the display name or a neutral fallback. Keep the sign-in name private.
 
 import 'dart:io';
 

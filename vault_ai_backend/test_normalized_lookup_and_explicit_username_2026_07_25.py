@@ -22,9 +22,7 @@ from unittest import mock
 import main as m
 
 
-# =====================================================================
 # Bug 1 -- _normalize_asset_lookup_key
-# =====================================================================
 
 class NormalizeAssetLookupKeyTest(unittest.TestCase):
 
@@ -76,9 +74,7 @@ class NormalizeAssetLookupKeyTest(unittest.TestCase):
         )
 
 
-# =====================================================================
 # Bug 1 -- retrieve_saved_asset_by_exact_name via mocked DB
-# =====================================================================
 
 class _FakeConn:
     """A minimal psycopg2-like connection whose cursor(fetchone,
@@ -253,9 +249,7 @@ class RetrieveSavedAssetByExactNameTest(unittest.TestCase):
             self.assertEqual(params[0], "vault-target")
 
 
-# =====================================================================
 # Bug 1 -- _try_exact_saved_name_early_return
-# =====================================================================
 
 class EarlyReturnProbeTest(unittest.TestCase):
 
@@ -338,9 +332,7 @@ class EarlyReturnProbeTest(unittest.TestCase):
         self.assertIn("show me things", calls)
 
 
-# =====================================================================
 # Bug 1 -- display label preservation
-# =====================================================================
 
 class DisplayLabelPreservationTest(unittest.TestCase):
     """The user's original saved name is preserved in the DB row.
@@ -359,9 +351,7 @@ class DisplayLabelPreservationTest(unittest.TestCase):
         self.assertEqual(got["saved_name"], "naim id")
 
 
-# =====================================================================
 # Bug 1 -- unrelated labels do NOT falsely match
-# =====================================================================
 
 class NoFalseMatchTest(unittest.TestCase):
 
@@ -381,9 +371,7 @@ class NoFalseMatchTest(unittest.TestCase):
         self.assertIsNone(got)
 
 
-# =====================================================================
 # Bug 2 -- _extract_explicit_email
-# =====================================================================
 
 class ExtractExplicitEmailTest(unittest.TestCase):
 
@@ -439,9 +427,7 @@ class ExtractExplicitEmailTest(unittest.TestCase):
         self.assertIsNone(m._extract_explicit_email(huge))
 
 
-# =====================================================================
 # Bug 2 -- no sensitive values leak from the extractor into logs
-# =====================================================================
 
 class NoSensitiveLeakageTest(unittest.TestCase):
     """The extractor itself never logs or returns anything except
@@ -456,9 +442,7 @@ class NoSensitiveLeakageTest(unittest.TestCase):
         self.assertNotIn(" ", got)
 
 
-# =====================================================================
 # Bug 2 -- pending_login_draft field shape stays backward-compatible
-# =====================================================================
 
 class PendingLoginDraftShapeTest(unittest.TestCase):
     """Both confirm-save handlers (main.py:13552 legacy confirm and

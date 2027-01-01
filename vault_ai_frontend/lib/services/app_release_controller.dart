@@ -1,4 +1,4 @@
-/// 2026-07-14 (Round 10 — stale-cache fix): frontend release-update
+/// Frontend release-update
 /// controller.
 ///
 /// Svaultai is a financial web application. Users must NOT need

@@ -1,24 +1,4 @@
-// Regression tests for the 2026-07-22 chat typing-indicator
-// identity fix, plus the 2026-07-22 correction that removed the
-// hardcoded assistant-name constant.
-//
-// Contract:
-//
-//   * The typing indicator label is composed from the user-chosen
-//     vault name (``AppState.vaultName``), which is dynamic per
-//     session.
-//   * A user whose vault is named "Brain" sees
-//     "Brain is thinking...".
-//   * A user whose vault is named "My Safe" sees
-//     "My Safe is thinking...".
-//   * A user whose vault is named "Family Vault" sees
-//     "Family Vault is thinking...".
-//   * The typing indicator MUST NEVER be composed from the owner's
-//     display name (that was the incident bug — "Chosen is
-//     thinking..." for a user named Chosen).
-//   * There is NO ``kAssistantName`` / ``vault_identity.dart`` /
-//     hardcoded assistant-name literal anywhere in production
-//     code. The intermediate hardcode has been removed.
+// Keep the typing indicator visible while the assistant is processing a turn.
 
 library;
 

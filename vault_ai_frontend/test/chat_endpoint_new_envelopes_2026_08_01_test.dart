@@ -1,17 +1,4 @@
-// 2026-07-31 frontend-contract tests for the two backend envelope
-// changes shipped in d184d22 (Codex blockers 1 and 2).
-//
-// This file proves that Flutter parses the EXACT payload the backend
-// now emits AND renders it as a structured card — never as plain
-// assistant text. If the backend contract regresses (say, someone
-// renames `files` back to `options`, or drops the router-V1 wrapper
-// around a credential draft), these tests fail loudly.
-//
-// The tests exercise the parser layer directly. Widget-render tests
-// for the same shapes live in file_disambiguation_card_test.dart
-// (which the router's disambiguation output feeds into as-is) and
-// vault_chat_card_stream_parser_2026_07_12_test.dart (which the
-// router's generated-login envelope feeds into as-is).
+// Check how Flutter parses file matches and generated login drafts from /chat.
 
 import 'dart:convert';
 
@@ -27,14 +14,7 @@ import 'package:vault_ai_frontend/ui/chat/chat_cards.dart';
 import 'package:vault_ai_frontend/ui/chat/chat_models.dart';
 import 'package:vault_ai_frontend/ui/vault_chat_cards.dart';
 
-// ---------------------------------------------------------------------------
-// Fixtures — captured VERBATIM from the backend endpoint tests
-// (test_chat_endpoint_deterministic_2026_08_01.py evidence dump).
-// ---------------------------------------------------------------------------
-
-// Blocker 1 evidence: an actual `file_disambiguation` envelope
-// captured from POST /chat with 2 candidates. Uses `files` (not
-// `options`) — the field name Flutter reads.
+// Flutter expects candidates in `files`.
 const String kBackendDisambigJson = '''
 {
   "type":  "file_disambiguation",
@@ -75,15 +55,8 @@ const String kBackendDisambigJson = '''
 }
 ''';
 
-// Blocker 2 evidence: an actual `vault_chat_card` envelope
-// wrapping a generated-login draft, captured from POST /chat.
-// The Flutter parser at vault_chat_stream_parser.dart:88-168
-// requires this exact wrapper shape.
-// 2026-08-01 UPDATED — the backend now populates the `card` sub-dict
-// with the actual credential values so the Flutter renderer can show
-// service / username / password / draft_id + Save/Cancel buttons.
-// The whole /chat SSE stream is AES-GCM encrypted; the plaintext
-// password never crosses the trust boundary in the clear.
+// The encrypted chat stream carries these fields inside the card so the
+// user can review the generated login before saving it.
 const String kBackendCredDraftJson = '''
 {
   "type":    "vault_chat_card",
@@ -110,11 +83,7 @@ const String kBackendCredDraftJson = '''
 }
 ''';
 
-// A regression-fossil: what the backend used to emit BEFORE d184d22.
-// The parser must NOT accept this — it degraded to plain text in
-// production. If someone reverts blocker #2, this fixture becomes a
-// real envelope again and the "must not parse" assertion below
-// catches it.
+// Unwrapped drafts used to appear as plain text.
 const String kOldBrokenCredDraftJson = '''
 {
   "type":            "vault_generated_login_card",
@@ -128,11 +97,7 @@ const String kOldBrokenCredDraftJson = '''
 }
 ''';
 
-// Another regression-fossil: the backend used to emit `options` in
-// the disambiguation envelope. Flutter would fall through and render
-// an empty candidate list. If someone reverts blocker #1, this
-// fixture becomes real again and the "must render 0 files" assertion
-// below catches it.
+// Older responses used `options`, which left the file picker empty.
 const String kOldBrokenDisambigJson = '''
 {
   "type":            "file_disambiguation",
@@ -146,9 +111,7 @@ const String kOldBrokenDisambigJson = '''
 }
 ''';
 
-// ---------------------------------------------------------------------------
-// Blocker 1 — file_disambiguation.files parser + renderer
-// ---------------------------------------------------------------------------
+// File matches
 
 void _testBlocker1() {
   group('Blocker 1: file_disambiguation.files', () {
@@ -251,8 +214,7 @@ void _testBlocker1() {
     );
 
     test(
-        'regression-fossil: the OLD `options` envelope produces an '
-        'empty files list — exactly the empty-render bug Codex flagged', () {
+        'legacy `options` responses yield an empty file list', () {
       final decoded =
           jsonDecode(kOldBrokenDisambigJson) as Map<String, dynamic>;
       // The parser cast at main.dart:11204 uses `decoded['files']`.
@@ -270,9 +232,7 @@ void _testBlocker1() {
   });
 }
 
-// ---------------------------------------------------------------------------
-// Blocker 2 — vault_chat_card + card.cardType=vault_generated_login_card
-// ---------------------------------------------------------------------------
+// Generated login cards
 
 void _testBlocker2() {
   group('Blocker 2: vault_chat_card generated-login envelope', () {

@@ -1,44 +1,4 @@
-// 2026-07-18 (production black-screen fix): regression suite for the
-// startup crash reproduced on commits 0875667..dc781d3..698c4b8.
-//
-// SYMPTOM
-//   The web release built by `flutter build web --release` with no
-//   `--dart-define=BACKEND_BASE_URL=...` override crashed at startup
-//   with an uncaught StateError before `runApp` was called. Browser
-//   console showed a bare minified stack:
-//
-//     Object.d (main.dart.js:3875:20)         ← Dart throwException
-//     main.dart.js:35957:15                    ← the actual throw
-//     bpt.a (main.dart.js:5247:63)             ← zone-guard trampoline
-//     bpt.$2 (main.dart.js:54894:14)
-//
-//   Line 35957 minified to the compiled form of the release-HTTPS
-//   guard at main.dart:648-654:
-//
-//     if (kReleaseMode && !backendBaseUrl.startsWith('https://')) {
-//       throw StateError('BACKEND_BASE_URL must use https:// ...');
-//     }
-//
-// ROOT CAUSE
-//   The `backendBaseUrl` getter (main.dart:125-129) branched on
-//   `kReleaseMode && !kIsWeb` to return the production API host,
-//   leaving web release with `String.fromEnvironment('BACKEND_BASE_URL',
-//   defaultValue: 'http://localhost:8000')` — which fails the HTTPS
-//   guard, which throws, which is uncaught (the guard runs BEFORE
-//   `runZonedGuarded`), which yields the black screen.
-//
-// FIX
-//   Drop the `&& !kIsWeb` gate: web release ALSO uses the production
-//   API host by default. Both platforms hit the same FastAPI service
-//   today. If they ever need to diverge, introduce a separate
-//   `_kWebProductionBaseUrl` constant — do NOT reintroduce a
-//   `!kIsWeb` gate that leaves web release resolving to localhost.
-//
-// This suite pins the fix at the source level. It cannot exercise the
-// getter directly under the VM (there `kReleaseMode == false` and
-// `kIsWeb == false`, so the fallback branch always runs), so it uses
-// source-level assertions that are compile-time-equivalent to the
-// runtime behaviour.
+// Check the API address used by the release build.
 
 import 'dart:io';
 

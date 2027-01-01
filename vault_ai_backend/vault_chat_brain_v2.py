@@ -123,9 +123,7 @@ from vault_chat_shadow_recorder_v2 import build_and_log_diff
 logger = logging.getLogger(__name__)
 
 
-# =====================================================================
 # Feature-flag reader
-# =====================================================================
 
 MODE_OFF:     str = "off"
 MODE_SHADOW:  str = "shadow"
@@ -153,10 +151,8 @@ def v1_fallback_enabled() -> bool:
     return (os.environ.get(_ENV_V1_FALLBACK) or "").strip().lower() == "on"
 
 
-# =====================================================================
 # Execution phase (V2ExecutionPhase) -- side-effect boundary for
 # V1 fallback eligibility.
-# =====================================================================
 
 class V2ExecutionPhase(str, Enum):
     READ_ONLY            = "READ_ONLY"
@@ -174,9 +170,7 @@ _FALLBACK_ELIGIBLE_PHASES: frozenset[V2ExecutionPhase] = frozenset({
 })
 
 
-# =====================================================================
 # Reply rendering
-# =====================================================================
 
 CONTROLLED_ERROR_REPLY: str = (
     "Sorry - I ran into a problem handling that. Please try again."
@@ -210,9 +204,7 @@ def _render_reply(
     return router_result.reply_text or CONTROLLED_ERROR_REPLY
 
 
-# =====================================================================
 # Snapshot construction (redacted)
-# =====================================================================
 
 @dataclass(frozen=True)
 class _V2Snapshot:
@@ -314,9 +306,7 @@ def _focus_to_view(focus: Optional[ConversationalFocus]) -> Optional[dict]:
     }
 
 
-# =====================================================================
 # BrainResult-like return type
-# =====================================================================
 
 @dataclass(frozen=True)
 class BrainV2Result:
@@ -341,18 +331,14 @@ CONTROLLED_UNAVAILABLE_RESULT: BrainV2Result = BrainV2Result(
 )
 
 
-# =====================================================================
 # ai_provider getter (indirect so tests can inject)
-# =====================================================================
 
 def _default_ai_provider():
     from vault_ai_provider import chat_complete_with_fallback
     return chat_complete_with_fallback
 
 
-# =====================================================================
 # Authoritative v2 execution
-# =====================================================================
 
 async def run_v2_authoritative(
     *,
@@ -426,9 +412,7 @@ async def run_v2_authoritative(
             ),
         )
 
-    # -------------------------------------------------------------
     # Cross the side-effect boundary. From here on, no fallback.
-    # -------------------------------------------------------------
     phase = V2ExecutionPhase.INTEGRATION_STARTED
     try:
         integration_result = apply_router_result_v2(
@@ -511,9 +495,7 @@ def _handle_on_exception(
     )
 
 
-# =====================================================================
 # Shadow run (read-only, full stack)
-# =====================================================================
 
 async def run_v2_shadow(
     *,

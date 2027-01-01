@@ -254,9 +254,7 @@ void main() {
     });
   });
 
-  // -------------------------------------------------------------------
   // postInheritanceClientDiagnostic — fire-and-forget contract
-  // -------------------------------------------------------------------
   //
   // Proves that no matter what the backend does to the diagnostic
   // POST — HTTP 500, HTTP 502 with a garbage body, HTTP 422 schema
@@ -414,9 +412,7 @@ void main() {
     });
   });
 
-  // -------------------------------------------------------------------
   // reveal-flow source contract — main.dart
-  // -------------------------------------------------------------------
   //
   // Locks the wire-order of the reveal catch: the "no second toast"
   // and "reveal shows the classifier's reference tag" invariants
@@ -586,9 +582,7 @@ void main() {
     });
   });
 
-  // -------------------------------------------------------------------
   // Stage-aware classification (2026-07-22)
-  // -------------------------------------------------------------------
   //
   // The decrypt pipeline now wraps every failing stage in
   // InheritanceRevealStageException(stage, cause). The classifier

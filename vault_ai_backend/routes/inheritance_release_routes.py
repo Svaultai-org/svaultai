@@ -80,9 +80,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
-# ---------------------------------------------------------------------
 # Configuration
-# ---------------------------------------------------------------------
 
 
 def _cooldown_days() -> int:
@@ -126,9 +124,7 @@ def _device_auth_ttl() -> timedelta:
     return timedelta(hours=hours)
 
 
-# ---------------------------------------------------------------------
 # Helpers
-# ---------------------------------------------------------------------
 
 
 _STATES_ALLOWED_TO_REQUEST = {"credentials_saved"}
@@ -265,9 +261,7 @@ def _escrow_state_or_no_credentials(link: dict) -> str:
     return link.get("pairing_state") or "paired_no_credentials"
 
 
-# ---------------------------------------------------------------------
 # Notifications
-# ---------------------------------------------------------------------
 
 
 def _notify(vault_id: str, kind: str, *,
@@ -299,9 +293,7 @@ _NOTIFY_KIND_CLAIMED = "inheritance_claimed"
 _NOTIFY_KIND_RELEASED = "inheritance_released"
 
 
-# ---------------------------------------------------------------------
 # Request / response models
-# ---------------------------------------------------------------------
 
 
 class _LinkOnlyBody(BaseModel):
@@ -365,9 +357,7 @@ class RetrievedCredentialPackage(BaseModel):
     pairing_state: str
 
 
-# ---------------------------------------------------------------------
 # Endpoints — access request lifecycle
-# ---------------------------------------------------------------------
 
 
 @router.post("/inheritance/access/request", response_model=AccessStatusResponse)
@@ -682,9 +672,7 @@ def access_status(
     )
 
 
-# ---------------------------------------------------------------------
 # Retrieve encrypted credential package (beneficiary-side)
-# ---------------------------------------------------------------------
 
 
 @router.get(
@@ -761,9 +749,7 @@ def retrieve_credentials(
     )
 
 
-# ---------------------------------------------------------------------
 # Device authorization (one-time enrollment token)
-# ---------------------------------------------------------------------
 
 
 def _revoke_active_device_authorizations(cur, *, link_id: int) -> None:

@@ -82,16 +82,12 @@ from typing import Any, Mapping, Optional, Tuple
 from vault_chat_confidence_thresholds import is_valid_confidence
 
 
-# -------------------------------------------------------------------
 # Schema version — bump requires an explicit migration path.
-# -------------------------------------------------------------------
 
 SEMANTIC_DECISION_V2_SCHEMA_VERSION: int = 1
 
 
-# -------------------------------------------------------------------
 # Closed enums (intent, target_kind, op, operation, action).
-# -------------------------------------------------------------------
 
 INTENT_EDIT_DRAFT:              str = "edit_draft"
 INTENT_CREATE_DRAFT:            str = "create_draft"
@@ -188,9 +184,7 @@ _ACTION_COMPATIBLE_TARGET_KINDS: Mapping[str, frozenset[str]] = MappingProxyType
 })
 
 
-# -------------------------------------------------------------------
 # Sentinel for "no value present in a patch item"
-# -------------------------------------------------------------------
 
 class _NoValueType:
     """Sentinel meaning 'the JSON did not carry a value for this
@@ -212,9 +206,7 @@ class _NoValueType:
 NO_VALUE: _NoValueType = _NoValueType()
 
 
-# -------------------------------------------------------------------
 # Dataclasses
-# -------------------------------------------------------------------
 
 @dataclass(frozen=True)
 class TargetRef:
@@ -336,9 +328,7 @@ class SemanticDecisionV2:
         return self.intent == INTENT_FALLTHROUGH
 
 
-# -------------------------------------------------------------------
 # Validation error
-# -------------------------------------------------------------------
 
 class SemanticDecisionValidationError(ValueError):
     """Structural validator refused a decision. The message is
@@ -346,9 +336,7 @@ class SemanticDecisionValidationError(ValueError):
     populate ``SemanticDecisionV2.error``)."""
 
 
-# -------------------------------------------------------------------
 # Fallthrough factory (used by the parser on any error path).
-# -------------------------------------------------------------------
 
 def make_fallthrough(error: str, confidence: float = 0.0,
                      reason: str = "") -> SemanticDecisionV2:
@@ -371,9 +359,7 @@ def make_fallthrough(error: str, confidence: float = 0.0,
     )
 
 
-# -------------------------------------------------------------------
 # Validator (dict -> SemanticDecisionV2) — strict, raises on error.
-# -------------------------------------------------------------------
 
 _ALLOWED_TOP_LEVEL_KEYS: frozenset[str] = frozenset({
     "schema_version", "intent", "target",
@@ -631,9 +617,7 @@ def _validate_authorization(
     return Authorization(granted=granted, scope=scope)
 
 
-# -------------------------------------------------------------------
 # Parser (never raises)
-# -------------------------------------------------------------------
 
 def parse_semantic_decision_v2(
     text: str,

@@ -109,9 +109,7 @@ def _make_fallthrough(reason: str, raw: str = "") -> Decision:
     )
 
 
-# -------------------------------------------------------------------
 # Prompt authoring
-# -------------------------------------------------------------------
 
 _SYSTEM_PROMPT: str = """\
 You are the intent arbiter for the VaultAI chat brain — a
@@ -319,9 +317,7 @@ def build_prompt(snapshot: TurnSnapshot) -> list[dict]:
     ]
 
 
-# -------------------------------------------------------------------
 # JSON parsing + validation
-# -------------------------------------------------------------------
 
 def _extract_json_object(text: str) -> Optional[dict]:
     """Salvage the first balanced JSON object from the string.
@@ -470,9 +466,7 @@ def _validate_decision(raw_obj: dict) -> Decision:
     )
 
 
-# -------------------------------------------------------------------
 # LLM call
-# -------------------------------------------------------------------
 
 async def decide(
     snapshot: TurnSnapshot,

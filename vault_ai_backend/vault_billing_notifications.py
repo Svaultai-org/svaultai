@@ -42,10 +42,8 @@ from typing import Iterable, Optional
 logger = logging.getLogger(__name__)
 
 
-# ---------------------------------------------------------------------------
 # Notification kinds — stable enum surfaced in the notifications table.
 # The frontend keys off these strings to render the correct banner.
-# ---------------------------------------------------------------------------
 
 NOTIFY_KIND_PAYMENT_FAILED         = "billing.payment_failed"
 NOTIFY_KIND_PAYMENT_RECOVERED      = "billing.payment_recovered"
@@ -60,11 +58,9 @@ ALL_BILLING_KINDS: frozenset[str] = frozenset({
 })
 
 
-# ---------------------------------------------------------------------------
 # Copy — kept short + honest. No marketing wording. Same string used for
 # both the in-app banner title/body and the email subject/preview so
 # ops can grep production for either surface.
-# ---------------------------------------------------------------------------
 
 _COPY: dict[str, tuple[str, str]] = {
     NOTIFY_KIND_PAYMENT_FAILED: (
@@ -98,9 +94,7 @@ def _copy_for(kind: str) -> tuple[str, str]:
     return _COPY.get(kind, (kind, ""))
 
 
-# ---------------------------------------------------------------------------
 # Vault fan-out — one banner per vault in the account.
-# ---------------------------------------------------------------------------
 
 def _vault_ids_for_account(account_id: str) -> list[str]:
     """Return every vault_id owned by ``account_id``. Best-effort:
@@ -190,9 +184,7 @@ def _dispatch_billing_email(
         pass
 
 
-# ---------------------------------------------------------------------------
 # Public API — one function per notification kind.
-# ---------------------------------------------------------------------------
 
 def _fanout(
     account_id: str,

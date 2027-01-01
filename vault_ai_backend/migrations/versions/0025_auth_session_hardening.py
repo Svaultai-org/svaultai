@@ -91,12 +91,10 @@ depends_on: Union[str, list[str], None] = None
 
 
 def upgrade() -> None:
-    # -------------------------------------------------------------
     # 1. Additive columns on auth_sessions.
     #    IF NOT EXISTS covers the re-run-inside-a-manual-transaction
     #    case; the primary idempotency guarantee remains Alembic's
     #    version-table check.
-    # -------------------------------------------------------------
     op.execute(
         """
         ALTER TABLE auth_sessions
@@ -107,10 +105,8 @@ def upgrade() -> None:
         """
     )
 
-    # -------------------------------------------------------------
     # 2. Length CHECK constraints.
     #    Both NULL-safe so they never fail against existing rows.
-    # -------------------------------------------------------------
     op.execute(
         """
         DO $$
@@ -144,14 +140,12 @@ def upgrade() -> None:
         """
     )
 
-    # -------------------------------------------------------------
     # 3. Deterministic backfill.
     #    Must run BEFORE the single-session partial UNIQUE index
     #    (step 4). Any vault that today has more than one
     #    unrevoked session, or a lone-but-expired unrevoked row,
     #    is consolidated to at-most one live row.
     #    Deterministic tie-break: token_id DESC after issued_at DESC.
-    # -------------------------------------------------------------
     op.execute(
         """
         WITH ranked AS (
@@ -175,11 +169,9 @@ def upgrade() -> None:
         """
     )
 
-    # -------------------------------------------------------------
     # 4. The load-bearing single-session invariant.
     #    Partial UNIQUE index enforces at-most-one unrevoked row
     #    per vault, at the DB level, under any concurrency model.
-    # -------------------------------------------------------------
     op.execute(
         """
         CREATE UNIQUE INDEX IF NOT EXISTS
@@ -189,11 +181,9 @@ def upgrade() -> None:
         """
     )
 
-    # -------------------------------------------------------------
     # 5. Partial UNIQUE index on token_id_hash so the public session
     #    reference the future GET /auth/sessions returns is globally
     #    unique. NULLs are excluded (pre-migration rows lack a hash).
-    # -------------------------------------------------------------
     op.execute(
         """
         CREATE UNIQUE INDEX IF NOT EXISTS
@@ -203,11 +193,9 @@ def upgrade() -> None:
         """
     )
 
-    # -------------------------------------------------------------
     # 6. Query-support index for the bounded active-session scan
     #    used by the future vault-scoped hash lookup (pre-migration
     #    rows are matched by iterating this partial index).
-    # -------------------------------------------------------------
     op.execute(
         """
         CREATE INDEX IF NOT EXISTS
@@ -217,11 +205,9 @@ def upgrade() -> None:
         """
     )
 
-    # -------------------------------------------------------------
     # 7. Security-events audit table.
     #    No IP, no User-Agent, no token identifier, no vault
     #    plaintext. Length caps prevent runaway blobs.
-    # -------------------------------------------------------------
     op.execute(
         """
         CREATE TABLE IF NOT EXISTS vault_security_events (
@@ -247,7 +233,6 @@ def upgrade() -> None:
         """
     )
 
-    # -------------------------------------------------------------
     # 8. Emit one 'single-session-migration' event per affected
     #    vault. This migration is the FIRST writer of the reason
     #    value 'single-session-migration' in DB history, so
@@ -256,7 +241,6 @@ def upgrade() -> None:
     #    Rationale: emit AFTER creating the events table so the
     #    events end up in the same schema shape the runtime code
     #    will read.
-    # -------------------------------------------------------------
     op.execute(
         """
         INSERT INTO vault_security_events (vault_id, event_type, client_label)

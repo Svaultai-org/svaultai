@@ -80,10 +80,8 @@ from vault_kdf_generation import (
 from fastapi import HTTPException
 
 
-# ---------------------------------------------------------------------------
 # Minimal in-memory PG fake — shared shape with the earlier test
 # file. Kept inline so this suite has no cross-file test coupling.
-# ---------------------------------------------------------------------------
 
 
 class _FakeCursor:
@@ -175,9 +173,7 @@ def _add_vault(db: InMemoryVaultDb, *, pin: str,
     return vault_id
 
 
-# ===========================================================================
 # Test 4 (spec) — modern client MUST send KDF fields
-# ===========================================================================
 
 
 class ModernClientRequiresKdfFields(unittest.TestCase):
@@ -222,10 +218,8 @@ class ModernClientRequiresKdfFields(unittest.TestCase):
             self.assertNotIn(k, exc.detail)
 
 
-# ===========================================================================
 # Test 5 (spec) — stale salt still returns 409, not 400. Coexistence
 # with the modern-client enforcement above.
-# ===========================================================================
 
 
 class StaleSaltReturnsGenerationStaleNot400(unittest.TestCase):
@@ -264,10 +258,8 @@ class StaleSaltReturnsGenerationStaleNot400(unittest.TestCase):
         self.assertEqual(cm.exception.detail["code"], KDF_STALE_CODE)
 
 
-# ===========================================================================
 # Test 6 (spec) — mismatched key with CURRENT metadata. The exact
 # production failure mode: gate passes, decrypt fails.
-# ===========================================================================
 
 
 class MismatchedKeyWithCurrentMetadata(unittest.TestCase):
@@ -336,9 +328,7 @@ class MismatchedKeyWithCurrentMetadata(unittest.TestCase):
         )
 
 
-# ===========================================================================
 # Test 8 (spec) — real session-termination codes still terminate.
-# ===========================================================================
 
 
 class SessionTerminationCodesUnchanged(unittest.TestCase):
@@ -374,9 +364,7 @@ class SessionTerminationCodesUnchanged(unittest.TestCase):
         self.assertIn("invalid_session", session_codes)
 
 
-# ===========================================================================
 # Fingerprint helper safety
-# ===========================================================================
 
 
 class FingerprintHelperSafety(unittest.TestCase):

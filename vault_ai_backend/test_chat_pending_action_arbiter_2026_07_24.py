@@ -67,9 +67,7 @@ class TestArbiter(unittest.TestCase):
     def tearDown(self):
         reset_chat_state_backend_for_tests()
 
-    # ---------------------------------------------------------------
     # Core: stale attachment without binding is invisible.
-    # ---------------------------------------------------------------
 
     def test_stale_uploaded_file_without_binding_is_invisible(self):
         """The root cause. get_pending_named_file may return a row
@@ -82,9 +80,7 @@ class TestArbiter(unittest.TestCase):
         )
         self.assertEqual(pending.kind, self.pa.KIND_NONE)
 
-    # ---------------------------------------------------------------
     # Core: delete beats attachment when both are live.
-    # ---------------------------------------------------------------
 
     def test_pending_delete_wins_over_bound_attachment(self):
         """Even if a session has a fresh attachment binding, if a
@@ -115,9 +111,7 @@ class TestArbiter(unittest.TestCase):
         self.assertEqual(pending.kind, self.pa.KIND_DELETE_SECURE_ITEM)
         self.assertTrue(pending.is_destructive)
 
-    # ---------------------------------------------------------------
     # Session isolation
-    # ---------------------------------------------------------------
 
     def test_binding_for_other_session_is_invisible(self):
         """A pending attachment bound to session A must not show
@@ -134,9 +128,7 @@ class TestArbiter(unittest.TestCase):
         )
         self.assertEqual(pending.kind, self.pa.KIND_NONE)
 
-    # ---------------------------------------------------------------
     # Expiry handling
-    # ---------------------------------------------------------------
 
     def test_expired_delete_is_invisible(self):
         """Expired pending delete must not appear as active."""
@@ -158,9 +150,7 @@ class TestArbiter(unittest.TestCase):
         )
         self.assertEqual(pending.kind, self.pa.KIND_NONE)
 
-    # ---------------------------------------------------------------
     # None is well-formed
-    # ---------------------------------------------------------------
 
     def test_none_pending_returns_none_kind(self):
         pending = self.pa.read_active_pending(
@@ -171,9 +161,7 @@ class TestArbiter(unittest.TestCase):
         self.assertFalse(pending.is_destructive)
         self.assertEqual(pending.action_id, "")
 
-    # ---------------------------------------------------------------
     # to_prompt_dict never leaks vault_id / metadata plaintext
-    # ---------------------------------------------------------------
 
     def test_prompt_dict_shape(self):
         from vault_secure_item_delete_confirmation import (

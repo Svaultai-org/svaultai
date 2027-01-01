@@ -71,7 +71,7 @@ def _b64url_no_pad(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).decode("ascii").rstrip("=")
 
 
-# --- Fake DB shims (mirror the pattern from the sibling test file) ---
+# Fake DB shims (mirror the pattern from the sibling test file)
 
 
 class _RecordingCursor:
@@ -135,7 +135,7 @@ def _build_app():
     return app
 
 
-# --- Test constants ---
+# Test constants
 
 
 _VAULT_ID = "11111111-1111-1111-1111-111111111111"
@@ -224,9 +224,7 @@ def _run_register(payload: Dict[str, Any], *, verifier_free: bool = False,
     return resp, conn
 
 
-# ---------------------------------------------------------------------
 # 1. Required-field validation
-# ---------------------------------------------------------------------
 
 
 class RequiredFieldTests(unittest.TestCase):
@@ -300,9 +298,7 @@ class BoundsTests(unittest.TestCase):
         self.assertEqual(resp.status_code, 200, resp.text)
 
 
-# ---------------------------------------------------------------------
 # 2. Values reach the vaults INSERT
-# ---------------------------------------------------------------------
 
 
 class VaultsInsertTests(unittest.TestCase):
@@ -355,9 +351,7 @@ class VaultsInsertTests(unittest.TestCase):
         self.assertEqual(resp.status_code, 422, resp.text)
 
 
-# ---------------------------------------------------------------------
 # 3. Adoption preserves legacy PIN state
-# ---------------------------------------------------------------------
 
 
 class AdoptPreservesPinTests(unittest.TestCase):

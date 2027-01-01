@@ -57,11 +57,9 @@ def _run(coro):
     return asyncio.run(coro)
 
 
-# -----------------------------------------------------------------
 # Simulated "semantic model" — deterministic function that returns
 # what a well-behaved production model SHOULD return for known
 # phrasings, given a snapshot with a pending delete.
-# -----------------------------------------------------------------
 
 _CONFIRM_SEMANTIC = re.compile(
     r"^\s*("

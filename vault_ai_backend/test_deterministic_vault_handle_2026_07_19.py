@@ -40,9 +40,7 @@ from unittest import mock
 import pytest
 
 
-# ---------------------------------------------------------------------
 # 0. Derivation is deterministic + normalization is unified.
-# ---------------------------------------------------------------------
 
 
 class DerivationTests(unittest.TestCase):
@@ -103,9 +101,7 @@ class DerivationTests(unittest.TestCase):
             derive_from_username("x" * 200)
 
 
-# ---------------------------------------------------------------------
 # 1-3, 6-9. Register-finalize duplicate detection + orphan prevention.
-# ---------------------------------------------------------------------
 
 
 def _b64url_no_pad(data: bytes) -> str:
@@ -381,9 +377,7 @@ class RegistrationDuplicateTests(unittest.TestCase):
         self.assertGreaterEqual(store["rollbacks"], 1)
 
 
-# ---------------------------------------------------------------------
 # 4-5. Login uses derived handle (source-level guard).
-# ---------------------------------------------------------------------
 #
 # Full login happy-path is exercised end-to-end by the browser build.
 # Here we lock in the source invariant that the LoginPage's ZK path
@@ -396,10 +390,8 @@ class RegistrationDuplicateTests(unittest.TestCase):
 # the client always sends a derived handle already.
 
 
-# ---------------------------------------------------------------------
 # 10. zk-adopt + metadata migration no longer crash on
 #     ``principal.vault_id``.
-# ---------------------------------------------------------------------
 
 
 class DictPrincipalRegressionTests(unittest.TestCase):

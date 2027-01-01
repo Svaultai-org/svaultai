@@ -84,9 +84,7 @@ SESSION = "sess-adapt-test"
 KEY_32 = b"\x01" * 32
 
 
-# =====================================================================
 # Shared helpers
-# =====================================================================
 
 class _FakeSavedDict:
     """Stands in for chat_memory.SavedDict. Just a dict with
@@ -157,9 +155,7 @@ def _ctx_from_plan(
     )
 
 
-# =====================================================================
 # ExecutorOutcomeV2 shape + telemetry allowlist
-# =====================================================================
 
 class OutcomeShapeTest(unittest.TestCase):
 
@@ -211,9 +207,7 @@ class OutcomeShapeTest(unittest.TestCase):
         self.assertIn("underlying_band", o.telemetry_metadata)
 
 
-# =====================================================================
 # ALREADY_CANCELLED result code (commit 6a-1)
-# =====================================================================
 
 class AlreadyCancelledCodeTest(unittest.TestCase):
     """SUCCESS and ALREADY_CANCELLED must be distinguishable at
@@ -264,9 +258,7 @@ class AlreadyCancelledCodeTest(unittest.TestCase):
             )
 
 
-# =====================================================================
 # Deterministic telemetry ordering (commit 6a-5)
-# =====================================================================
 
 class TelemetryOrderingTest(unittest.TestCase):
     """Same set of telemetry keys must iterate in the same order
@@ -306,9 +298,7 @@ class TelemetryOrderingTest(unittest.TestCase):
         )
 
 
-# =====================================================================
 # Registry factory
-# =====================================================================
 
 class RegistryFactoryTest(unittest.TestCase):
 
@@ -336,9 +326,7 @@ class RegistryFactoryTest(unittest.TestCase):
         )
 
 
-# =====================================================================
 # Static wiring failure vs runtime dependency failure (6a-2)
-# =====================================================================
 
 class FailFastRegistryConstructionTest(unittest.TestCase):
     """Static wiring failures (import missing, symbol renamed)
@@ -410,9 +398,7 @@ class FailFastRegistryConstructionTest(unittest.TestCase):
             adapters._STATIC_IMPORT_PROBES = original
 
 
-# =====================================================================
 # Shadow / authoritative action-inventory parity (6a-3)
-# =====================================================================
 
 class ShadowAuthoritativeParityTest(unittest.TestCase):
     """Shadow mode's observable inventory must equal what a
@@ -462,9 +448,7 @@ class ShadowAuthoritativeParityTest(unittest.TestCase):
             self.assertIn(kind, auth_inv)
 
 
-# =====================================================================
 # TOC/TOU checks: action_kind and target_kind mismatch
-# =====================================================================
 
 class ContractGuardTest(unittest.TestCase):
 
@@ -528,9 +512,7 @@ class ContractGuardTest(unittest.TestCase):
         )
 
 
-# =====================================================================
 # confirm_save (login) adapter
-# =====================================================================
 
 class ConfirmSaveLoginAdapterTest(unittest.TestCase):
 
@@ -817,9 +799,7 @@ class ConfirmSaveLoginAdapterTest(unittest.TestCase):
                 )
 
 
-# =====================================================================
 # confirm_delete adapter
-# =====================================================================
 
 class ConfirmDeleteAdapterTest(unittest.TestCase):
 
@@ -1007,9 +987,7 @@ class ConfirmDeleteAdapterTest(unittest.TestCase):
                           adapters.RESULT_EXECUTOR_EXCEPTION)
 
 
-# =====================================================================
 # confirm_save_attachment adapter
-# =====================================================================
 
 class ConfirmSaveAttachmentAdapterTest(unittest.TestCase):
 
@@ -1103,9 +1081,7 @@ class ConfirmSaveAttachmentAdapterTest(unittest.TestCase):
                           adapters.RESULT_VALIDATION_FAILED)
 
 
-# =====================================================================
 # cancel_pending adapter (per source_kind dispatch)
-# =====================================================================
 
 class CancelPendingAdapterTest(unittest.TestCase):
 
@@ -1218,9 +1194,7 @@ class CancelPendingAdapterTest(unittest.TestCase):
                           adapters.RESULT_AUTHORIZATION_CONTEXT_INVALID)
 
 
-# =====================================================================
 # Adapter contract: no reply text
-# =====================================================================
 
 class NoReplyTextTest(unittest.TestCase):
 
@@ -1237,9 +1211,7 @@ class NoReplyTextTest(unittest.TestCase):
             )
 
 
-# =====================================================================
 # Integration ordering: mint -> consume -> adapter -> focus -> reply
-# =====================================================================
 
 class IntegrationOrderingTest(unittest.TestCase):
     """apply_router_result_v2 must invoke the adapter EXACTLY ONCE

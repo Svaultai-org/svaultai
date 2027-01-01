@@ -67,9 +67,7 @@ from vault_chat_semantic_decision_v2 import (
 )
 
 
-# =====================================================================
 # Helpers
-# =====================================================================
 
 def _policy_allow(
     *, intent, target_kind=None, target_id=None,
@@ -137,9 +135,7 @@ def _auth(target_kind=TARGET_KIND_DRAFT, target_id="d-1",
     )
 
 
-# =====================================================================
 # Fallthrough paths
-# =====================================================================
 
 class FallthroughTest(unittest.TestCase):
 
@@ -174,9 +170,7 @@ class FallthroughTest(unittest.TestCase):
         self.assertFalse(r.handled)
 
 
-# =====================================================================
 # Correction 2 — clarification focus per reason_code
-# =====================================================================
 
 class ClarifyFocusRulesTest(unittest.TestCase):
 
@@ -336,9 +330,7 @@ class ClarifyReplyTemplatesTest(unittest.TestCase):
                 self.assertTrue(r.reply_text.strip())
 
 
-# =====================================================================
 # Reject path
-# =====================================================================
 
 class RejectTest(unittest.TestCase):
 
@@ -357,9 +349,7 @@ class RejectTest(unittest.TestCase):
         self.assertIsNone(r.execution_plan)
 
 
-# =====================================================================
 # Correction 3 + 4 — confirm draft uses ExecutionPlan with staged focus
-# =====================================================================
 
 class ConfirmDraftAllowTest(unittest.TestCase):
 
@@ -491,9 +481,7 @@ class ConfirmPendingAllowTest(unittest.TestCase):
         )
 
 
-# =====================================================================
 # Cancel allow
-# =====================================================================
 
 class CancelAllowTest(unittest.TestCase):
 
@@ -536,9 +524,7 @@ class CancelAllowTest(unittest.TestCase):
         self.assertIsNone(r.execution_plan.authorization_intent)
 
 
-# =====================================================================
 # Correction 1 — Edit / Create emit SET focus intent on success
-# =====================================================================
 
 class EditDraftAllowTest(unittest.TestCase):
 
@@ -650,9 +636,7 @@ class CreateDraftAllowTest(unittest.TestCase):
         self.assertIsNone(r.execution_plan.target_id)
 
 
-# =====================================================================
 # Deferred reply templates
-# =====================================================================
 
 class DeferredRepliesTest(unittest.TestCase):
 
@@ -676,9 +660,7 @@ class DeferredRepliesTest(unittest.TestCase):
         self.assertEqual(vr.get_failure_reply("no_such_key"), "")
 
 
-# =====================================================================
 # Correction 5 — pre-execution reply text is empty
-# =====================================================================
 
 class NoPrematureSuccessTest(unittest.TestCase):
     """Every execution-required RouterResultV2 must have empty
@@ -751,9 +733,7 @@ class NoPrematureSuccessTest(unittest.TestCase):
         self.assertEqual(r.reply_text, "")
 
 
-# =====================================================================
 # Integration ownership boundary
-# =====================================================================
 
 class IntegrationOwnershipTest(unittest.TestCase):
     """Integration is responsible only for APPLYING the router's
@@ -807,9 +787,7 @@ class IntegrationOwnershipTest(unittest.TestCase):
         self.assertIsNone(fu.id)
 
 
-# =====================================================================
 # Reply independence + purity
-# =====================================================================
 
 class ReplyIndependenceTest(unittest.TestCase):
 
@@ -919,9 +897,7 @@ class RouterPurityTest(unittest.TestCase):
             st.reset_chat_state_backend_for_tests()
 
 
-# =====================================================================
 # Policy → Router shape (kept from commit-4)
-# =====================================================================
 
 class PolicyToRouterShapeTest(unittest.TestCase):
 
@@ -960,9 +936,7 @@ class PolicyToRouterShapeTest(unittest.TestCase):
         self.assertEqual(r.reply_kind, vr.REPLY_KIND_REJECTION)
 
 
-# =====================================================================
 # Shape invariants
-# =====================================================================
 
 class FocusUpdateShapeTest(unittest.TestCase):
 

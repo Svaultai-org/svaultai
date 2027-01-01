@@ -103,9 +103,7 @@ SESSION = "sess-policy-v2-test"
 NOW = 1_700_000_000.0
 
 
-# =====================================================================
 # Helpers
-# =====================================================================
 
 def _draft(
     draft_id: str = "d-1",
@@ -243,9 +241,7 @@ def _decision(
     )
 
 
-# =====================================================================
 # Passthrough intents
-# =====================================================================
 
 class PassthroughIntentsTest(unittest.TestCase):
 
@@ -281,9 +277,7 @@ class PassthroughIntentsTest(unittest.TestCase):
         self.assertEqual(r.outcome, vp.OUTCOME_ALLOW)
 
 
-# =====================================================================
 # Target lookup / ownership
-# =====================================================================
 
 class TargetLookupTest(unittest.TestCase):
 
@@ -416,9 +410,7 @@ class TargetLookupTest(unittest.TestCase):
         self.assertEqual(r.reason_code, vp.REASON_TARGET_NOT_FOUND)
 
 
-# =====================================================================
 # Edit draft — status + patch
-# =====================================================================
 
 class EditDraftTest(unittest.TestCase):
 
@@ -485,9 +477,7 @@ class EditDraftTest(unittest.TestCase):
         self.assertIsNone(r.authorization_to_mint)
 
 
-# =====================================================================
 # Patch validation
-# =====================================================================
 
 class PatchValidationTest(unittest.TestCase):
 
@@ -596,9 +586,7 @@ class PatchValidationTest(unittest.TestCase):
         self.assertEqual(r.reason_code, vp.REASON_PATCH_OP_INVALID)
 
 
-# =====================================================================
 # Confirm draft — focus + confidence
-# =====================================================================
 
 class ConfirmDraftTest(unittest.TestCase):
 
@@ -746,9 +734,7 @@ class ConfirmDraftTest(unittest.TestCase):
         self.assertEqual(r.reason_code, vp.REASON_AUTH_MISSING_GRANT)
 
 
-# =====================================================================
 # Auth action / scope
-# =====================================================================
 
 class AuthActionTest(unittest.TestCase):
 
@@ -815,9 +801,7 @@ class AuthActionTest(unittest.TestCase):
         self.assertEqual(r.reason_code, vp.REASON_AUTH_SCOPE_MISMATCH)
 
 
-# =====================================================================
 # Confirm pending — destructive threshold
-# =====================================================================
 
 class ConfirmPendingActionTest(unittest.TestCase):
 
@@ -881,9 +865,7 @@ class ConfirmPendingActionTest(unittest.TestCase):
         self.assertEqual(r.reason_code, vp.REASON_TARGET_EXPIRED)
 
 
-# =====================================================================
 # Cancel intents — no authorization
-# =====================================================================
 
 class CancelIntentTest(unittest.TestCase):
 
@@ -914,9 +896,7 @@ class CancelIntentTest(unittest.TestCase):
         self.assertIsNone(r.authorization_to_mint)
 
 
-# =====================================================================
 # Create draft
-# =====================================================================
 
 class CreateDraftTest(unittest.TestCase):
 
@@ -965,9 +945,7 @@ class CreateDraftTest(unittest.TestCase):
         self.assertEqual(r.reason_code, vp.REASON_TARGET_KIND_MISMATCH)
 
 
-# =====================================================================
 # Policy purity — no side effects
-# =====================================================================
 
 class PolicyPurityTest(unittest.TestCase):
     """Assert that authorize_v2 performs no backend writes and does
@@ -1029,9 +1007,7 @@ class PolicyPurityTest(unittest.TestCase):
         self.assertIs(snap.focus, f)
 
 
-# =====================================================================
 # PolicyResultV2 shape invariants
-# =====================================================================
 
 class PolicyResultShapeTest(unittest.TestCase):
 

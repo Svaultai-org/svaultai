@@ -1,32 +1,4 @@
-// Regression tests for the a084794 production diagnostic.
-//
-// Diagnostic tag from production:
-//     [zk-login-diag]
-//     last_step=post_login_init
-//     type=minified:0s
-//     head=Null check operator used on a null value
-//     top_frame: TypeError: Cannot read properties of undefined
-//                (reading 'finishLoginRequest')
-//
-// Root cause: @serenity-kit/opaque's ``client.finishLogin(...)``
-// returns ``undefined`` when the OPAQUE handshake cannot complete
-// (wrong PIN, in practice — RFC 9807 forbids the client from
-// telling the server that authentication failed, so the library
-// silently returns nothing). The Dart wrapper wrapped that
-// undefined into a non-nullable extension type; the next getter
-// access threw the raw JS TypeError.
-//
-// Fix:
-//   * OpaqueClient.*  null-check the JS return and throw a typed
-//     ``OpaqueAuthenticationFailed`` (finishLogin) or
-//     ``OpaqueUnavailable`` (start*, finishRegistration).
-//   * LoginPage + UnlockPage catch OpaqueAuthenticationFailed and
-//     surface "Wrong username or PIN." — NEVER the raw JS
-//     TypeError, NEVER a legacy /auth/login retry.
-//
-// This suite locks the contract with source-scan invariants; the
-// JS-side null return can't be reproduced from a pure Dart test
-// without stubbing the WASM module.
+// Distinguish failed authentication from errors during session setup.
 
 import 'dart:io';
 

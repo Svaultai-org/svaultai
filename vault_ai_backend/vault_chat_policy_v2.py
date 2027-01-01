@@ -107,9 +107,7 @@ from vault_chat_semantic_decision_v2 import (
 )
 
 
-# =====================================================================
 # Outcomes and reason codes
-# =====================================================================
 
 OUTCOME_ALLOW:    str = "allow"
 OUTCOME_CLARIFY:  str = "clarify"
@@ -189,9 +187,7 @@ REASON_CODES: frozenset[str] = frozenset({
 })
 
 
-# =====================================================================
 # Action <-> PendingAction.kind mapping
-# =====================================================================
 
 # Which action is compatible with which pending kind. This is a
 # narrower map than vault_chat_authorization_record's
@@ -209,9 +205,7 @@ def _action_matches_pending_kind(action: str, kind: str) -> bool:
     return _PENDING_KIND_TO_ACTION.get(kind) == action
 
 
-# =====================================================================
 # Phase-1 draft kind assumption
-# =====================================================================
 
 # Phase 1 supports only DRAFT_LOGIN. Adding a new draft kind is a
 # multi-file change (schema in vault_chat_draft, extractor, tests
@@ -220,9 +214,7 @@ def _action_matches_pending_kind(action: str, kind: str) -> bool:
 _PHASE_1_CREATE_DRAFT_KIND: str = DRAFT_LOGIN
 
 
-# =====================================================================
 # Dataclasses
-# =====================================================================
 
 @dataclass(frozen=True)
 class AuthorizationIntent:
@@ -337,9 +329,7 @@ class PolicySnapshotV2:
         return sum(1 for a in self.pending_actions if a.kind == kind)
 
 
-# =====================================================================
 # Result factories
-# =====================================================================
 
 def _allow(intent: str, *, reason: str = REASON_ALLOWED,
            target_kind: Optional[str] = None,
@@ -394,9 +384,7 @@ def _reject(intent: str, reason: str, *,
     )
 
 
-# =====================================================================
 # Public entry point
-# =====================================================================
 
 def authorize_v2(
     *, snapshot: PolicySnapshotV2, decision: SemanticDecisionV2,
@@ -445,9 +433,7 @@ def authorize_v2(
                    diagnostic=f"unhandled intent {intent!r}")
 
 
-# =====================================================================
 # Intent handlers
-# =====================================================================
 
 def _authorize_create_draft(
     snapshot: PolicySnapshotV2, decision: SemanticDecisionV2,
@@ -787,9 +773,7 @@ def _authorize_cancel_pending(
     )
 
 
-# =====================================================================
 # Ownership + focus + patch helpers
-# =====================================================================
 
 def _check_ownership(
     target: Union[Draft, PendingAction],
@@ -912,9 +896,7 @@ def _preceding_assistant_turn(
     return snapshot.preceding_assistant_turn_id
 
 
-# =====================================================================
 # Patch validation
-# =====================================================================
 
 def _validate_new_patch(
     *, draft_kind: str,

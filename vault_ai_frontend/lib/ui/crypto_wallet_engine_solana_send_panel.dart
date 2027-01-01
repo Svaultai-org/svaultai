@@ -56,7 +56,7 @@ const String kSolanaSendSelfSendCopy =
     'Destination address matches the from address. Refusing to '
     'draft a self-send.';
 
-// 2026-07-14 (Round 7 hardening): integer-exact lamport gate
+// integer-exact lamport gate
 // errors + honest post-broadcast result states + expiry.
 const String kSolanaSendExactFeeUnverifiedError =
     'The exact network fee could not be verified against your SOL '
@@ -89,15 +89,9 @@ const String kSolanaSendCheckStatusLabel = 'Check status';
 const String kSolanaSendReturnFormLabel = 'Start a new send';
 const String kSolanaSendMaxActionLabel = 'Max';
 const String kSolanaSendAvailableBalancePrefix = 'Available:';
-// 2026-07-14 (Round 8 hardening): SOL Max needs a persisted draft
-// so the authoritative feeLamports is available. If none exists
-// yet, we fail closed with a clear next-step message rather than
-// invent a client-side fee estimate.
 const String kSolanaSendUpdatePendingError =
     'Svaultai was updated. Refresh before starting a new send.';
-// 2026-07-14 (Round 10 — Max UX): SOL Max no longer requires a
-// persisted draft. It calls the fee-estimate endpoint with the
-// destination the user has entered.
+// The fee estimate depends on the destination.
 const String kSolanaSendMaxRequiresDestinationError =
     'Enter a destination address first so we can estimate the '
     'network fee.';
@@ -136,7 +130,7 @@ const String kSolanaSendPinConfirmBtnKey =
     'solana_send_panel_pin_confirm_btn';
 
 
-// 2026-07-14 (Round 7 hardening): terminal-result outcomes and
+// terminal-result outcomes and
 // the expired result state.
 enum _SolanaSendStage {
   input, review, submitting, submitted, expired, rejected, uncertain,
@@ -203,13 +197,13 @@ class CryptoWalletEngineSolanaSendPanel extends StatefulWidget {
     int? expectedChainId,
   )? scanRecipientQr;
 
-  /// 2026-07-14 (Round 7 hardening): integer-exact lamport balance.
+  /// integer-exact lamport balance.
   /// When wired, this is the FINAL authorization gate before signing.
   /// Returns null if RPC is unavailable → hard-gate blocks. Never
   /// call double arithmetic on the returned value; always use BigInt.
   final Future<BigInt?> Function()? fetchAvailableLamports;
 
-  /// 2026-07-14 (Round 7 hardening): optional callback fired once
+  /// Optional callback fired once
   /// with the returned signature and lamport debit (value +
   /// authorized fee) after a non-rejected broadcast outcome. Used
   /// by the asset detail page to stamp an optimistic pending debit
@@ -219,7 +213,7 @@ class CryptoWalletEngineSolanaSendPanel extends StatefulWidget {
     required BigInt debitLamports,
   })? onSuccessfulBroadcast;
 
-  /// 2026-07-14 (Round 7 hardening): triggered when the user taps
+  /// Triggered when the user taps
   /// "View activity" from a submitted / uncertain result screen.
   /// The caller pops the sheet and scrolls to the activity card.
   final VoidCallback? onViewActivity;
@@ -268,7 +262,7 @@ class _CryptoWalletEngineSolanaSendPanelState
   Map<String, dynamic>? _draft;
   Map<String, dynamic>? _submitted;
   bool _broadcastInFlight = false;
-  // 2026-07-14 (Round 8 hardening): synchronous draft-in-flight
+  // Synchronous draft-in-flight
   // guard. Set BEFORE the first `await` in `_onReview` so a
   // rapid double-tap of the Review button cannot spawn a second
   // draft. Race is caught client-side, not delegated to backend
@@ -333,7 +327,7 @@ class _CryptoWalletEngineSolanaSendPanelState
       widget.features?.solanaSendPaused ?? false;
 
   Future<void> _onReview() async {
-    // 2026-07-14 (Round 11 — release wiring): block a NEW Send if
+    // Block a NEW Send if
     // the release-update controller reports a pending update.
     final rc = AppReleaseControllerScope.maybeOf(context);
     if (rc != null && rc.sendShouldBeBlocked()) {
@@ -343,7 +337,7 @@ class _CryptoWalletEngineSolanaSendPanelState
         return;
       }
     }
-    // 2026-07-14 (Round 8 hardening): SYNCHRONOUS draft-in-flight
+    // SYNCHRONOUS draft-in-flight
     // guard. Set BEFORE any await so a rapid double-tap does not
     // spawn a second draft. Backend single-active-draft-per-sender
     // remains as belt-and-braces but is NOT the primary UX.
@@ -420,7 +414,7 @@ class _CryptoWalletEngineSolanaSendPanelState
   }
 
   Future<void> _onConfirmAndSign() async {
-    // 2026-07-14 (Round 7 hardening): every entry gate must be
+    // Every entry gate must be
     // idempotent. Duplicate Review/PIN/broadcast taps or a browser
     // back+forward that re-runs this handler MUST be a no-op.
     if (_broadcastInFlight) return;
@@ -450,7 +444,7 @@ class _CryptoWalletEngineSolanaSendPanelState
       _error = null;
     });
 
-    // 2026-07-14 (Round 8 hardening): full pre-sign gate chain.
+    // Full pre-sign gate chain.
     //
     //   1. Integer-exact lamport authorization (fail closed on
     //      missing hook / null balance / malformed persisted
@@ -573,7 +567,7 @@ class _CryptoWalletEngineSolanaSendPanelState
       plaintextSecret64 = null;
       plaintextSeed = null;
 
-      // 2026-07-14 (Round 8 hardening): SECOND authoritative
+      // SECOND authoritative
       // expiry check IMMEDIATELY before broadcast. Catches drafts
       // whose lastValidBlockHeight passed between the pre-secret
       // verify and now (the signing step + secret decrypt may
@@ -597,7 +591,7 @@ class _CryptoWalletEngineSolanaSendPanelState
         throw StateError('Wallet access changed');
       }
 
-      // 2026-07-14 (Round 7 hardening): draftId echoed to the
+      // draftId echoed to the
       // backend so the SOL state machine can enforce single-attempt
       // + record broadcast_outcome per draft.
       final draftIdEcho = (draft['draftId'] ?? '').toString();
@@ -680,7 +674,7 @@ class _CryptoWalletEngineSolanaSendPanelState
     }
   }
 
-  // 2026-07-14 (Round 8 hardening): integer-exact lamport
+  // integer-exact lamport
   // authorization gate. FAIL CLOSED.
   //
   //   * `fetchAvailableLamports == null`  → block
@@ -733,25 +727,8 @@ class _CryptoWalletEngineSolanaSendPanelState
     return null;
   }
 
-  // 2026-07-14 (Round 8 hardening): SOL Max button.
-  //
-  //   maxLamports = availableLamports - persistedFeeLamports
-  //
-  // BigInt only. Fail-closed on:
-  //   * no `_draft` yet (fee unknown; use Review first)
-  //   * `fetchAvailableLamports` returns null / throws
-  //   * result <= 0 (nothing to send after fee)
-  //
-  // The final draft is still revalidated by
-  // `_verifyExactLamportAuthorization` before signing — Max does
-  // NOT replace the gate.
+  // Subtract the estimated fee in lamports. Check the final fee again before signing.
   Future<void> _onMaxTap() async {
-    // 2026-07-14 (Round 10 — Max UX): SOL Max = verified lamports
-    // minus authoritative fee-estimate for a transfer to the
-    // destination the user has entered. NO persisted draft
-    // required. Fee-estimate call goes to the dedicated endpoint;
-    // any failure surfaces a simple "temporarily unavailable"
-    // message.
     final destination = _destinationController.text.trim();
     if (destination.isEmpty || !isValidSolanaAddress(destination)) {
       setState(() {
@@ -830,7 +807,7 @@ class _CryptoWalletEngineSolanaSendPanelState
     return trimmed.isEmpty ? whole.toString() : '$whole.$trimmed';
   }
 
-  // 2026-07-14 (Round 8 hardening): authoritative pre-sign +
+  // Authoritative pre-sign +
   // pre-broadcast expiry verification via the backend. Fetches
   // current chain block height and compares against the persisted
   // `last_valid_block_height`. FAIL CLOSED on:
@@ -1099,7 +1076,7 @@ class _CryptoWalletEngineSolanaSendPanelState
     }
   }
 
-  // 2026-07-14 (Round 7 hardening): honest result screen. Selects
+  // Honest result screen. Selects
   // heading + body copy + action buttons based on the terminal
   // stage set by the broadcast handler.
   Widget _buildResultStage() {
@@ -1244,7 +1221,7 @@ class _CryptoWalletEngineSolanaSendPanelState
           decoration: InputDecoration(
             labelText: kSolanaSendAmountLabel,
             isDense: true,
-            // 2026-07-14 (Round 8 hardening): Max button using
+            // Max button using
             // authoritative persisted fee lamports from the most
             // recently drafted transaction. If no draft has been
             // created this session, Max fails closed with an
@@ -1279,7 +1256,7 @@ class _CryptoWalletEngineSolanaSendPanelState
   Widget _buildInputFooter() {
     return ElevatedButton(
       key: const Key(kSolanaSendReviewButtonKey),
-      // 2026-07-14 (Round 8 hardening): Review disabled while
+      // Review disabled while
       // drafting so a rapid double-tap cannot spawn a second draft
       // API call.
       onPressed: _draftInFlight ? null : _onReview,
@@ -1370,7 +1347,7 @@ class _CryptoWalletEngineSolanaSendPanelState
     );
   }
 
-  // 2026-07-14 (Round 7 hardening): honest-result-screen card
+  // honest-result-screen card
   // shared by submitted / uncertain / rejected / expired.
   Widget _buildSubmittedResultCard({
     required String heading,

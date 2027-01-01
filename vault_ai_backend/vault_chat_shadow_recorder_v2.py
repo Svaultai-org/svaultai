@@ -76,9 +76,7 @@ from vault_chat_v2_versions import compute_v2_revision_stamp
 logger = logging.getLogger(__name__)
 
 
-# =====================================================================
 # Disagreement categories (closed set)
-# =====================================================================
 
 MATCH_INTENT_EQUIVALENT:        str = "intent_equivalent"
 MATCH_DIFFERENT_SEMANTICS:      str = "different_semantics"
@@ -93,7 +91,6 @@ MATCH_CATEGORIES: frozenset[str] = frozenset({
 })
 
 
-# =====================================================================
 # Disagreement source attribution (closed set)
 #
 # For every diff record we attribute the layer at which v1 and v2
@@ -101,7 +98,6 @@ MATCH_CATEGORIES: frozenset[str] = frozenset({
 # different playbooks (semantic disagreement -> LLM prompt work;
 # router disagreement -> action-kind wiring; policy disagreement
 # -> reason-code semantics; etc.).
-# =====================================================================
 
 DISAGREEMENT_SOURCE_NONE:                      str = "NONE"
 DISAGREEMENT_SOURCE_SEMANTIC:                  str = "SEMANTIC"
@@ -122,9 +118,7 @@ DISAGREEMENT_SOURCES: frozenset[str] = frozenset({
 })
 
 
-# =====================================================================
 # Fingerprint secret (no runtime default)
-# =====================================================================
 
 _ENV_FINGERPRINT_SECRET: str = "VAULTAI_CHAT_BRAIN_V2_FINGERPRINT_SECRET"
 
@@ -242,9 +236,7 @@ def _short_correlation(s: str) -> str:
     return hmac.new(key, s.encode("utf-8"), hashlib.sha256).hexdigest()[:_HMAC_HEX_LEN]
 
 
-# =====================================================================
 # Confidence bucketing (no raw float in logs)
-# =====================================================================
 
 def _confidence_bucket(conf: Optional[float]) -> str:
     if conf is None:
@@ -262,9 +254,7 @@ def _confidence_bucket(conf: Optional[float]) -> str:
     return "gte95"
 
 
-# =====================================================================
 # Router-summary view (closed-set summary of the shadow router)
-# =====================================================================
 
 @dataclass(frozen=True)
 class ShadowRouterView:
@@ -289,9 +279,7 @@ class ShadowRouterView:
         )
 
 
-# =====================================================================
 # Diff record
-# =====================================================================
 
 @dataclass(frozen=True)
 class ShadowDiffRecordV2:
@@ -365,9 +353,7 @@ class ShadowDiffRecordV2:
         )
 
 
-# =====================================================================
 # Category classifier
-# =====================================================================
 
 # Map a v1 tool name -> its normalized-intent equivalent for
 # match-vs-different classification. v1 uses tool names like
@@ -510,9 +496,7 @@ def _attribute_disagreement_source(
     return DISAGREEMENT_SOURCE_UNKNOWN
 
 
-# =====================================================================
 # Public entry point
-# =====================================================================
 
 def build_and_log_diff(
     *,

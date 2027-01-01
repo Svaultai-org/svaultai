@@ -121,14 +121,14 @@ String tronSendStatusCopyFor(String? statusCode) {
 }
 
 
-// 2026-07-14 (Round 7 hardening): terminal-result states for the
+// terminal-result states for the
 // honest post-broadcast result screen.
 enum _TronSendStage {
   input, review, submitting, submitted, uncertain, rejected, expired,
 }
 
 
-// 2026-07-14 (Round 7 hardening): TRON-specific gate + result copy.
+// TRON-specific gate + result copy.
 const String kTronSendExactFeeUnverifiedError =
     'The exact TRX resource authorization could not be verified. '
     'Try again in a moment.';
@@ -161,12 +161,12 @@ const String kTronSendViewActivityLabel = 'View activity';
 const String kTronSendCheckStatusLabel = 'Check status';
 const String kTronSendReturnFormLabel = 'Start a new send';
 const String kTronSendMaxActionLabel = 'Max';
-// 2026-07-14 (Round 8 hardening): Max fail-closed error strings.
+// Max fail-closed error strings.
 const String kTronSendMaxBalanceUnverifiedError =
     'Your USDT balance is not verified. Try again after the balance '
     'refreshes.';
 
-// 2026-07-14 (Round 8 hardening): TRON review-copy labels for
+// TRON review-copy labels for
 // separate token amount / max-authorized fee display.
 const String kTronReviewNetworkLabel = 'Network';
 const String kTronReviewNetworkValue = 'TRON Mainnet';
@@ -205,15 +205,15 @@ class CryptoWalletEngineTronSendPanel extends StatefulWidget {
     int? expectedChainId,
   )? scanRecipientQr;
 
-  /// 2026-07-14 (Round 7): integer-exact USDT_TRC20 base-units
+  /// integer-exact USDT_TRC20 base-units
   /// balance. Non-null and >= draft base units → allowed.
   final Future<BigInt?> Function()? fetchAvailableTokenBaseUnits;
 
-  /// 2026-07-14 (Round 7): integer-exact TRX balance in sun.
+  /// integer-exact TRX balance in sun.
   /// Non-null and >= draft fee_limit_sun → allowed.
   final Future<BigInt?> Function()? fetchTrxBalanceSun;
 
-  /// 2026-07-14 (Round 7): fired with the returned txID + base-unit
+  /// Fired with the returned txID + base-unit
   /// token debit + sun fee debit after a non-rejected broadcast
   /// outcome. Used by asset detail to stamp an optimistic pending
   /// debit on the token balance card.
@@ -223,7 +223,7 @@ class CryptoWalletEngineTronSendPanel extends StatefulWidget {
     required BigInt sunFeeDebit,
   })? onSuccessfulBroadcast;
 
-  /// 2026-07-14 (Round 7): triggered when the user taps
+  /// Triggered when the user taps
   /// "View activity" from a submitted / uncertain result screen.
   final VoidCallback? onViewActivity;
 
@@ -272,7 +272,7 @@ class _CryptoWalletEngineTronSendPanelState
   Map<String, dynamic>? _draft;
   Map<String, dynamic>? _submitted;
   bool _broadcastInFlight = false;
-  // 2026-07-14 (Round 8 hardening): synchronous draft-in-flight
+  // Synchronous draft-in-flight
   // guard. Set BEFORE the first `await` in `_onReview` so a rapid
   // double-tap of Review cannot spawn a second draft.
   bool _draftInFlight = false;
@@ -335,7 +335,7 @@ class _CryptoWalletEngineTronSendPanelState
       widget.features?.tronSendPaused ?? false;
 
   Future<void> _onReview() async {
-    // 2026-07-14 (Round 11 — release wiring): block a NEW Send if
+    // Block a NEW Send if
     // the release-update controller reports a pending update.
     final rc = AppReleaseControllerScope.maybeOf(context);
     if (rc != null && rc.sendShouldBeBlocked()) {
@@ -345,7 +345,7 @@ class _CryptoWalletEngineTronSendPanelState
         return;
       }
     }
-    // 2026-07-14 (Round 8 hardening): synchronous draft-in-flight
+    // Synchronous draft-in-flight
     // guard. Rapid double-tap → single draft.
     if (_draftInFlight) return;
     if (_draft != null && _stage != _TronSendStage.input) return;
@@ -417,7 +417,7 @@ class _CryptoWalletEngineTronSendPanelState
   }
 
   Future<void> _onConfirmAndSign() async {
-    // 2026-07-14 (Round 7 hardening): idempotent entry. Duplicate
+    // Idempotent entry. Duplicate
     // Review/PIN/broadcast taps + browser back+forward must be
     // no-ops.
     if (_broadcastInFlight) return;
@@ -447,7 +447,7 @@ class _CryptoWalletEngineTronSendPanelState
       _error = null;
     });
 
-    // 2026-07-14 (Round 8 hardening): full pre-sign gate chain
+    // Full pre-sign gate chain
     // for TRON, FAIL CLOSED throughout.
     //
     //   1. Integer-exact sun+token authorization.
@@ -563,7 +563,7 @@ class _CryptoWalletEngineTronSendPanelState
       wipePrivateKeyHex(plaintextPrivateKeyHex);
       plaintextPrivateKeyHex = null;
 
-      // 2026-07-14 (Round 8 hardening): SECOND authoritative
+      // SECOND authoritative
       // expiry check IMMEDIATELY before broadcast. TRON's on-chain
       // `expiration` field is enforced by the network; a draft
       // whose expiration passed between the pre-secret verify and
@@ -585,7 +585,7 @@ class _CryptoWalletEngineTronSendPanelState
         throw StateError('Wallet access changed');
       }
 
-      // 2026-07-14 (Round 7 hardening): draftId echoed so the state
+      // draftId echoed so the state
       // machine can enforce single-attempt + record outcomes.
       final draftIdEcho = (draft['draftId'] ?? '').toString();
       final broadcastResp = await widget.client
@@ -664,7 +664,7 @@ class _CryptoWalletEngineTronSendPanelState
     }
   }
 
-  // 2026-07-14 (Round 8 hardening): integer-exact TRX+token gate.
+  // integer-exact TRX+token gate.
   // FAIL CLOSED.
   //
   //   * `fetchAvailableTokenBaseUnits == null`  → block
@@ -714,7 +714,7 @@ class _CryptoWalletEngineTronSendPanelState
     return null;
   }
 
-  // 2026-07-14 (Round 8 hardening): authoritative pre-sign +
+  // Authoritative pre-sign +
   // pre-broadcast expiry verification via the backend TRON draft
   // expiry endpoint. FAIL CLOSED on transport error, unknown /
   // consumed draft, or `expired == null`.
@@ -746,7 +746,7 @@ class _CryptoWalletEngineTronSendPanelState
     return kTronSendDraftExpiredError;
   }
 
-  // 2026-07-14 (Round 8 hardening): TRON USDT Max button.
+  // TRON USDT Max button.
   //
   //   Max = exact verified USDT base-unit balance
   //
@@ -1029,7 +1029,7 @@ class _CryptoWalletEngineTronSendPanelState
     }
   }
 
-  // 2026-07-14 (Round 7 hardening): honest result screen shared by
+  // Honest result screen shared by
   // submitted / uncertain / rejected / expired.
   Widget _buildResultStage() {
     final isSuccess = _stage == _TronSendStage.submitted;
@@ -1260,7 +1260,7 @@ class _CryptoWalletEngineTronSendPanelState
           decoration: InputDecoration(
             labelText: kTronSendAmountLabel,
             isDense: true,
-            // 2026-07-14 (Round 8 hardening): Max button. Uses the
+            // Max button. Uses the
             // full verified token base-unit balance. Never
             // subtracts TRX — TRX fee authorization is enforced
             // separately by the exact-sun gate before signing.
@@ -1294,7 +1294,7 @@ class _CryptoWalletEngineTronSendPanelState
   Widget _buildInputFooter() {
     return ElevatedButton(
       key: const Key(kTronSendReviewButtonKey),
-      // 2026-07-14 (Round 8 hardening): Review disabled while
+      // Review disabled while
       // drafting so a rapid double-tap cannot spawn a second draft.
       onPressed: _draftInFlight ? null : _onReview,
       style: walletPrimaryButtonStyle().copyWith(
@@ -1319,7 +1319,7 @@ class _CryptoWalletEngineTronSendPanelState
       children: [
         walletSendSectionHeading(kTronSendReviewHeading),
         WalletSendKvRow(label: 'Asset', value: 'USDT TRC20'),
-        // 2026-07-14 (Round 8 hardening): explicit network label so
+        // Explicit network label so
         // the user knows this is TRON Mainnet at Review time.
         WalletSendKvRow(
           label: kTronReviewNetworkLabel,
@@ -1333,7 +1333,7 @@ class _CryptoWalletEngineTronSendPanelState
           value: (draft['destinationAddress'] ?? '').toString(),
           mono: true,
         ),
-        // 2026-07-14 (Round 8 hardening): USDT amount labelled
+        // USDT amount labelled
         // separately from any TRX/fee reference so the user can
         // read the value at a glance.
         WalletSendKvRow(
@@ -1341,7 +1341,7 @@ class _CryptoWalletEngineTronSendPanelState
           label: kTronReviewUsdtAmountLabel,
           value: '${draft['amountUsdt']} USDT',
         ),
-        // 2026-07-14 (Round 8 hardening): TRX MAX AUTHORIZED cost,
+        // TRX MAX AUTHORIZED cost,
         // explicitly labelled as maximum authorized (not the
         // guaranteed fee).
         if (feeLimitTrx.isNotEmpty)

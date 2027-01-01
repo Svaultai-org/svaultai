@@ -6,7 +6,6 @@ import re
 from typing import Optional
 
 
-# -------------------------------------------------------------------
 # 2026-07-24 chat-brain rebuild — narrowed confirm regex.
 #
 # Prior to this change, ``_CONFIRM_PATTERNS`` included bare "yes",

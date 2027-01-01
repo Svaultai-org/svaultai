@@ -1,24 +1,4 @@
-// 2026-07-18 (release-URL fix): the AppReleaseController used to
-// build its `/release.json` URL against `backendBaseUrl`, which on
-// the deployed Svaultai web app resolves to https://api.svaultai.com
-// — the FastAPI backend host. That host does NOT serve
-// `/release.json`; the manifest is emitted into `build/web/` by the
-// canonical release-build script and served from the frontend origin
-// https://app.svaultai.com by nginx.
-//
-// The Round-15 wiring change in main.dart now passes
-//   `baseUrl: kIsWeb ? Uri.base.origin : backendBaseUrl`
-// so:
-//   * on web    → releases resolve against the current app origin,
-//                 e.g. https://app.svaultai.com/release.json
-//   * on mobile → releases resolve against the API host, because
-//                 mobile does not have an app-origin concept and the
-//                 backend team can proxy /release.json later without
-//                 changing this file.
-//
-// This suite proves the behavioural + source-level contracts of that
-// fix, plus a regression pin that the controller never issues a
-// request to the API host on web ever again.
+// Look up release information on the same origin as the web app.
 
 import 'dart:convert';
 import 'dart:io';

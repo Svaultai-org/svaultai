@@ -84,9 +84,7 @@ from vault_chat_v2_versions import compute_v2_revision_stamp
 logger = logging.getLogger(__name__)
 
 
-# =====================================================================
 # Envelope + payload version
-# =====================================================================
 
 EVIDENCE_ENVELOPE_VERSION:                    int = 1
 # Payload schema version. Commit 8b bumped v1 -> v2 to add the
@@ -97,9 +95,7 @@ SIGNATURE_ALG_HMAC_SHA256:                    str = "HMAC-SHA256"
 MIN_HMAC_SECRET_LEN:                          int = 32
 
 
-# =====================================================================
 # Environment / evidence-path env vars
-# =====================================================================
 
 ENV_ROLLOUT_EVIDENCE_PATH:      str = "VAULTAI_CHAT_BRAIN_V2_ROLLOUT_EVIDENCE_PATH"
 ENV_ROLLOUT_EVIDENCE_SECRET:    str = "VAULTAI_CHAT_BRAIN_V2_ROLLOUT_EVIDENCE_HMAC_SECRET"
@@ -112,11 +108,9 @@ ENV_ENVIRONMENT:                str = "VAULTAI_CHAT_BRAIN_V2_ENVIRONMENT"
 ENV_RELEASE_ID:                 str = "VAULTAI_CHAT_BRAIN_V2_RELEASE_ID"
 
 
-# =====================================================================
 # Thresholds -- rollout gate requires evidence at or above these.
 # Bump conservatively; a follow-up review can loosen after fleet
 # behavior is proven.
-# =====================================================================
 
 MIN_TOTAL_DIFFS_FOR_ROLLOUT:      int = 10_000
 MIN_WORKERS_OBSERVED:             int = 3
@@ -127,9 +121,7 @@ MAX_VALIDATION_ERROR_PCT:         float = 1.0
 MIN_FINGERPRINT_AVAILABLE_PCT:    float = 99.0
 
 
-# =====================================================================
 # Blocker codes (closed set)
-# =====================================================================
 
 BLOCKER_EVIDENCE_MISSING:              str = "evidence.missing"
 BLOCKER_EVIDENCE_PATH_UNREADABLE:      str = "evidence.path_unreadable"
@@ -193,9 +185,7 @@ EVIDENCE_BLOCKERS: frozenset[str] = frozenset({
 })
 
 
-# =====================================================================
 # RolloutEvidenceV2 dataclass
-# =====================================================================
 
 @dataclass(frozen=True)
 class RolloutEvidenceV2:
@@ -245,9 +235,7 @@ class RolloutEvidenceV2:
                 )
 
 
-# =====================================================================
 # Canonicalization
-# =====================================================================
 
 def _dt_to_iso_z(dt: datetime) -> str:
     """UTC ISO-8601 with trailing 'Z'. Deterministic."""
@@ -354,9 +342,7 @@ def canonical_payload_bytes(payload: Mapping[str, Any]) -> bytes:
     ).encode("utf-8")
 
 
-# =====================================================================
 # HMAC sign / verify
-# =====================================================================
 
 def sign_rollout_evidence(
     evidence: RolloutEvidenceV2, *, secret: bytes,
@@ -402,9 +388,7 @@ def verify_signature(
     return hmac.compare_digest(expected, signature_hex.lower())
 
 
-# =====================================================================
 # Loading
-# =====================================================================
 
 def _read_hmac_secret_from_env() -> Optional[bytes]:
     raw = (os.environ.get(ENV_ROLLOUT_EVIDENCE_SECRET) or "").strip()
@@ -539,9 +523,7 @@ def load_rollout_evidence_from_env() -> EvidenceLoadResult:
     return load_rollout_evidence_from_path(path, secret=secret)
 
 
-# =====================================================================
 # Validation
-# =====================================================================
 
 @dataclass(frozen=True)
 class EvidenceValidationResult:

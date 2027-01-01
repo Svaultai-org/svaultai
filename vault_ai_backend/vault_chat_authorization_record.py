@@ -57,9 +57,7 @@ from vault_chat_state_store import compose_key, get_chat_state_backend
 logger = logging.getLogger(__name__)
 
 
-# -------------------------------------------------------------------
 # Target kinds & actions (closed sets)
-# -------------------------------------------------------------------
 
 AUTH_TARGET_DRAFT:          str = "draft"
 AUTH_TARGET_PENDING_ACTION: str = "pending_action"
@@ -91,9 +89,7 @@ def is_action_compatible_with_target(
     return target_kind in _COMPATIBLE_TARGET_KINDS.get(action, frozenset())
 
 
-# -------------------------------------------------------------------
 # Consume-result reasons (closed set)
-# -------------------------------------------------------------------
 
 REASON_CONSUMED:            str = "consumed"
 REASON_NOT_FOUND:           str = "not_found"
@@ -116,14 +112,11 @@ CONSUME_REASONS: frozenset[str] = frozenset({
 })
 
 
-# -------------------------------------------------------------------
 # TTL
-# -------------------------------------------------------------------
 
 AUTH_TTL_SECONDS: int = 60
 
 
-# -------------------------------------------------------------------
 # Payload schema version — strict discipline per design memo rev 4.
 # Redis JSON payloads MUST carry this exact version; deserializers
 # (both the Python from_json and the Lua atomic-consume script)
@@ -131,14 +124,11 @@ AUTH_TTL_SECONDS: int = 60
 # explicit forward-migration path (or dropping in-flight
 # authorization records — acceptable, they are single-use with
 # 60s TTL).
-# -------------------------------------------------------------------
 
 AUTH_SCHEMA_VERSION: int = 1
 
 
-# -------------------------------------------------------------------
 # Dataclasses
-# -------------------------------------------------------------------
 
 @dataclass(frozen=True)
 class AuthorizationRecord:
@@ -249,9 +239,7 @@ class ConsumeResult:
             )
 
 
-# -------------------------------------------------------------------
 # ID / mint
-# -------------------------------------------------------------------
 
 def new_auth_id() -> str:
     return secrets.token_hex(16)
@@ -301,9 +289,7 @@ def mint_authorization(
     return record
 
 
-# -------------------------------------------------------------------
 # Read (non-consuming) — for logging/debug only
-# -------------------------------------------------------------------
 
 def read_authorization(
     *, auth_id: str, vault_id: str,
@@ -343,9 +329,7 @@ def read_authorization(
     return record
 
 
-# -------------------------------------------------------------------
 # Atomic consume — the load-bearing security primitive
-# -------------------------------------------------------------------
 
 # Module-level lock used by the in-memory fallback. Redis-backed
 # deployments never touch this — the Lua script provides its own
@@ -583,9 +567,7 @@ def _consume_via_lock(
         )
 
 
-# -------------------------------------------------------------------
 # Helpers
-# -------------------------------------------------------------------
 
 _BUCKET: str = "auth"
 

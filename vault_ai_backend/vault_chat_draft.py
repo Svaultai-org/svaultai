@@ -72,18 +72,14 @@ from vault_chat_state_store import (
 logger = logging.getLogger(__name__)
 
 
-# -------------------------------------------------------------------
 # Draft kinds (closed set — phase 1 supports only DRAFT_LOGIN)
-# -------------------------------------------------------------------
 
 DRAFT_LOGIN: str = "login"
 
 DRAFT_KINDS: frozenset[str] = frozenset({DRAFT_LOGIN})
 
 
-# -------------------------------------------------------------------
 # Lifecycle statuses
-# -------------------------------------------------------------------
 
 STATUS_EDITABLE:                  str = "editable"
 STATUS_PRESENTED_FOR_CONFIRMATION: str = "presented_for_confirmation"
@@ -109,9 +105,7 @@ _LIVE_STATUSES: frozenset[str] = frozenset({
 })
 
 
-# -------------------------------------------------------------------
 # Field-value provenance
-# -------------------------------------------------------------------
 
 SOURCE_USER_EXPLICIT: str = "user_explicit"
 SOURCE_VAULT_LOOKUP:  str = "vault_lookup"
@@ -135,9 +129,7 @@ FIELD_SOURCE_PRIORITY: Mapping[str, int] = MappingProxyType({
 })
 
 
-# -------------------------------------------------------------------
 # Field-state sentinels
-# -------------------------------------------------------------------
 
 # String markers so they survive JSON round-trip. Chosen with
 # distinctive prefixes so they cannot collide with user text or
@@ -146,9 +138,7 @@ CLEARED:             str = "__CLEARED__"
 PENDING_GENERATION:  str = "__PENDING_GENERATION__"
 
 
-# -------------------------------------------------------------------
 # Patch ops (used by merge)
-# -------------------------------------------------------------------
 
 OP_REPLACE:    str = "replace"
 OP_CLEAR:      str = "clear"
@@ -160,27 +150,21 @@ PATCH_OPS: frozenset[str] = frozenset({
 })
 
 
-# -------------------------------------------------------------------
 # TTL
-# -------------------------------------------------------------------
 
 DRAFT_TTL_SECONDS: int = 600
 
 
-# -------------------------------------------------------------------
 # Payload schema version — strict discipline per design memo rev 4.
 # The Redis JSON payload MUST carry this version; deserializers
 # reject any other value. Bumping this constant requires an
 # explicit forward-migration path (or dropping in-flight drafts —
 # acceptable since drafts are ephemeral).
-# -------------------------------------------------------------------
 
 DRAFT_SCHEMA_VERSION: int = 1
 
 
-# -------------------------------------------------------------------
 # Field-format validators
-# -------------------------------------------------------------------
 
 _SERVICE_NAME_RE = re.compile(
     r"^[A-Za-z0-9][A-Za-z0-9 ._+\-]{0,127}$"
@@ -264,9 +248,7 @@ def _validate_free_text(value: str, *, max_len: int) -> str:
     return value
 
 
-# -------------------------------------------------------------------
 # Field schemas — closed per draft_kind
-# -------------------------------------------------------------------
 
 @dataclass(frozen=True)
 class FieldSpec:
@@ -332,9 +314,7 @@ def validate_field_value(
     return spec.formatter(raw_value)
 
 
-# -------------------------------------------------------------------
 # Dataclasses
-# -------------------------------------------------------------------
 
 @dataclass(frozen=True)
 class DraftField:
@@ -496,18 +476,14 @@ class Draft:
         )
 
 
-# -------------------------------------------------------------------
 # ID generation
-# -------------------------------------------------------------------
 
 def new_draft_id() -> str:
     """Random opaque id. 128 bits of entropy hex-encoded (32 chars)."""
     return secrets.token_hex(16)
 
 
-# -------------------------------------------------------------------
 # Constructors
-# -------------------------------------------------------------------
 
 def new_draft(
     *,
@@ -579,9 +555,7 @@ def with_status(
     )
 
 
-# -------------------------------------------------------------------
 # Storage — Redis via vault_chat_state_store
-# -------------------------------------------------------------------
 
 _BUCKET: str = "draft"
 

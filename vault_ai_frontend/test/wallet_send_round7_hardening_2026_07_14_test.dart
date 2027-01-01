@@ -122,9 +122,7 @@ const String _kTrnFrom = 'TFczxzPhnThNSqr5by8tvxsdCFRRz6cPNq';
 const String _kTrnDest = 'TN3W4H6rK2ce4vX9YnFQHwKENnHjoxb3m9';
 
 
-// ---------------------------------------------------------------
 // Shared fakes
-// ---------------------------------------------------------------
 
 class _FakeR7Client extends VaultAIClient {
   final Map<String, dynamic> draftResponse;
@@ -227,9 +225,7 @@ class _FakeR7Client extends VaultAIClient {
 }
 
 
-// ---------------------------------------------------------------
 // EVM strict amount table
-// ---------------------------------------------------------------
 
 Map<String, Object?> _draftReadyEth() => {
       'status': 'draft_ready',
@@ -294,9 +290,7 @@ Future<void> _driveEvm(
 }
 
 
-// ---------------------------------------------------------------
 // SOL wiring
-// ---------------------------------------------------------------
 
 Map<String, Object?> _draftReadySol() => {
       'status': 'draft_ready',
@@ -343,9 +337,7 @@ Future<void> _pumpSol(
 }
 
 
-// ---------------------------------------------------------------
 // TRON wiring
-// ---------------------------------------------------------------
 
 Map<String, Object?> _draftReadyTron() {
   final txId = 'aa' * 32;

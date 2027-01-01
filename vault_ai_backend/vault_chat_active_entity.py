@@ -495,20 +495,8 @@ def entity_matches_action(record: dict[str, Any], action: str) -> bool:
     return action.strip().lower() in (record.get("allowed_actions") or ())
 
 
-# ---------------------------------------------------------------------------
-# 2026-07-31 revalidation — the third of Codex's four production
-# blockers. Prior to this fix, a pinned active entity survived until
-# its TTL (default 900 s) even after the referenced file was deleted,
-# the vault was locked, or permissions changed. A subsequent bare
-# "show me" would then resolve to a stale file_id, and the pronoun-
-# followup dispatcher would render a card pointing at a row that no
-# longer existed.
-#
-# The revalidator below runs BEFORE the dispatcher acts on the
-# entity. On failure it clears the entity and returns None; the
-# caller then falls through to normal resolution as if nothing had
-# been pinned.
-# ---------------------------------------------------------------------------
+# A file can disappear or become inaccessible before the pin expires.
+# Clear stale references so follow-ups go through normal lookup.
 
 
 def revalidate_active_entity(

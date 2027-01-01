@@ -76,9 +76,7 @@ DECIDER_V2_TIMEOUT_S:      float = 10.0
 DECIDER_V2_MAX_TOKENS:     int   = 800
 
 
-# -------------------------------------------------------------------
 # Context input — self-contained view for the decider.
-# -------------------------------------------------------------------
 
 @dataclass(frozen=True)
 class SemanticDecisionV2Context:
@@ -138,9 +136,7 @@ class SemanticDecisionV2Context:
     known_target_ids:      frozenset[str]   = field(default_factory=frozenset)
 
 
-# -------------------------------------------------------------------
 # Prompt contract
-# -------------------------------------------------------------------
 
 _SYSTEM_PROMPT_V2: str = """\
 You are the intent arbiter for the VaultAI chat brain — a
@@ -308,9 +304,7 @@ def build_prompt_v2(context: SemanticDecisionV2Context) -> list[dict]:
     ]
 
 
-# -------------------------------------------------------------------
 # Async decider entrypoint
-# -------------------------------------------------------------------
 
 async def decide_v2(
     context:      SemanticDecisionV2Context,
@@ -372,10 +366,8 @@ async def decide_v2(
     return decision
 
 
-# -------------------------------------------------------------------
 # Logging — safe fields only. NEVER logs user_message, prompt,
 # raw content, reason, target.id, or any credential value.
-# -------------------------------------------------------------------
 
 def _log_v2(
     outcome:          str,

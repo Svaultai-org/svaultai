@@ -62,9 +62,7 @@ class RouterResult:
 FALLTHROUGH: RouterResult = RouterResult(handled=False)
 
 
-# -------------------------------------------------------------------
 # Delete-confirm dispatch
-# -------------------------------------------------------------------
 
 def _confirm_pending_delete(
     *,
@@ -151,9 +149,7 @@ def _cancel_pending_delete(
     )
 
 
-# -------------------------------------------------------------------
 # Save-confirm dispatch
-# -------------------------------------------------------------------
 
 def _confirm_pending_save(
     *,
@@ -514,9 +510,7 @@ def _cancel_pending_save(
     )
 
 
-# -------------------------------------------------------------------
 # Conversational / clarification
-# -------------------------------------------------------------------
 
 def _request_clarification(
     *,
@@ -557,9 +551,7 @@ def _conversational_reply(
     )
 
 
-# -------------------------------------------------------------------
 # Public entry point
-# -------------------------------------------------------------------
 
 def dispatch(
     *,

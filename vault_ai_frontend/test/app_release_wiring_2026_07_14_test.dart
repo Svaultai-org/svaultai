@@ -1,27 +1,4 @@
-// 2026-07-14 (Round 11 — real production wiring): integration /
-// widget tests proving `AppReleaseController` is actually reachable
-// from every production consumer that claims to gate on it.
-//
-// Coverage:
-//
-//   * FULL-SHA canonicalization: comparison uses 40-char SHAs
-//     end-to-end; short SHAs would produce a permanent update
-//     signal.
-//   * `AppReleaseControllerScope` retains the controller for the
-//     lifetime of the widget tree and provides it via
-//     `.maybeOf(context)`.
-//   * `WidgetsBindingObserver` is registered — an
-//     `AppLifecycleState.resumed` triggers `checkForUpdate`.
-//   * `AppReleaseUpdateBanner` renders when
-//     `updateAvailable == true` and disappears when false. Tapping
-//     "Update now" calls `applyUpdateAndReload`.
-//   * ETH / SOL / TRON Send panels each block Review when
-//     `sendShouldBeBlocked() == true`, with a panel-specific
-//     "Svaultai was updated" error.
-//   * `applyUpdateAndReload(reloadAllowed: () => false)` defers
-//     the reload; a later `reloadAllowed: () => true` runs it.
-//   * Source-level proof that the production wiring exists in
-//     `main.dart` and each Send panel.
+// Check that the screens which gate updates share the app release controller.
 
 import 'dart:async';
 import 'dart:convert';

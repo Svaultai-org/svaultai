@@ -219,12 +219,7 @@ String mainnetSendConfirmPhrasePromptFor(String asset) {
 const String kEthSendDestinationLabel = 'Destination address';
 const String kEthSendAmountLabel = 'Amount (ETH)';
 const String kEthSendMaxActionLabel = 'Max';
-// 2026-07-14 (Round 8 hardening): ETH Max requires a persisted
-// draft so authoritative feeWei is available. No hardcoded gas
-// reservation fallback exists.
-// 2026-07-14 (Round 10 — Max UX): Max no longer requires a
-// persisted draft. It calls the dedicated fee-estimate endpoint
-// with the destination address the user has already entered.
+// Max needs a destination to estimate the network fee.
 const String kSendUpdatePendingError =
     'Svaultai was updated. Refresh before starting a new send.';
 const String kEthSendMaxRequiresDestinationError =
@@ -273,7 +268,7 @@ const String kEthSendFormValidationBadAmount =
     'Amount must be a positive ETH value.';
 const String kEthSendFormValidationBadAddress =
     'Destination address must be 0x + 40 hex chars.';
-// 2026-07-14 (Round 7 hardening): strict integer-exact amount
+// Strict integer-exact amount
 // validation. Rejects excessive decimals, scientific notation,
 // Unicode whitespace / zero-width chars, and uint256 overflow.
 const String kEthSendFormValidationExcessiveDecimalsError =
@@ -293,7 +288,7 @@ const String kEthSendFormValidationEip681AmountConfirmPrompt =
     'The scanned QR contains a different amount than what you '
     'entered. Tap Confirm to replace, or clear the amount field '
     'first.';
-// 2026-07-14 (Round 6 hardening): EIP-55 checksum + self-send.
+// EIP-55 checksum + self-send.
 const String kEthSendFormValidationBadChecksum =
     'Destination address checksum is invalid. Either use the all-'
     'lowercase form or a correctly EIP-55-checksummed address.';
@@ -601,7 +596,7 @@ class CryptoWalletEngineSendPanel extends StatefulWidget {
   /// actually opening a browser.
   final Future<bool> Function(String url)? launchUrl;
 
-  /// 2026-07-13 (Round 5 hardening): called once with the local tx
+  /// Called once with the local tx
   /// hash + the exact base-units debit (`valueWei` for ETH,
   /// `amountBaseUnits` for ERC-20) after the broadcast returns a
   /// non-rejected outcome (`submitted` / `already_submitted` /
@@ -614,7 +609,7 @@ class CryptoWalletEngineSendPanel extends StatefulWidget {
     required BigInt debitBaseUnits,
   })? onSuccessfulBroadcast;
 
-  /// 2026-07-14 (Round 7 hardening): optional contract detection.
+  /// Optional contract detection.
   /// Returns:
   ///   * `true`  → destination has code (contract). A soft warning
   ///               banner is shown in Review. Send is NEVER blocked.
@@ -715,13 +710,13 @@ class _CryptoWalletEngineSendPanelState
   bool _isKnownRecipient = false;
   bool _recipientCheckRan = false;
 
-  // 2026-07-14 (Round 7 hardening): contract-destination detection
+  // contract-destination detection
   // via optional widget hook. `null` = unknown (fail-open) or
   // check not yet run. Populated during _onReview after passing
   // shape/checksum/self-send/strict-amount checks.
   bool? _isContractDest;
 
-  // 2026-07-14 (Round 8 hardening): synchronous draft-in-flight
+  // Synchronous draft-in-flight
   // guard. Set BEFORE the first `await` in `_onReview` so a rapid
   // double-tap of Review cannot spawn a second draft.
   bool _draftInFlight = false;
@@ -1597,7 +1592,7 @@ class _CryptoWalletEngineSendPanelState
   bool _looksLikeEthAddress(String s) =>
       RegExp(r'^0x[0-9a-fA-F]{40}$').hasMatch(s);
 
-  // 2026-07-14 (Round 6 hardening): the address is well-formed
+  // The address is well-formed
   // shape-wise. If it contains at least one uppercase AND at least
   // one lowercase hex character, then the sender intends an
   // EIP-55-checksummed address — validate the checksum. All-lower
@@ -1639,12 +1634,12 @@ class _CryptoWalletEngineSendPanelState
     return destination.toLowerCase() == widget.fromAddress.toLowerCase();
   }
 
-  // 2026-07-14 (Round 7 hardening): decimals per asset.
+  // Decimals per asset.
   int _amountDecimalsForAsset(String asset) {
     return asset == 'ETH' ? 18 : erc20AssetSpec(asset)?.decimals ?? 0;
   }
 
-  // 2026-07-14 (Round 7 hardening): strict amount validation.
+  // Strict amount validation.
   // Returns a user-facing error string if the amount fails a
   // production integrity check; returns null when the amount is
   // safe to draft.
@@ -1738,7 +1733,7 @@ class _CryptoWalletEngineSendPanelState
 
   Future<void> _onReview() async {
     if (_hasDraftConflict) return;
-    // 2026-07-14 (Round 11 — release wiring): block a NEW Send if
+    // Block a NEW Send if
     // the release-update controller has detected a pending
     // update. The user must reload before starting a fresh Send.
     final rc = AppReleaseControllerScope.maybeOf(context);
@@ -1751,7 +1746,7 @@ class _CryptoWalletEngineSendPanelState
         return;
       }
     }
-    // 2026-07-14 (Round 8 hardening): SYNCHRONOUS draft-in-flight
+    // SYNCHRONOUS draft-in-flight
     // guard. Set BEFORE any await so a rapid double-tap does not
     // spawn a second draft. Backend single-active-draft-per-sender
     // remains as belt-and-braces but is NOT the primary UX.
@@ -1800,7 +1795,7 @@ class _CryptoWalletEngineSendPanelState
       setState(() => _error = kEthSendFormValidationBadAddress);
       return;
     }
-    // 2026-07-14 (Round 6 hardening): if the address is mixed-case,
+    // If the address is mixed-case,
     // it MUST pass the EIP-55 checksum. All-lower or all-upper is
     // permitted (no checksum applied by the sender).
     if (_isMixedCaseAddress(destination) &&
@@ -1808,14 +1803,14 @@ class _CryptoWalletEngineSendPanelState
       setState(() => _error = kEthSendFormValidationBadChecksum);
       return;
     }
-    // 2026-07-14 (Round 6 hardening): self-send guard. ETH/EVM was
+    // self-send guard. ETH/EVM was
     // missing this; Solana and TRON already have it. Case-
     // insensitive compare.
     if (_isSelfSend(destination)) {
       setState(() => _error = kEthSendFormValidationSelfSend);
       return;
     }
-    // 2026-07-14 (Round 7 hardening): strict integer-exact amount
+    // Strict integer-exact amount
     // validation. Runs BEFORE the double parse so the double is
     // never used for anything authorization-related. We validate
     // against the RAW controller text (not the trimmed copy) so
@@ -1927,7 +1922,7 @@ class _CryptoWalletEngineSendPanelState
         }
       }
     }
-    // 2026-07-14 (Round 7 hardening): contract detection soft
+    // Contract detection soft
     // warning. Fail-open: on error or null → treat as unknown
     // (no banner). Never blocks a valid ETH transfer.
     _isContractDest = null;
@@ -2617,7 +2612,6 @@ class _CryptoWalletEngineSendPanelState
     }
   }
 
-  // ------------------------------------------------------------
   // Integer-exact fee authorization helper (2026-07-13 durability
   // slice). Returns null if the transaction is authorized; a
   // user-facing error string otherwise.
@@ -2626,7 +2620,6 @@ class _CryptoWalletEngineSendPanelState
   // through `double` — a 0.05 ETH send crossing the boundary at
   // exactly 1 wei must fail cleanly, and 1 wei of 18-decimal
   // precision is unrepresentable in IEEE-754.
-  // ------------------------------------------------------------
 
   Future<String?> _verifyExactFeeAuthorization({
     required _DraftFields draft,
@@ -2709,13 +2702,11 @@ class _CryptoWalletEngineSendPanelState
     return parseAssetBaseUnits(amount.trim(), spec.decimals);
   }
 
-  // ------------------------------------------------------------
   // Local outgoing tx helpers.
   //
   // Each broadcast attempt stamps a local Activity row keyed by
   // `keccak256(raw)`. The store is optional — if the panel is
   // constructed without one, the helpers are no-ops.
-  // ------------------------------------------------------------
 
   String _computeLocalHashForSigned(String signedTx) {
     try {
@@ -2764,7 +2755,7 @@ class _CryptoWalletEngineSendPanelState
     store.updateStatus(txHash, status, reason: reason);
   }
 
-  // 2026-07-13 (Round 5 hardening): notify the caller (asset detail
+  // Notify the caller (asset detail
   // page) that a broadcast succeeded so it can stamp an optimistic
   // pending debit on the Balance card. Uses the DRAFT-echoed value
   // in wei / base units — the exact amount the transaction will
@@ -3111,7 +3102,7 @@ class _CryptoWalletEngineSendPanelState
                 : 'Amount (${walletAssetSymbol(widget.asset)})',
             hintText: '0.01',
             isDense: true,
-            // 2026-07-13 (Round 5 hardening): Max action that
+            // Max action that
             // reserves an exact gas floor for ETH sends and copies
             // the token balance verbatim for ERC-20. Integer BigInt
             // arithmetic end-to-end — never a `double` conversion.
@@ -3128,7 +3119,7 @@ class _CryptoWalletEngineSendPanelState
             ),
           ),
         ),
-        // 2026-07-13 (Round 5 hardening): show the last-known
+        // Show the last-known
         // available balance directly under the amount input so the
         // user always sees what they can send. Empty when no
         // balance hook is wired (Sepolia tests).
@@ -3253,40 +3244,14 @@ class _CryptoWalletEngineSendPanelState
     );
   }
 
-  // 2026-07-14 (Round 8 hardening): Max tap uses AUTHORITATIVE
-  // persisted draft fee. Rewrite of the Round-5 hardcoded-reserve
-  // implementation.
-  //
-  // For ETH: `maxValueWei = verifiedBalanceWei - draft.feeWei`.
-  // If no draft has been created this session, Max fails closed
-  // with `kEthSendMaxRequiresDraftError` — the user must tap
-  // Review first to materialize a server-authorized fee. NEVER a
-  // hard-coded gas reservation.
-  //
-  // For ERC-20: sets the amount to the full token balance. Gas is
-  // paid in ETH (checked separately by the exact-fee gate).
+  // ETH pays for gas. ERC-20 transfers can use the full token balance
+  // because the signing check verifies gas separately.
   Future<void> _onMaxTap() async {
     if (!widget.assetIsSupported) {
       setState(() => _error = 'Sending is unavailable for this asset.');
       return;
     }
-    // 2026-07-14 (Round 10 — Max UX): Max no longer requires a
-    // persisted draft. Flow:
-    //
-    //   1. ETH — needs a valid destination first (fee estimate
-    //      depends on the destination). Then:
-    //        * fetch verified ETH balance in wei (existing hook);
-    //        * call the fee-estimate endpoint for that destination
-    //          to obtain the authoritative max fee in wei;
-    //        * fill amount with (balance - fee) via BigInt.
-    //   2. ERC-20 — Max = full verified token base-unit balance.
-    //      No ETH is subtracted from the token amount. The pre-sign
-    //      exact-fee gate independently verifies the ETH balance
-    //      can cover the final draft's gas.
-    //
-    // Fail-closed on any missing hook / missing destination /
-    // unverifiable balance / unavailable fee estimate. Never a
-    // hard-coded 21000×100gwei fallback.
+    // Use verified balances and the destination fee estimate. Never guess a fee.
     if (widget.asset == 'ETH') {
       final destination = _destCtrl.text.trim();
       if (destination.isEmpty || !_looksLikeEthAddress(destination)) {
@@ -3418,7 +3383,7 @@ class _CryptoWalletEngineSendPanelState
             expectedChainId: expectedChainId,
           );
     if (scannedAddress == null || !mounted) return;
-    // 2026-07-14 (Round 7 hardening): EIP-681 amount handling. The
+    // EIP-681 amount handling. The
     // scan sheet returns only a bare address, but if the SAME raw
     // string is an EIP-681 URI carrying `value=`, we re-parse it
     // here and:
@@ -3522,7 +3487,7 @@ class _CryptoWalletEngineSendPanelState
             : kEthSendReviewButtonLabel;
     return ElevatedButton(
       key: const Key('eth_send_panel_review_btn'),
-      // 2026-07-14 (Round 8 hardening): disabled while drafting so
+      // Disabled while drafting so
       // a rapid double-tap does not spawn a second draft.
       onPressed: (_draftInFlight || _hasDraftConflict) ? null : _onReview,
       style: walletPrimaryButtonStyle().copyWith(
@@ -3584,7 +3549,7 @@ class _CryptoWalletEngineSendPanelState
             padding: const EdgeInsets.only(top: 4),
             child: _buildNewRecipientBanner(),
           ),
-        // 2026-07-14 (Round 7 hardening): contract-destination
+        // contract-destination
         // soft warning. `null` → unknown (fail-open), no banner.
         if (_isContractDest == true)
           Padding(

@@ -51,9 +51,7 @@ from vault_chat_pending_action import (
 )
 
 
-# -------------------------------------------------------------------
 # Tool names — closed set. The model may ONLY return one of these.
-# -------------------------------------------------------------------
 
 TOOL_CONFIRM_PENDING_DELETE:  str = "confirm_pending_delete"
 TOOL_CANCEL_PENDING_DELETE:   str = "cancel_pending_delete"

@@ -282,7 +282,7 @@ class _CryptoWalletEngineAssetDetailPageState
   String? _balanceReason;
   bool _balanceLoading = false;
 
-  // 2026-07-13 (Round 5 hardening): integer wei / base-units mirror
+  // Integer wei / base-units mirror
   // of the display balance. Sourced from `weiAmount` (ETH) or
   // `baseUnits` (ERC-20) on the /balance response. Used to feed the
   // Send panel's exact-fee gate (`fetchAvailableBalanceWei`) so that
@@ -527,7 +527,7 @@ class _CryptoWalletEngineAssetDetailPageState
     super.dispose();
   }
 
-  // 2026-07-13 (Round 5 hardening): scroll the balance card back
+  // Scroll the balance card back
   // into view after the Send sheet closes so the user does not
   // return to a mid-scroll offset that hides the balance and the
   // updated activity.
@@ -547,7 +547,7 @@ class _CryptoWalletEngineAssetDetailPageState
     });
   }
 
-  // 2026-07-13 (Round 5 hardening): stamp an optimistic pending
+  // Stamp an optimistic pending
   // debit immediately after a successful Send broadcast so the
   // Balance card visually reflects the outgoing transaction before
   // the next chain refresh converges. Not a substitute for the
@@ -868,7 +868,7 @@ class _CryptoWalletEngineAssetDetailPageState
           _balanceUpdatedAt = DateTime.now();
           break;
         case DashboardAssetLiveStateKind.reason:
-          // 2026-07-13 (Round 5 hardening): do NOT blank the
+          // Do NOT blank the
           // previous balance when a live refresh fails. Users must
           // never see a "0" or empty balance because of an RPC
           // hiccup. The stale copy persists; a staleness indicator
@@ -891,7 +891,7 @@ class _CryptoWalletEngineAssetDetailPageState
           break;
       }
     });
-    // 2026-07-13 (Round 5 hardening): the shared state loader
+    // The shared state loader
     // returns a formatted display balance but not integer wei /
     // base-units. Re-hit the balance endpoint here for the raw
     // integer so the Send panel's exact-fee gate can BigInt-compare
@@ -904,7 +904,7 @@ class _CryptoWalletEngineAssetDetailPageState
     }
   }
 
-  // 2026-07-13 (Round 5 hardening): fetch the raw integer balance
+  // Fetch the raw integer balance
   // (wei for ETH; base units for ERC-20) plus the parent-ETH balance
   // in wei for ERC-20 sends. Cached on the state so the Send sheet
   // can wire `fetchAvailableBalanceWei` / `fetchEthBalanceWei` to a
@@ -947,7 +947,7 @@ class _CryptoWalletEngineAssetDetailPageState
           !widget.registeredAsset!.validatesBalance(body, address)) {
         return;
       }
-      // 2026-07-14 (Round 7 hardening): pick the raw-integer field
+      // Pick the raw-integer field
       // matching the asset. ETH: weiAmount. ERC-20: baseUnits.
       // SOL: lamports OR availableAmount * 1e9. TRON: baseUnits
       // (token) + trxBalanceSun for the parent-TRX check.
@@ -974,7 +974,7 @@ class _CryptoWalletEngineAssetDetailPageState
       });
       // ERC-20 sends also need the parent-ETH balance in wei for
       // the gas hard-gate. Fetch it separately.
-      // 2026-07-14 (Round 7 hardening): USDT_TRC20 needs the
+      // USDT_TRC20 needs the
       // parent-chain TRX balance in sun for the TRON fee gate —
       // same reuse of the `_ethBalanceWei` slot as parent-chain
       // integer balance (semantic overload documented here).
@@ -1466,7 +1466,7 @@ class _CryptoWalletEngineAssetDetailPageState
       }
       if (!_registeredOperationCurrent(accessGeneration)) return;
       if (!mounted) return;
-      // 2026-07-14 (Round 7 hardening): wire the TRON send panel
+      // Wire the TRON send panel
       // with balance hooks + optimistic pending debit + post-Send
       // refresh, matching the ETH/SOL shape.
       // ignore: discarded_futures
@@ -1543,7 +1543,7 @@ class _CryptoWalletEngineAssetDetailPageState
       }
       if (!_registeredOperationCurrent(accessGeneration)) return;
       if (!mounted) return;
-      // 2026-07-14 (Round 7 hardening): wire the SOL send panel with
+      // Wire the SOL send panel with
       // the same shape as ETH — balance hook (lamports), onSuccessful-
       // Broadcast for optimistic pending debit, post-Send balance
       // refresh via .whenComplete.
@@ -1623,7 +1623,7 @@ class _CryptoWalletEngineAssetDetailPageState
     }
     if (!_registeredOperationCurrent(accessGeneration)) return;
     if (!mounted) return;
-    // 2026-07-13 (Round 5 hardening): thread the last-known live
+    // Thread the last-known live
     // balances into the Send panel so BOTH the pre-draft coarse
     // check (`fetchAvailableBalance` double) AND the post-draft
     // integer-exact fee gate (`fetchAvailableBalanceWei` +
@@ -1722,7 +1722,7 @@ class _CryptoWalletEngineAssetDetailPageState
       )),
     ).whenComplete(() {
       _mainnetSendApprovalSession.clear();
-      // 2026-07-13 (Round 5 hardening): mirror the Receive-sheet
+      // Mirror the Receive-sheet
       // pattern. Sending a transaction always warrants a live
       // balance refresh — even the "cancelled" case, because the
       // user may have already triggered a broadcast in a background
@@ -1766,7 +1766,7 @@ class _CryptoWalletEngineAssetDetailPageState
           surfaceTintColor: kWalletBgBase,
           foregroundColor: kWalletTextPrimary,
           elevation: 0,
-          // 2026-07-13 (Round 5 hardening): visible bottom border on
+          // Visible bottom border on
           // the app bar so scrolled content doesn't visually merge
           // with the header on iPhone Safari — the previous
           // opaque-same-color chrome made the balance card look as
@@ -1790,7 +1790,7 @@ class _CryptoWalletEngineAssetDetailPageState
         body: DecoratedBox(
           decoration: walletPageBackground(),
           child: SafeArea(
-            // 2026-07-13 (Round 5 hardening): explicit bottom=false
+            // Explicit bottom=false
             // so the SafeArea does not double-reserve iOS home-
             // indicator inset — the outer scroll view handles its
             // own bottom padding, and the AppBar reserves top.
@@ -2184,7 +2184,7 @@ class _CryptoWalletEngineAssetDetailPageState
             asset: widget.asset,
             networkKind: networkKind,
           );
-    // 2026-07-13 (Round 5 hardening): humanized "last updated"
+    // Humanized "last updated"
     // staleness copy. Shown when balance has ever loaded successfully
     // AND we know the timestamp — makes it obvious the number
     // could be stale after an RPC hiccup instead of pretending it's
@@ -2284,7 +2284,7 @@ class _CryptoWalletEngineAssetDetailPageState
     );
   }
 
-  // 2026-07-13 (Round 5 hardening): balance value block. Renders the
+  // Balance value block. Renders the
   // number with a `StrutStyle` so display-tier font sizes don't clip
   // their ascenders on iPhone Safari, plus an inline pending-debit
   // hint (if a Send just landed but the chain hasn't caught up) and

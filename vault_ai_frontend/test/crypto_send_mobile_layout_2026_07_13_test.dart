@@ -1,31 +1,4 @@
-// 2026-07-13: regression suite for the mobile Send-sheet layout
-// rewrite. Locks in the new compact contract for every Send sheet
-// (ETH mainnet + Sepolia, SOL, USDT_TRC20) at the mobile viewports
-// 320 / 390 / 430 dp:
-//
-//   * The sheet chrome supplies a single sheet title ("Send ETH",
-//     "Send SOL", "Send USDT (TRC20)"). The panel body no longer
-//     renders its own duplicate "Send Ethereum" / "Send SOL" /
-//     "Send USDT (TRC20)" heading — that was the exact "Send ETH
-//     and Send Ethereum duplicate the same information" bug.
-//   * The compact network chip lives in the header row of the
-//     scaffold — replaces the old wide network badge Text row.
-//   * The Review / Confirm primary action lives in a sticky footer
-//     that lifts above the keyboard, and stays reachable while the
-//     body scrolls. On a 320dp × 480dp viewport (roughly what an
-//     iPhone SE has when its keyboard is open) the Review button
-//     must still be inside the viewport bounds.
-//   * At most ONE prominent top-of-panel warning is visible for
-//     mainnet states — the old design stacked a real-funds banner
-//     ON TOP of a mainnet-send-disabled banner ON TOP of a paused
-//     banner. The new priority is: paused > disabled > real-funds.
-//   * The sheet body must not overflow horizontally on any of the
-//     three tested mobile widths.
-//
-// If any Send panel starts rendering an inline "Send X" heading
-// (i.e. duplicating the sheet chrome title), the "single title"
-// tests below fail. If any Send panel loses its sticky Review /
-// Confirm footer, the sticky-reachable tests below fail.
+// The send form must stay usable on narrow screens with the keyboard open.
 
 import 'dart:io';
 import 'dart:typed_data';

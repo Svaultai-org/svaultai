@@ -1,35 +1,4 @@
-// Client-side contract for the 2026-07-21 KDF-generation
-// concurrency fix (server-side reviewed and required a proper
-// compare-and-swap; the 65d7910 pre-encrypt GET was rejected as a
-// mitigation, not a fix).
-//
-// This file locks:
-//
-//   * `KdfGenerationStaleException` type + `fromResponseBody`
-//     factory shape.
-//   * `chatStream` signature accepts `kdfSaltUsed` and
-//     `kdfIterationsUsed` and includes them in the request body.
-//   * `chatStream` throws `KdfGenerationStaleException` on the
-//     server's 409 kdf_generation_stale — BEFORE it maps 400
-//     "Invalid PIN or corrupted data" to InvalidVaultUnlockException.
-//   * `_send()` reads _keyOrigin and forwards it to chatStream.
-//   * `_send()` catches KdfGenerationStaleException, applies fresh
-//     metadata, restores the input text, drops the just-added user
-//     bubble, shows a clear snackbar, and does NOT force PIN or
-//     auto-retry.
-//   * Same policy in `_startSecureItemDeleteConfirmation`.
-//   * `AppState.applyFreshKdfMetadata` re-derives without any HTTP
-//     round-trip and without mutating the session.
-//   * `getVaultMeta` sends Cache-Control: no-cache request headers
-//     (defense-in-depth against caches that ignore the response
-//     header).
-//   * The pre-encrypt `resyncCryptoKeyIfDrifted` call site is GONE
-//     from _send and _startSecureItemDeleteConfirmation (structural
-//     proof the mitigation was removed, not stacked).
-//
-// All source-scan — this file compiles against the same lib source
-// the Flutter build ships, so contract violations fail the test
-// suite regardless of runtime environment.
+// Check the key derivation version sent with encrypted requests.
 
 import 'dart:convert';
 import 'dart:io';

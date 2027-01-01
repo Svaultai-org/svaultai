@@ -339,10 +339,8 @@ void main() {
     });
   });
 
-  // -------------------------------------------------------------------
   // deleteInheritanceCredentials — typed exception + backend-code
   // interpolation (2026-07-22)
-  // -------------------------------------------------------------------
   //
   // Production evidence: the backend rejects a released-link delete
   // with 409 INH-CRED-007 but the UI substituted a hardcoded
@@ -468,9 +466,7 @@ void main() {
     });
   });
 
-  // -------------------------------------------------------------------
   // main.dart _deleteInheritanceCredentials — source contract
-  // -------------------------------------------------------------------
   //
   // The delete-credentials dialog handler MUST NOT hardcode
   // 'INH-CRED-006' in the catch block anymore. This locks the fix
@@ -527,9 +523,7 @@ void main() {
     });
   });
 
-  // -------------------------------------------------------------------
   // main.dart _deleteBeneficiary — local-state removal contract
-  // -------------------------------------------------------------------
   //
   // Production evidence: /beneficiary/delete returns HTTP 200 but the
   // card lingered in the UI because ``_loadBeneficiaries`` was

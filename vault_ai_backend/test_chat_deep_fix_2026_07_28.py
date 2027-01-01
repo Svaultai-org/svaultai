@@ -62,9 +62,7 @@ from vault_exact_name_resolver import (
 )
 
 
-# ---------------------------------------------------------------------------
 # Layer 1: credential command extractor
-# ---------------------------------------------------------------------------
 
 class ExtractExplicitFieldsTest(unittest.TestCase):
     """Paraphrase coverage — proves the extractor is semantic, not phrase-
@@ -276,9 +274,7 @@ class ExtractCredentialCommandTest(unittest.TestCase):
         self.assertEqual(cmd.action, ACTION_UNRELATED)
 
 
-# ---------------------------------------------------------------------------
 # Layer 2: pending-draft state machine
-# ---------------------------------------------------------------------------
 
 def _fake_password() -> str:
     return "FAKE-PW-1234!"
@@ -412,9 +408,7 @@ class DraftStateMachineTest(unittest.TestCase):
         self.assertEqual(result.kind, OUTCOME_NO_ACTION)
 
 
-# ---------------------------------------------------------------------------
 # Layer 3: exact-name resolver
-# ---------------------------------------------------------------------------
 
 def _norm_key(name):
     if not name:
@@ -599,9 +593,7 @@ class ExactNameResolverTest(unittest.TestCase):
         self.assertEqual(r.status, STATUS_MISS)
 
 
-# ---------------------------------------------------------------------------
 # Layer 4: dispatch-level integration — verify main.py wiring
-# ---------------------------------------------------------------------------
 
 class Main_TryExactSavedNameEarlyReturnTest(unittest.TestCase):
     """Bug 1 wiring: main._try_exact_saved_name_early_return must

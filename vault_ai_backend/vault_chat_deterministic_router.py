@@ -88,9 +88,7 @@ from typing import Any, Callable, Optional
 logger = logging.getLogger(__name__)
 
 
-# ---------------------------------------------------------------------------
 # Public constants
-# ---------------------------------------------------------------------------
 
 # chat_path tags. Match the CHAT_PATH_* enum shape in security_headers.py
 # — these fill in the X-VaultAI-Chat-Path header so operators can see
@@ -141,9 +139,7 @@ _SAVE_NOW_RE = re.compile(
 )
 
 
-# ---------------------------------------------------------------------------
 # Outcome type
-# ---------------------------------------------------------------------------
 
 @dataclass
 class RouteOutcome:
@@ -170,9 +166,7 @@ class RouteOutcome:
     pin_active_entity: Optional[tuple[str, dict, str, tuple[str, ...]]] = None
 
 
-# ---------------------------------------------------------------------------
 # Verb / imperative recognition
-# ---------------------------------------------------------------------------
 
 # Actions that mean "resolve THIS object to a structured card / open /
 # download / delete action". Keys are canonical verbs; values are the
@@ -219,10 +213,8 @@ _NAME_TRAILING_TYPE_TOKENS: frozenset[str] = frozenset({
 })
 
 
-# ---------------------------------------------------------------------------
 # Name normalization — mirrors vault_complete_search._normalize_lookup_key
 # so both resolvers agree on what "matches".
-# ---------------------------------------------------------------------------
 
 def _normalize_name(name: Optional[str]) -> str:
     if not isinstance(name, str):
@@ -287,9 +279,7 @@ def _strip_name_filler(name: str) -> str:
     return " ".join(tokens).strip()
 
 
-# ---------------------------------------------------------------------------
 # Verb extractor
-# ---------------------------------------------------------------------------
 
 @dataclass
 class _NamedActionHit:
@@ -334,9 +324,7 @@ def _extract_named_action(message: str) -> Optional[_NamedActionHit]:
     return None
 
 
-# ---------------------------------------------------------------------------
 # Named-object resolution against the vault's file list
-# ---------------------------------------------------------------------------
 
 @dataclass
 class _NamedResolveResult:
@@ -449,9 +437,7 @@ def _dedupe_rows(rows: list[dict]) -> list[dict]:
     return out
 
 
-# ---------------------------------------------------------------------------
 # Envelope construction
-# ---------------------------------------------------------------------------
 
 def _short_hash(s: str) -> str:
     """Non-secret short hash used in trace logs. NOT crypto — just a
@@ -505,10 +491,7 @@ def _build_disambiguation_envelope(
         "context_kind": "named_object",
         "message": "<body headline>" }
 
-    The Flutter parser reads `files` (not `options`), so this
-    envelope MUST use `files`. The 2026-07-31 Codex review caught
-    a mismatch where the router emitted `options` and the frontend
-    rendered an empty candidate list. That is fixed here.
+    Flutter reads candidates from `files`. Sending `options` leaves the list empty.
     """
     entries: list[dict] = []
     for row in candidates[:8]:
@@ -645,9 +628,7 @@ def _build_credential_draft_envelope(draft_payload: dict, service: str) -> str:
         # Closed-set enum the frontend switches on to render the
         # button row. Order matters: Save first, Cancel second.
         "actions":         ["save", "cancel"],
-        # Marker the sanitizer keys on. Kept intentionally verbose so
-        # a code reviewer can grep it and understand why plaintext
-        # values survive the strip.
+        # The sanitizer uses this schema to recognise credential drafts.
         "schema":          "vault_generated_login_draft_v1",
     }
 
@@ -813,9 +794,7 @@ def _format_saved_credential_reply(services: list[str]) -> str:
     return "Saved the login to your vault 🔐"
 
 
-# ---------------------------------------------------------------------------
 # Diagnostics
-# ---------------------------------------------------------------------------
 
 def _trace(
     *,
@@ -838,9 +817,7 @@ def _trace(
     return None
 
 
-# ---------------------------------------------------------------------------
 # Public router
-# ---------------------------------------------------------------------------
 
 def try_route_deterministically(
     *,
@@ -924,11 +901,9 @@ def _try_route_inner(
         )
         return None
 
-    # ------------------------------------------------------------------
     # Pattern C: explicit credential creation. Runs FIRST because the
     # message may contain both a service name and a username — those
     # cannot be misread as a "show me <name>" lookup.
-    # ------------------------------------------------------------------
     from vault_credential_command import (
         extract_credential_command,
         ACTION_CREATE,
@@ -1231,9 +1206,7 @@ def _try_route_inner(
                 ),
             )
 
-    # ------------------------------------------------------------------
     # Pattern B: explicit named-object lookup.
-    # ------------------------------------------------------------------
     named_hit = _extract_named_action(decrypted_message)
     if named_hit is not None:
         try:
@@ -1333,18 +1306,14 @@ def _try_route_inner(
         )
         return None
 
-    # ------------------------------------------------------------------
     # Pattern A: bare follow-up against active entity.
     # Handled by the existing pronoun-followup at main.py:12899 for the
     # verb set it recognizes. We do NOT re-implement that here to avoid
     # divergence. The router returns None so the existing block handles it.
-    # ------------------------------------------------------------------
     return None
 
 
-# ---------------------------------------------------------------------------
 # Service-name extractor (light-weight — only positive matches)
-# ---------------------------------------------------------------------------
 
 # Service extraction for explicit credential commands. ``save`` remains here
 # so supplied-value forms can identify their service; the generation-only

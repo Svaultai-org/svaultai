@@ -90,9 +90,7 @@ class _SecretFixtureMixin:
         sr.reset_fingerprint_secret_for_tests()
 
 
-# =====================================================================
 # Fingerprint (with test secret injected)
-# =====================================================================
 
 class FingerprintTest(_SecretFixtureMixin, unittest.TestCase):
 
@@ -129,9 +127,7 @@ class FingerprintTest(_SecretFixtureMixin, unittest.TestCase):
         self.assertEqual(len(fp), 16)
 
 
-# =====================================================================
 # Fingerprint-secret contract (commit 5a)
-# =====================================================================
 
 class FingerprintSecretContractTest(unittest.TestCase):
 
@@ -228,9 +224,7 @@ class FingerprintSecretContractTest(unittest.TestCase):
         self.assertIn("fp_available=0", line)
 
 
-# =====================================================================
 # Category classifier
-# =====================================================================
 
 class ClassifyMatchTest(_SecretFixtureMixin, unittest.TestCase):
 
@@ -288,9 +282,7 @@ class ClassifyMatchTest(_SecretFixtureMixin, unittest.TestCase):
         self.assertEqual(rec.match, sr.MATCH_DIFFERENT_SEMANTICS)
 
 
-# =====================================================================
 # Router summary view (commit 5a)
-# =====================================================================
 
 class RouterViewSummaryTest(_SecretFixtureMixin, unittest.TestCase):
 
@@ -369,9 +361,7 @@ class RouterViewSummaryTest(_SecretFixtureMixin, unittest.TestCase):
         self.assertIn(f"v2_router_next_state={NEXT_STATE_EXECUTE}", line)
 
 
-# =====================================================================
 # No sensitive data in log lines
-# =====================================================================
 
 class NoSensitiveDataInLogLineTest(_SecretFixtureMixin, unittest.TestCase):
     """The log line must never contain raw vault/session/turn ids,

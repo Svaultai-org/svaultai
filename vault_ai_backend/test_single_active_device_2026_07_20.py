@@ -1,22 +1,4 @@
-# Single-active-device enforcement (2026-07-20).
-#
-# What this suite proves:
-#   1. First signup trusts the current device immediately (no
-#      'pending' row, no /device-pending redirect).
-#   2. Login on device B revokes device A atomically.
-#   3. Only one non-revoked device row ever exists per vault after
-#      any successful trust operation.
-#   4. Re-login on device A revokes device B (symmetric).
-#   5. /devices/register never returns 'pending'.
-#   6. The device gate emits `code: "device_revoked"` (not the legacy
-#      `device_not_trusted`) once a device row is 'revoked', so the
-#      client can drop the local session and route to /auth without
-#      hitting the legacy pending-trust screen.
-#
-# We use an in-memory Postgres emulator scoped to just the SQL
-# statements our device code issues. That's enough to run the trust
-# primitive, the gate, and the /devices/register route end-to-end
-# under unittest without any live database.
+# Only the most recently authorised device should retain access.
 
 from __future__ import annotations
 
@@ -26,9 +8,7 @@ from datetime import datetime, timezone
 from typing import Any, Optional
 
 
-# ---------------------------------------------------------------------------
 # In-memory DB fake
-# ---------------------------------------------------------------------------
 
 class _Row(dict):
     pass
@@ -62,7 +42,7 @@ class InMemoryTrustedDevicesDb:
     def now(self) -> datetime:
         return datetime.now(timezone.utc)
 
-    # ---- introspection helpers used by tests -----------------------------
+    # introspection helpers used by tests
 
     def status(self, vault_id: str, device_id: str) -> Optional[str]:
         r = self.rows.get((vault_id, device_id))
@@ -75,7 +55,7 @@ class InMemoryTrustedDevicesDb:
         return [r for r in self.rows_for_vault(vault_id)
                 if r["status"] != "revoked"]
 
-    # ---- cursor / connection surface ------------------------------------
+    # cursor / connection surface
 
     def connect(self) -> "_FakeConnection":
         return _FakeConnection(self)
@@ -121,14 +101,14 @@ class _FakeCursor:
             self._pending = [dict(session)] if session and session["vault_id"] == vault_id else []
             return
 
-        # ---- SELECT status FROM trusted_devices WHERE vid AND did ------
+        # SELECT status FROM trusted_devices WHERE vid AND did
         if norm.startswith("select status from trusted_devices"):
             vault_id, device_id = params
             row = self.db.rows.get((vault_id, device_id))
             self._pending = [{"status": row["status"]}] if row else []
             return
 
-        # ---- SELECT COUNT(*) trusted ------------------------------------
+        # SELECT COUNT(*) trusted
         if norm.startswith("select count(*) as n from trusted_devices"):
             vault_id, = params
             n = sum(1 for r in self.db.rows_for_vault(vault_id)
@@ -136,7 +116,7 @@ class _FakeCursor:
             self._pending = [{"n": n}]
             return
 
-        # ---- INSERT ... ON CONFLICT DO UPDATE (the trust upsert) ---------
+        # INSERT ... ON CONFLICT DO UPDATE (the trust upsert)
         if norm.startswith("insert into trusted_devices") and "on conflict" in norm:
             (vault_id, device_id, label, ua_brand, ip_prefix) = params
             key = (vault_id, device_id)
@@ -170,7 +150,7 @@ class _FakeCursor:
             self._pending = []
             return
 
-        # ---- UPDATE ... SET status='revoked' WHERE others RETURNING -----
+        # UPDATE ... SET status='revoked' WHERE others RETURNING
         if (
             norm.startswith("update trusted_devices")
             and "set status = 'revoked'" in norm
@@ -192,7 +172,7 @@ class _FakeCursor:
             self._pending = revoked
             return
 
-        # ---- UPDATE last_seen_at metadata refresh (bearer-only path) ----
+        # UPDATE last_seen_at metadata refresh (bearer-only path)
         if (
             norm.startswith("update trusted_devices")
             and "last_seen_at = now()" in norm
@@ -239,9 +219,7 @@ def _restore_get_db(originals) -> None:
     device_gate.get_db = originals[1]
 
 
-# ---------------------------------------------------------------------------
 # Primitive tests
-# ---------------------------------------------------------------------------
 
 class TrustCurrentAndRevokeOthersTests(unittest.TestCase):
 
@@ -344,9 +322,7 @@ class TrustCurrentAndRevokeOthersTests(unittest.TestCase):
         )
 
 
-# ---------------------------------------------------------------------------
 # /devices/register never returns 'pending'
-# ---------------------------------------------------------------------------
 
 class DevicesRegisterNeverPendingTests(unittest.TestCase):
 
@@ -422,9 +398,7 @@ class DevicesRegisterNeverPendingTests(unittest.TestCase):
             self.assertEqual(result["status"], "trusted")
 
 
-# ---------------------------------------------------------------------------
 # device_gate emits device_revoked for revoked rows
-# ---------------------------------------------------------------------------
 
 class DeviceGateEmitsRevokedCodeTests(unittest.IsolatedAsyncioTestCase):
 
@@ -563,9 +537,7 @@ class DeviceGateEmitsRevokedCodeTests(unittest.IsolatedAsyncioTestCase):
         self.assertIs(returned, principal)
 
 
-# ---------------------------------------------------------------------------
 # ZK finalize wiring — the endpoints hook the primitive
-# ---------------------------------------------------------------------------
 
 class ZkFinalizeWiresPrimitiveTests(unittest.TestCase):
     # Finalize must use the atomic issuer, never a second, best-effort

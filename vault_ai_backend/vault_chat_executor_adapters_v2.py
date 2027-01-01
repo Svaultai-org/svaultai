@@ -103,9 +103,7 @@ from vault_chat_semantic_decision_v2 import (
 logger = logging.getLogger(__name__)
 
 
-# =====================================================================
 # Result codes (closed set)
-# =====================================================================
 
 RESULT_SUCCESS:                        str = "SUCCESS"
 RESULT_ALREADY_CANCELLED:              str = "ALREADY_CANCELLED"
@@ -145,9 +143,7 @@ SUCCESSFUL_RESULT_CODES: frozenset[str] = frozenset({
 _EMPTY_REPLY: str = ""
 
 
-# =====================================================================
 # Telemetry metadata: allowlisted, non-sensitive keys only
-# =====================================================================
 
 ALLOWED_TELEMETRY_KEYS: frozenset[str] = frozenset({
     "underlying_band",
@@ -186,9 +182,7 @@ def _validate_telemetry(md: Mapping[str, str]) -> Mapping[str, str]:
     return {k: md[k] for k in sorted(md.keys())}
 
 
-# =====================================================================
 # ExecutorContextV2 -- typed context handed to adapters
-# =====================================================================
 
 @dataclass
 class ExecutorContextV2:
@@ -247,9 +241,7 @@ class ExecutorContextV2:
         self.outcome = outcome
 
 
-# =====================================================================
 # ExecutorOutcomeV2 -- normalized adapter result
-# =====================================================================
 
 @dataclass(frozen=True)
 class ExecutorOutcomeV2:
@@ -320,9 +312,7 @@ def _fail(code: str, **telemetry: str) -> ExecutorOutcomeV2:
     )
 
 
-# =====================================================================
 # Shared TOC/TOU helpers
-# =====================================================================
 
 def _find_pending_by_id(
     ctx: ExecutorContextV2, target_id: str,
@@ -416,9 +406,7 @@ def _require_target_kind(
     return None
 
 
-# =====================================================================
 # Adapter: confirm_save (login draft)
-# =====================================================================
 
 _LOGIN_DRAFT_PENDING_KINDS: frozenset[str] = frozenset({
     KIND_SAVE_LOGIN_DRAFT,
@@ -564,9 +552,7 @@ def adapter_confirm_save_login(ctx: ExecutorContextV2) -> None:
     ))
 
 
-# =====================================================================
 # Adapter: confirm_delete
-# =====================================================================
 
 def adapter_confirm_delete(ctx: ExecutorContextV2) -> None:
     """Execute a confirmed destructive delete of a secure item.
@@ -647,9 +633,7 @@ def adapter_confirm_delete(ctx: ExecutorContextV2) -> None:
     raise ExecutorError(RESULT_EXECUTOR_EXCEPTION)
 
 
-# =====================================================================
 # Adapter: confirm_save_attachment
-# =====================================================================
 
 def adapter_confirm_save_attachment(ctx: ExecutorContextV2) -> None:
     """Name and save a pending attachment (unnamed uploaded file).
@@ -732,9 +716,7 @@ def adapter_confirm_save_attachment(ctx: ExecutorContextV2) -> None:
     ))
 
 
-# =====================================================================
 # Adapter: cancel_pending (per source_kind dispatch)
-# =====================================================================
 
 def adapter_cancel_pending(ctx: ExecutorContextV2) -> None:
     """Cancel a live pending action. Dispatches to the correct
@@ -819,9 +801,7 @@ def adapter_cancel_pending(ctx: ExecutorContextV2) -> None:
     ))
 
 
-# =====================================================================
 # Bridge: integration kwargs -> ExecutorContextV2 -> adapter call
-# =====================================================================
 
 def _make_adapter_executor(
     adapter: Callable[[ExecutorContextV2], None],
@@ -862,9 +842,7 @@ def _make_adapter_executor(
     return _executor
 
 
-# =====================================================================
 # Registry factory
-# =====================================================================
 
 class RegistryConstructionError(Exception):
     """Raised when build_production_executor_registry cannot

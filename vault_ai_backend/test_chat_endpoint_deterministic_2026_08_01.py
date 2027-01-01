@@ -85,15 +85,9 @@ os.environ.setdefault("VAULTAI_DETERMINISTIC_ROUTER_ENABLED", "true")
 os.environ.setdefault(
     "VAULTAI_EXPERIMENTAL_VAULT_BRAIN_CHAT_ENABLED", "false",
 )
-# The shadow-mode brain (semantic decider v1 + v2 shadow) is the AI
-# entry point Codex flagged in blocker #4. Setting it here forces the
-# sentinel harness below to prove NO AI runs when the router resolves
-# under the exact configuration production uses.
+# Shadow mode can still call the model on a locally resolved turn.
 os.environ.setdefault("VAULTAI_CHAT_BRAIN_MODE", "shadow")
-# Chat rate-limit env cranked open so the 5/minute limit does not
-# reject the repeated-request tests. The rate-limit call is also
-# patched at the test level; this env override is a belt-and-braces
-# guard for any downstream module that also reads it.
+# Repeated requests in this suite would otherwise hit the chat rate limit.
 os.environ.setdefault("VAULTAI_CHAT_TURN_MAX_PER_MINUTE", "10000")
 
 from fastapi.testclient import TestClient  # noqa: E402
@@ -107,9 +101,7 @@ from vault_core import (  # noqa: E402
 )
 
 
-# ---------------------------------------------------------------------------
 # Fixtures — the vault "database" the endpoint sees during tests
-# ---------------------------------------------------------------------------
 
 _TEST_VAULT_ID = "vault-endpoint-test-0001"
 _TEST_TOKEN_ID = "sess-endpoint-test-1234"
@@ -217,9 +209,7 @@ _VAULT_FIXTURE_FILES: list[dict] = [
 ]
 
 
-# ---------------------------------------------------------------------------
 # Evidence record — every resolved turn captures this
-# ---------------------------------------------------------------------------
 
 @dataclass
 class ChatTurnEvidence:
@@ -257,33 +247,12 @@ class ChatTurnEvidence:
         )
 
 
-# ---------------------------------------------------------------------------
 # Planner sentinel — proves the LLM was not invoked after the router
 # resolved. Any test that expects the router to handle the turn will
 # set `sentinel.armed = True`; the sentinel raises loudly if called.
-# ---------------------------------------------------------------------------
 
 class _PlannerSentinel:
-    """Multi-target AI sentinel — the 2026-07-31 answer to Codex's
-    4th blocker. Under production config
-    (VAULTAI_CHAT_BRAIN_MODE=shadow, VAULTAI_DIRECT_AI_TOOLS_ENABLED=
-    true), five different code paths can invoke OpenAI:
-
-      1. `ai_stream`                        (main.py:8116)
-      2. `chat_complete_with_fallback`      (vault_ai_provider)
-      3. `plan_user_message`                (vault_planner)
-      4. `client.chat.completions.create`   (direct SDK)
-      5. `client.embeddings.create`         (semantic embedder path)
-
-    The old harness only sentineled #1, so a test could pass while
-    the shadow-mode semantic decider (#2 via `run_chat_brain`) had
-    already hit OpenAI — no runtime proof that "no AI runs when the
-    router terminates" held.
-
-    This class arms ALL five. Any invocation while armed raises
-    with the offending entry-point name in the assertion message,
-    so a failing test names the exact leaked call.
-    """
+    """Fail on any model call, including planning, shadow requests and embeddings."""
 
     def __init__(self):
         self.armed:                 bool = False
@@ -311,7 +280,7 @@ class _PlannerSentinel:
                 f"invocations={dict(self.invocations)}"
             )
 
-    # ---- individual entry-point handlers ----
+    # individual entry-point handlers
 
     async def ai_stream_shim(self, *args, **kwargs):
         self._guard("ai_stream")
@@ -343,9 +312,7 @@ class _PlannerSentinel:
         return None
 
 
-# ---------------------------------------------------------------------------
 # Fake DB — canned responses for the pre-router surface only
-# ---------------------------------------------------------------------------
 
 class _FakeCursor:
     """Minimal cursor whose behavior is: any SELECT touching the
@@ -449,9 +416,7 @@ class _FakeConn:
     def close(self): pass
 
 
-# ---------------------------------------------------------------------------
 # The harness — one instance per test class
-# ---------------------------------------------------------------------------
 
 class _ChatEndpointHarness:
     """Wraps the real FastAPI app with the smallest patch set that
@@ -481,7 +446,7 @@ class _ChatEndpointHarness:
         # hands it so tests can assert on value preservation.
         self.credential_draft_calls: list[dict] = []
 
-    # ---- setup / teardown ------------------------------------------------
+    # setup / teardown
 
     def setUp(self):
         # 2026-07-31: actively set the production env vars per-test
@@ -624,10 +589,7 @@ class _ChatEndpointHarness:
             side_effect=_fake_store_draft,
         )
 
-        # ----- Patch #8: MULTI-TARGET AI SENTINEL.
-        # 2026-07-31 (blocker #4). Replace EVERY AI entry point Codex
-        # enumerated. When armed, any of them raises with the
-        # offending entry-point name in the assertion message.
+        # Trap each entry point separately so failures identify the caller.
 
         async def _stream_shim(*args, **kwargs):
             async for chunk in (
@@ -699,7 +661,7 @@ class _ChatEndpointHarness:
         self._patchers.append(p)
         return m
 
-    # ---- posting a turn --------------------------------------------------
+    # posting a turn
 
     def arm_planner_sentinel(self):
         """Arm the sentinel so ANY AI entry point (ai_stream,
@@ -761,7 +723,7 @@ class _ChatEndpointHarness:
             planner_invoked=self._planner_sentinel.invoked,
         )
 
-    # ---- SSE decode ------------------------------------------------------
+    # SSE decode
 
     def _assemble_stream(self, body: bytes) -> str:
         """Consume a raw SSE body, decrypt each `data:` chunk with
@@ -793,9 +755,7 @@ class _ChatEndpointHarness:
             return None
 
 
-# ---------------------------------------------------------------------------
 # Base test class — one harness per class
-# ---------------------------------------------------------------------------
 
 class _EndpointTestBase(unittest.TestCase):
 
@@ -851,9 +811,7 @@ class _EndpointTestBase(unittest.TestCase):
         )
 
 
-# ---------------------------------------------------------------------------
 # Bug 1 — "show me naim id" must return the file, never ID-photo empty
-# ---------------------------------------------------------------------------
 
 class Bug1EndpointTest(_EndpointTestBase):
 
@@ -885,9 +843,7 @@ class Bug1EndpointTest(_EndpointTestBase):
         self.assertPlannerNotInvoked(ev)
 
 
-# ---------------------------------------------------------------------------
 # Bug 2 — "show me testing video" must be deterministic across repeats
-# ---------------------------------------------------------------------------
 
 class Bug2EndpointTest(_EndpointTestBase):
 
@@ -931,10 +887,8 @@ class Bug2EndpointTest(_EndpointTestBase):
             )
 
 
-# ---------------------------------------------------------------------------
 # Bug 3 — bare "show me" must refer to the active object, never a stale
 # credential
-# ---------------------------------------------------------------------------
 
 class Bug3EndpointTest(_EndpointTestBase):
     """Bare "show me" arrives at the pronoun-followup dispatcher which
@@ -975,9 +929,7 @@ class Bug3EndpointTest(_EndpointTestBase):
         )
 
 
-# ---------------------------------------------------------------------------
 # Bug 4 — explicit username preserved during credential creation
-# ---------------------------------------------------------------------------
 
 class Bug4EndpointTest(_EndpointTestBase):
     """2026-07-31 blocker #2 fix: the credential envelope must be a
@@ -1180,9 +1132,7 @@ class Bug4EndpointTest(_EndpointTestBase):
         self.assertPlannerNotInvoked(ev)
 
 
-# ---------------------------------------------------------------------------
 # Multi-turn: subject-switching
-# ---------------------------------------------------------------------------
 
 class MultiTurnSubjectSwitchTest(_EndpointTestBase):
 
@@ -1210,9 +1160,7 @@ class MultiTurnSubjectSwitchTest(_EndpointTestBase):
         )
 
 
-# ---------------------------------------------------------------------------
 # Multi-turn: same-object follow-ups
-# ---------------------------------------------------------------------------
 
 class MultiTurnSameObjectTest(_EndpointTestBase):
     """After 'show me testing video', every follow-up in the
@@ -1251,10 +1199,8 @@ class MultiTurnSameObjectTest(_EndpointTestBase):
         )
 
 
-# ---------------------------------------------------------------------------
 # Every object type — same show semantics across image / video / pdf /
 # audio / note / folder
-# ---------------------------------------------------------------------------
 
 class AllObjectTypesTest(_EndpointTestBase):
 
@@ -1317,9 +1263,7 @@ class AllObjectTypesTest(_EndpointTestBase):
         self.assertPlannerNotInvoked(ev)
 
 
-# ---------------------------------------------------------------------------
 # Termination invariant — the router must terminate; the LLM must not run
-# ---------------------------------------------------------------------------
 
 class RouterTerminatesRequestTest(_EndpointTestBase):
     """The single strongest guarantee this file provides. If the
@@ -1380,9 +1324,7 @@ class RouterTerminatesRequestTest(_EndpointTestBase):
             h.tearDown()
 
 
-# ---------------------------------------------------------------------------
 # Diagnostic headers on production-flag config
-# ---------------------------------------------------------------------------
 
 class DiagnosticHeadersTest(_EndpointTestBase):
     """Every resolved turn must expose X-VaultAI-Backend-Release AND
@@ -1411,9 +1353,7 @@ class DiagnosticHeadersTest(_EndpointTestBase):
         )
 
 
-# ---------------------------------------------------------------------------
-# 2026-07-31 blocker #3 — active-object lifecycle
-# ---------------------------------------------------------------------------
+# Active object lifetime
 
 class ActiveObjectLifecycleTest(_EndpointTestBase):
     """Every active-entity path MUST revalidate before use and MUST
@@ -1611,23 +1551,10 @@ class ActiveObjectLifecycleTest(_EndpointTestBase):
         )
 
 
-# ---------------------------------------------------------------------------
-# 2026-07-31 blocker #4 — shadow-mode AI proof
-# ---------------------------------------------------------------------------
+# Routing in shadow mode
 
 class ShadowModeAIProofTest(_EndpointTestBase):
-    """Under VAULTAI_CHAT_BRAIN_MODE=shadow, five AI entry points can
-    fire before the deterministic router used to run. Codex flagged
-    this: sentinel on `ai_stream` alone is not proof.
-
-    Our multi-target sentinel arms all five: ai_stream,
-    chat_complete_with_fallback, plan_user_message, direct SDK
-    chat.completions.create, direct SDK embeddings.create.
-
-    Every test in this class arms the sentinel and asserts each
-    counter is 0 after a router-handled turn. If ANY counter is
-    non-zero, the assertion prints the entry-point name that
-    leaked."""
+    """Locally handled requests must skip all five model entry points."""
 
     def _assert_all_ai_counters_zero(self, label: str):
         counters = self.h._planner_sentinel.invocations

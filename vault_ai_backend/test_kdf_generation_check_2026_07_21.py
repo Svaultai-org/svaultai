@@ -95,10 +95,8 @@ from fastapi import HTTPException
 import security_headers
 
 
-# ---------------------------------------------------------------------------
 # Minimal in-memory PG fake — only the SQL that vault_core and the
 # /chat handler's kdf-version check issue.
-# ---------------------------------------------------------------------------
 
 
 class _FakeCursor:
@@ -279,10 +277,8 @@ def _add_vault(db: InMemoryVaultDb, *, pin: str,
     return vault_id
 
 
-# ---------------------------------------------------------------------------
 # DirectRepro — the exact production failure path, deterministically
 # reproduced against `vault_core` + `check_kdf_generation_fresh`.
-# ---------------------------------------------------------------------------
 
 
 class DirectRepro(unittest.TestCase):
@@ -485,16 +481,8 @@ class DirectRepro(unittest.TestCase):
         self.assertEqual(recovered, self.plaintext)
 
 
-# ---------------------------------------------------------------------------
-# SecureItemDeleteSentinel — the secure-item-delete flow is
-# implemented as a special encrypted_message ("__delete_item:<type>:
-# <service>") posted via /chat, NOT via a separate endpoint. The
-# reviewer specifically asked for a regression test proving the
-# delete flow returns 409 kdf_generation_stale rather than 400.
-# The gate runs BEFORE decryption, so the plaintext content is
-# irrelevant to correctness — but naming the sentinel explicitly
-# in a test locks in the coverage claim.
-# ---------------------------------------------------------------------------
+# Secure item deletion goes through /chat. A stale KDF generation must
+# return 409 before the server tries to decrypt the delete request.
 
 
 class SecureItemDeleteSentinel(unittest.TestCase):
@@ -575,10 +563,8 @@ class SecureItemDeleteSentinel(unittest.TestCase):
         self.assertNotIn("__delete_item", str(exc.detail))
 
 
-# ---------------------------------------------------------------------------
 # TwoTabConcurrentRotation — the specific TOCTOU race the review
 # highlighted: two tabs unlock, tab B rotates, tab A sends stale.
-# ---------------------------------------------------------------------------
 
 
 class TwoTabConcurrentRotation(unittest.TestCase):
@@ -629,9 +615,7 @@ class TwoTabConcurrentRotation(unittest.TestCase):
         )
 
 
-# ---------------------------------------------------------------------------
 # CheckFunctionUnit — direct contract for check_kdf_generation_fresh.
-# ---------------------------------------------------------------------------
 
 
 class CheckFunctionUnit(unittest.TestCase):
@@ -728,9 +712,7 @@ class CheckFunctionUnit(unittest.TestCase):
             self.assertNotIn(k, detail)
 
 
-# ---------------------------------------------------------------------------
 # SecurityHeaders — /vault-meta must never be cacheable.
-# ---------------------------------------------------------------------------
 
 
 class VaultMetaCacheControl(unittest.TestCase):
@@ -780,14 +762,12 @@ class VaultMetaCacheControl(unittest.TestCase):
         self.assertIn("no-store", resp.headers.get("Cache-Control", ""))
 
 
-# ---------------------------------------------------------------------------
 # ClientSideFailureBehavior — documents the required policy for
 # what the client does on a /vault-meta fetch failure. The unit
 # tests for the Dart side live in
 # vault_ai_frontend/test/kdf_version_client_2026_07_21_test.dart;
 # this class documents the equivalent contract in code comments so
 # a future backend change cannot violate the shared assumption.
-# ---------------------------------------------------------------------------
 
 
 class MetadataFailurePolicyDocumentation(unittest.TestCase):

@@ -217,9 +217,7 @@ def authorize(
     if not isinstance(tool, str) or not tool:
         return PolicyResult(approved=False, reason="empty_tool")
 
-    # -----------------------------------------------------------
     # Non-mutating decisions — always safe.
-    # -----------------------------------------------------------
     if tool == TOOL_FALLTHROUGH:
         return PolicyResult(
             approved=True, reason=APPROVED, tool=tool,
@@ -255,9 +253,7 @@ def authorize(
             approved=True, reason=APPROVED, tool=tool,
         )
 
-    # -----------------------------------------------------------
     # Confirmation of a pending action — must match arbiter.
-    # -----------------------------------------------------------
     pending = snapshot.pending_action
 
     if tool == TOOL_CONFIRM_PENDING_DELETE:

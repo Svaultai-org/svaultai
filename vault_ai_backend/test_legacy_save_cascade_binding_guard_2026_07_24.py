@@ -53,12 +53,10 @@ SESSION_A = "sess-A"
 SESSION_B = "sess-B"
 
 
-# --------------------------------------------------------------------
 # Fixture: mock main.get_pending_named_file so we can simulate DB rows
 # without hitting Postgres. All tests exercise the WRAPPER
 # get_pending_named_file_for_session, which internally calls the
 # mocked base function.
-# --------------------------------------------------------------------
 
 class _RowFixture:
     """Stub for main.get_pending_named_file. Multiple rows may
@@ -118,10 +116,8 @@ class _CascadeGuardTestBase(unittest.TestCase):
         )
 
 
-# ====================================================================
 # 1. An old unbound needs_naming=TRUE upload cannot be saved with
 #    "save this". The wrapper returns None when no binding exists.
-# ====================================================================
 
 class TestUnboundStaleRowRefused(_CascadeGuardTestBase):
 
@@ -146,9 +142,7 @@ class TestUnboundStaleRowRefused(_CascadeGuardTestBase):
         self.assertEqual(raw["id"], "file-old")
 
 
-# ====================================================================
 # 2. A binding from another session cannot authorize a save.
-# ====================================================================
 
 class TestCrossSessionBindingRefused(_CascadeGuardTestBase):
 
@@ -181,9 +175,7 @@ class TestCrossSessionBindingRefused(_CascadeGuardTestBase):
         self.assertEqual(result["id"], "file-A")
 
 
-# ====================================================================
 # 3. An expired upload binding cannot authorize a save.
-# ====================================================================
 
 class TestExpiredBindingRefused(_CascadeGuardTestBase):
 
@@ -222,9 +214,7 @@ class TestExpiredBindingRefused(_CascadeGuardTestBase):
         self.assertEqual(ATTACHMENT_BINDING_TTL_SECONDS, 300)
 
 
-# ====================================================================
 # 4. A binding for another uploaded file cannot authorize a stale row.
-# ====================================================================
 
 class TestFileMismatchRefused(_CascadeGuardTestBase):
 
@@ -249,10 +239,8 @@ class TestFileMismatchRefused(_CascadeGuardTestBase):
         self.assertIsNone(result)
 
 
-# ====================================================================
 # 5. A valid current-session upload binding still allows the normal
 #    attachment-save flow.
-# ====================================================================
 
 class TestNormalFlowStillWorks(_CascadeGuardTestBase):
 
@@ -271,10 +259,8 @@ class TestNormalFlowStillWorks(_CascadeGuardTestBase):
         self.assertEqual(result["file_name"], "photo.jpg")
 
 
-# ====================================================================
 # 6. Multiple stale unnamed uploads cannot cause the wrong attachment
 #    to be selected.
-# ====================================================================
 
 class TestMultipleStaleUploadsCannotBeConfused(_CascadeGuardTestBase):
 
@@ -334,9 +320,7 @@ class TestMultipleStaleUploadsCannotBeConfused(_CascadeGuardTestBase):
         self.assertIsNone(result)
 
 
-# ====================================================================
 # 7. The original delete-confirmation protections remain unchanged.
-# ====================================================================
 
 class TestDeleteConfirmationUnchanged(unittest.TestCase):
 
@@ -367,9 +351,7 @@ class TestDeleteConfirmationUnchanged(unittest.TestCase):
         self.assertIsNone(get_pending_delete_intent(vault_id="vault-del"))
 
 
-# ====================================================================
 # 8. The bare yes/no destructive safety fallback still passes.
-# ====================================================================
 
 class TestSafetyFallbackUnchanged(unittest.TestCase):
     """Locks that the deterministic safety classifier from Phase I
@@ -413,9 +395,7 @@ class TestSafetyFallbackUnchanged(unittest.TestCase):
             )
 
 
-# ====================================================================
 # 9. The previous video-hijack regression is still closed.
-# ====================================================================
 
 class TestVideoHijackStillClosed(_CascadeGuardTestBase):
 

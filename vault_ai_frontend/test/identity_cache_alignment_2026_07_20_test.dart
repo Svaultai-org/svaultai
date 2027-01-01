@@ -1,20 +1,4 @@
-// Regression tests for the ed825aa "signup succeeds → redirects
-// to PIN" / "existing login → 'Vault name or PIN is incorrect'"
-// bug.
-//
-// Root cause: the crypto cache was populated with
-//   _VaultCrypto._ck(vaultId, vaultHandle)   // VLT-XXXX-...
-// but the AppState.unlocked invariant getter looks it up with
-//   _VaultCrypto.hasKeyFor(vaultId, vaultName)   // "Alexa"
-// Under the corrected identity model, ``AppState._vaultName``
-// holds the user-typed vault name (e.g. "Alexa"), not the VLT
-// handle. The two strings differ; the lookup missed; unlocked
-// returned false; the router redirected to /pin. UnlockPage's
-// classifier also treated a non-VLT string as "must be legacy"
-// and tried /auth/login, which 401'd for ZK-adopted accounts
-// with "Vault name or PIN is incorrect".
-//
-// This suite locks the alignment so it cannot regress silently.
+// Use the same vault identity for sign-in and the key cache.
 
 import 'dart:io';
 

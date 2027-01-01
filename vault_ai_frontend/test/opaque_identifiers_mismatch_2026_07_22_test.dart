@@ -1,21 +1,4 @@
-// Regression tests for the OPAQUE identifier-mismatch root cause
-// pinned in the 2026-07-22 investigation.
-//
-// The frontend was passing ``identifiers.client = credentialId`` to
-// @serenity-kit/opaque's finishRegistration + finishLogin. The Rust
-// backend called ``ServerLoginParameters::default()`` (identifiers =
-// None). Per RFC 9807 the two must agree; the mismatch made
-// ``client.finishLogin`` silently return undefined for every login
-// attempt, which surfaced as ``OpaqueAuthenticationFailed`` =>
-// "Wrong username or PIN." regardless of PIN correctness.
-//
-// The fix: strip ``clientIdentifier`` from frontend OPAQUE
-// registration finish calls and from the primary login finish call
-// to match the interop test that provably works. A later production
-// compatibility patch permits loginVault to retry finishLogin with
-// the historical identifier only after the default finish rejects,
-// so records created by the short-lived bad build can still unlock.
-// This suite locks both invariants.
+// Registration and sign-in must use matching OPAQUE identifiers.
 
 import 'dart:io';
 

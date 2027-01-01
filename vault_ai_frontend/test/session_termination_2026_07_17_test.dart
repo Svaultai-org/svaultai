@@ -30,7 +30,7 @@ import 'package:vault_ai_frontend/main.dart';
 import 'package:vault_ai_frontend/services/session_termination.dart' as st;
 
 
-// ---------- helpers -------------------------------------------------
+// helpers
 
 Future<AppState> _hydratedAppState({
   String? sessionToken,
@@ -71,7 +71,7 @@ List<st.SessionTerminationEvent> _installHandlerFor(AppState app) {
   return captured;
 }
 
-// ---------- tests ---------------------------------------------------
+// tests
 
 void main() {
   setUp(() {
@@ -83,9 +83,7 @@ void main() {
     st.SessionTermination.instance.resetForTests();
   });
 
-  // ==================================================================
   // Pure-parser + message-table checks (fast, no AppState)
-  // ==================================================================
 
   group('code parser', () {
     test('recognises all four backend codes', () {
@@ -129,9 +127,7 @@ void main() {
     });
   });
 
-  // ==================================================================
   // Scenarios 1–4 — coded 401 clears token + routes with message
-  // ==================================================================
 
   group('coded 401 termination (scenarios 1–4)', () {
     for (final entry in <MapEntry<st.SessionTerminationCode, String>>[
@@ -166,9 +162,7 @@ void main() {
     }
   });
 
-  // ==================================================================
   // Scenario 5 — un-coded 401 must NOT trigger the session wipe
-  // ==================================================================
 
   test('un-coded 401 does NOT trigger session termination', () async {
     final app = await _hydratedAppState();
@@ -187,9 +181,7 @@ void main() {
     expect(app.sessionToken, 'sess-abc');
   });
 
-  // ==================================================================
   // Scenario 6 — simultaneous coded 401s trigger exactly one term
-  // ==================================================================
 
   test('N concurrent coded 401s → handler runs exactly ONCE', () async {
     final app = await _hydratedAppState();
@@ -215,9 +207,7 @@ void main() {
     expect(app.sessionToken, isNull);
   });
 
-  // ==================================================================
   // Scenario 7 — late responses cannot restore signed-in state
-  // ==================================================================
 
   test('late authenticated response cannot re-authenticate the app',
       () async {
@@ -249,9 +239,7 @@ void main() {
     expect(st.SessionTermination.instance.isTerminated, isTrue);
   });
 
-  // ==================================================================
   // Scenario 8 — authenticated retry disabled after termination
-  // ==================================================================
 
   test('api_client rejects authenticated calls after termination',
       () async {
@@ -289,9 +277,7 @@ void main() {
     );
   });
 
-  // ==================================================================
   // Scenario 9 — manual logout remains distinct
-  // ==================================================================
 
   test('manual logout does NOT show the "another device" message',
       () async {
@@ -311,9 +297,7 @@ void main() {
     expect(st.SessionTermination.instance.generation, greaterThan(0));
   });
 
-  // ==================================================================
   // Scenario 10 — restored stale session never exposes UI
-  // ==================================================================
 
   test('hydrate with unknown authorization retains token without exposing UI',
       () async {
@@ -335,9 +319,7 @@ void main() {
     expect(app.lastVaultName, 'alice');
   });
 
-  // ==================================================================
   // Scenario 11 — second-tab termination event clears first tab
-  // ==================================================================
 
   test('peer-tab termination advances local state exactly once',
       () async {
@@ -367,9 +349,7 @@ void main() {
     expect(st.SessionTermination.instance.generation, greaterThan(0));
   });
 
-  // ==================================================================
   // Scenario 12 — no raw token/hash/UA appears in logs
-  // ==================================================================
 
   test('termination flow never emits token/hash/UA to logs', () async {
     final app = await _hydratedAppState();
@@ -402,9 +382,7 @@ void main() {
     }
   });
 
-  // ==================================================================
   // Extra — SessionTerminatedException carries only safe fields
-  // ==================================================================
 
   test('SessionTerminatedException toString omits message body', () {
     const e = SessionTerminatedException(

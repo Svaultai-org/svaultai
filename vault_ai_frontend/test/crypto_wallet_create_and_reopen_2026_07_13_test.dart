@@ -1,20 +1,4 @@
-// 2026-07-13 regression tests for the TRON wallet creation flow
-// concurrency, reopen behavior, and the sheet close/back control.
-//
-// Production report:
-//   "For USDT TRC20 I could create a TRON wallet. The Receive panel
-//    opens. After the wallet exists, the QR/address panel is shown.
-//    There is NO visible back arrow or close button."
-//
-// The fix installs a shared sheet chrome (see
-// crypto_wallet_sheet_chrome_2026_07_13_test.dart). This suite
-// asserts the wallet flow itself remains correct:
-//   * Create button is disabled/loading during creation.
-//   * Rapid double-taps produce exactly ONE POST create call.
-//   * On success the same widget rebuilds into the QR/address view
-//     (no Navigator push, so the sheet chrome stays in place).
-//   * Re-mounting the panel with an existing-wallet response goes
-//     straight to Receive QR — no re-create.
+// Check that a newly created wallet can be reopened.
 
 import 'dart:async';
 

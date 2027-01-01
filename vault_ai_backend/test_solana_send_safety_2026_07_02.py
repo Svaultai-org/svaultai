@@ -304,12 +304,12 @@ class SolanaBroadcastDispatchTests(unittest.TestCase):
         from routes.crypto_wallet_routes import (
             SendBroadcastPayload, _solana_broadcast_dispatch,
         )
-        # 2026-07-14 (Round 6): Solana broadcast now requires a
+        # Solana broadcast now requires a
         # draftId. Auto-seed a matching draft in the fake store if
         # the test supplies neither a draftId nor `_no_draft=True`.
         no_draft = kwargs.pop("_no_draft", False)
         seed_signature = kwargs.pop("_seed_signature", None)
-        # 2026-07-14 (Round 9): the SOL broadcast dispatch now runs
+        # The SOL broadcast dispatch now runs
         # an authoritative pre-broadcast block-height check via
         # `sol_get_block_height_at_url` — mock it here so pre-Round-9
         # tests continue to reach the send RPC. Tests that want to

@@ -128,9 +128,7 @@ class VaultResponsive {
     return 36;
   }
 
-  /// Scales VaultText.headline (desktop 28). Use for page-hero headings
-  /// (page title at the top of a screen). ChatGPT / 1Password / Bitwarden
-  /// mobile page titles are ~22, matching iOS "large title" behaviour.
+  /// Page title size for the current screen width.
   double get headlineSize {
     if (isNarrowMobile) return 20;
     if (isMobile)       return 22;

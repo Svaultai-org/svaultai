@@ -221,9 +221,7 @@ def _insert_session(
     return cur.fetchone()[0]
 
 
-# ============================================================
 # TestAlembicSurface  — items A, B, K, L, M
-# ============================================================
 
 
 class TestAlembicSurface(unittest.TestCase):
@@ -327,9 +325,7 @@ class TestAlembicSurface(unittest.TestCase):
         self.assertEqual(version, _MIGRATION_HEAD)
 
 
-# ============================================================
 # TestSchemaStructure — item C
-# ============================================================
 
 
 class TestSchemaStructure(unittest.TestCase):
@@ -479,9 +475,7 @@ class TestSchemaStructure(unittest.TestCase):
             conn.close()
 
 
-# ============================================================
 # TestConstraintEnforcement — items G, H, I
-# ============================================================
 
 
 class TestConstraintEnforcement(unittest.TestCase):
@@ -673,9 +667,7 @@ class TestConstraintEnforcement(unittest.TestCase):
             conn.close()
 
 
-# ============================================================
 # TestSingleSessionIndex — items E, F
-# ============================================================
 
 
 class TestSingleSessionIndex(unittest.TestCase):
@@ -758,9 +750,7 @@ class TestSingleSessionIndex(unittest.TestCase):
             conn.close()
 
 
-# ============================================================
 # TestBackfillScenarios — item D
-# ============================================================
 
 
 class TestBackfillScenarios(unittest.TestCase):
@@ -995,9 +985,7 @@ class TestBackfillScenarios(unittest.TestCase):
             conn.close()
 
 
-# ============================================================
 # TestMigrationEventEmission — item J
-# ============================================================
 
 
 class TestMigrationEventEmission(unittest.TestCase):

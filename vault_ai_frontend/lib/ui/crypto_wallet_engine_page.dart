@@ -1334,7 +1334,7 @@ class _CryptoWalletEnginePageBody extends StatelessWidget {
         style: const TextStyle(color: kWalletTextPrimary),
         child: IconTheme.merge(
           data: const IconThemeData(color: kWalletTextSecondary),
-          // 2026-07-14 (Round 7 hardening): pull-to-refresh on the
+          // pull-to-refresh on the
           // vault summary/dashboard. Fires every asset's live-state
           // refresh via the existing callback wire — same source of
           // truth as the asset-detail Balance card.

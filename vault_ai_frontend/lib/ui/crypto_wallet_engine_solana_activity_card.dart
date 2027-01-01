@@ -59,7 +59,7 @@ class CryptoWalletEngineSolanaActivityCard extends StatefulWidget {
   final CryptoWalletFeatures? features;
   final int limit;
 
-  /// 2026-07-14 (Round 7 hardening): three-source merge stores.
+  /// three-source merge stores.
   final LocalOutgoingTxStore? localStore;
   final DurableOutgoingHistoryStore? durableStore;
 
@@ -292,7 +292,7 @@ class _CryptoWalletEngineSolanaActivityCardState
     );
   }
 
-  /// 2026-07-14 (Round 7 hardening): three-source merge.
+  /// three-source merge.
   ///
   /// Precedence (most authoritative first):
   ///   1. INDEXER (`_rows`) — chain-observed `confirmed` / `failed`

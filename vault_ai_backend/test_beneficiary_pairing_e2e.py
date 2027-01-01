@@ -52,9 +52,7 @@ from typing import Any, Optional
 import pytest
 
 
-# ---------------------------------------------------------------------
 # Precondition: TypedDict runtime behaviour
-# ---------------------------------------------------------------------
 
 
 def test_session_principal_is_a_dict_and_rejects_attribute_access() -> None:
@@ -76,9 +74,7 @@ def test_session_principal_is_a_dict_and_rejects_attribute_access() -> None:
         sp.vault_id  # noqa: B018
 
 
-# ---------------------------------------------------------------------
 # Fake DB
-# ---------------------------------------------------------------------
 
 
 class _FakeCursor:
@@ -163,9 +159,7 @@ def fake_conn(fake_store: dict) -> _FakeConn:
     return _FakeConn(fake_store)
 
 
-# ---------------------------------------------------------------------
 # Session + principal stubs
-# ---------------------------------------------------------------------
 
 
 _TEST_VAULT_ID = "11111111-2222-3333-4444-555555555555"
@@ -181,9 +175,7 @@ def _fake_session_principal() -> dict:
     }
 
 
-# ---------------------------------------------------------------------
 # The failing / repaired endpoint
-# ---------------------------------------------------------------------
 
 
 def _build_label_ciphertext_client(fake_conn: _FakeConn):
@@ -292,9 +284,7 @@ def test_label_ciphertext_endpoint_404s_on_row_owned_by_another_vault(
         restore()
 
 
-# ---------------------------------------------------------------------
 # End-to-end pairing sequence
-# ---------------------------------------------------------------------
 
 
 def test_full_pairing_sequence_reaches_the_pairing_code(
@@ -351,9 +341,7 @@ def test_full_pairing_sequence_reaches_the_pairing_code(
     assert fake_pairing_code  # sanity — was carried through the test
 
 
-# ---------------------------------------------------------------------
 # Phase 2 endpoints must NOT exist yet
-# ---------------------------------------------------------------------
 
 
 def test_no_beneficiary_read_path_exists_before_phase_two() -> None:

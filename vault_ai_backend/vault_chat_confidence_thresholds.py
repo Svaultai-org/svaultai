@@ -57,14 +57,12 @@ confirmation.
 """
 
 
-# -------------------------------------------------------------------
 # Predicate helpers (per design memo rev 4 constraint 7).
 #
 # Production v2 code MUST call these predicates instead of comparing
 # floats against the raw thresholds. Direct threshold comparison is
 # a lint smell — permitted only inside this module and inside test
 # files that intentionally exercise threshold boundaries.
-# -------------------------------------------------------------------
 
 from typing import Any
 

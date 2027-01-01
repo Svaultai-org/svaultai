@@ -37,9 +37,7 @@ class TestBindingLifecycle(unittest.TestCase):
     def tearDown(self):
         reset_chat_state_backend_for_tests()
 
-    # ---------------------------------------------------------------
     # Freshness
-    # ---------------------------------------------------------------
 
     def test_fresh_binding_is_resolvable(self):
         bind_upload(
@@ -80,9 +78,7 @@ class TestBindingLifecycle(unittest.TestCase):
             vault_id=VAULT_A, session_id=SESSION_A,
         ))
 
-    # ---------------------------------------------------------------
     # Session isolation
-    # ---------------------------------------------------------------
 
     def test_binding_is_per_session(self):
         bind_upload(
@@ -107,9 +103,7 @@ class TestBindingLifecycle(unittest.TestCase):
         )
         self.assertIsNone(b_other)
 
-    # ---------------------------------------------------------------
     # Newest wins
-    # ---------------------------------------------------------------
 
     def test_newest_binding_wins(self):
         bind_upload(
@@ -130,9 +124,7 @@ class TestBindingLifecycle(unittest.TestCase):
         self.assertIsNotNone(b)
         self.assertEqual(b.uploaded_file_id, "file-2")
 
-    # ---------------------------------------------------------------
     # Cross-worker: two workers, one backend
-    # ---------------------------------------------------------------
 
     def test_cross_worker_binding(self):
         """A binding written by worker A is readable by worker B
@@ -150,9 +142,7 @@ class TestBindingLifecycle(unittest.TestCase):
         )
         self.assertIsNotNone(b)
 
-    # ---------------------------------------------------------------
     # TTL default
-    # ---------------------------------------------------------------
 
     def test_ttl_default_is_five_minutes(self):
         self.assertEqual(ATTACHMENT_BINDING_TTL_SECONDS, 300)

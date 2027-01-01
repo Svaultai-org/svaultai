@@ -126,9 +126,7 @@ class TestClarificationPrompt(unittest.TestCase):
         self.assertIn("that saved item", prompt)
 
 
-# --------------------------------------------------------------------
 # End-to-end failsafe behavior against the brain.
-# --------------------------------------------------------------------
 
 class _StubResult:
     def __init__(self, content: str):

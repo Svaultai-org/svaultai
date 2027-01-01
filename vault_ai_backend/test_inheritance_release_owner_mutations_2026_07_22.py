@@ -55,9 +55,7 @@ from routes import inheritance_credential_routes as icr
 from inheritance_error_codes import INHERR
 
 
-# ---------------------------------------------------------------------
 # Fixtures / constants
-# ---------------------------------------------------------------------
 
 
 _OWNER_VAULT_ID = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
@@ -86,9 +84,7 @@ def _valid_package_body(*, link_id: int = 42) -> dict:
     }
 
 
-# ---------------------------------------------------------------------
 # Unit tests: the gate itself
-# ---------------------------------------------------------------------
 
 
 class TestRefuseIfAccessInFlight:
@@ -231,9 +227,7 @@ class TestClearReleaseTimestampsIfStale:
         assert cur.calls == []
 
 
-# ---------------------------------------------------------------------
 # Route-level integration: replace + delete across every state
-# ---------------------------------------------------------------------
 
 
 class _FakeCursor:
@@ -450,7 +444,7 @@ def _build_client(store: dict):
     return client, _restore
 
 
-# ---- SAVE first credential package ---------------------------------
+# SAVE first credential package
 
 
 class TestSaveCredentials:
@@ -578,7 +572,7 @@ class TestSaveCredentials:
             restore()
 
 
-# ---- REPLACE across every reachable state -------------------------
+# REPLACE across every reachable state
 
 
 class TestReplaceCredentials:
@@ -679,7 +673,7 @@ class TestReplaceCredentials:
             restore()
 
 
-# ---- DELETE across every reachable state --------------------------
+# DELETE across every reachable state
 
 
 class TestDeleteCredentials:
@@ -752,9 +746,7 @@ class TestDeleteCredentials:
             restore()
 
 
-# ---------------------------------------------------------------------
 # Stage allowlist on /inheritance/client-diagnostic
-# ---------------------------------------------------------------------
 
 
 class TestClientDiagnosticStageAllowlist:

@@ -83,7 +83,7 @@ def _connect():
     return psycopg2.connect(os.environ["VAULTAI_TEST_DATABASE_URL"])
 
 
-# --- Alembic helpers -------------------------------------------------
+# Alembic helpers
 
 
 def _alembic_config():
@@ -127,7 +127,7 @@ def _reset_to_0025() -> None:
         conn.close()
 
 
-# --- Seed helpers ----------------------------------------------------
+# Seed helpers
 
 
 def _insert_account(cur) -> str:
@@ -269,9 +269,7 @@ def _make_authed_request(token: str, path: str = "/"):
     return Request(scope)
 
 
-# ============================================================
 # Tests
-# ============================================================
 
 
 class TestFirstLoginCreatesOneSession(unittest.TestCase):
@@ -984,9 +982,7 @@ class TestFullSupersessionPipeline(unittest.TestCase):
             "exactly one supersession event from the laptop login")
 
 
-# ============================================================
 # Pool-abstraction transaction regression tests (Gate-B.3 fix)
-# ============================================================
 #
 # Origin: the first Gate-B.3 Linux run failed because
 # ``issue_session_token`` tried to write ``conn.autocommit = False``
@@ -1105,7 +1101,7 @@ class TestPooledConnectionTransactions(unittest.TestCase):
         import vault_core
         vault_core.close_pool()
 
-    # --- A -----------------------------------------------------
+    # A
 
     def test_A_success_uses_real_pooled_connection_wrapper(self) -> None:
         import vault_core
@@ -1135,7 +1131,7 @@ class TestPooledConnectionTransactions(unittest.TestCase):
         self.assertEqual(counts["total"], 1)
         self.assertTrue(issued["token"])
 
-    # --- B -----------------------------------------------------
+    # B
 
     def test_B_failure_between_revoke_and_insert_rolls_everything_back(self) -> None:
         # Seed one active session that a hypothetical second login
@@ -1174,7 +1170,7 @@ class TestPooledConnectionTransactions(unittest.TestCase):
             ["new_session_created"],
         )
 
-    # --- C -----------------------------------------------------
+    # C
 
     def test_C_failure_between_insert_and_first_event_rolls_new_row_back(self) -> None:
         v = _seed_vault()
@@ -1199,7 +1195,7 @@ class TestPooledConnectionTransactions(unittest.TestCase):
         self.assertEqual(counts["events"], 0,
             "no security event may be committed when the transaction rolls back")
 
-    # --- D -----------------------------------------------------
+    # D
 
     def test_D_pooled_connection_reusable_after_forced_rollback(self) -> None:
         v1 = _seed_vault()
@@ -1233,7 +1229,7 @@ class TestPooledConnectionTransactions(unittest.TestCase):
         self.assertEqual(counts1["active"], 0)
         self.assertEqual(counts1["total"], 0)
 
-    # --- E -----------------------------------------------------
+    # E
 
     def test_E_old_session_not_revoked_unless_whole_txn_commits(self) -> None:
         # Same shape as B, but the assertion emphasises the
@@ -1266,7 +1262,7 @@ class TestPooledConnectionTransactions(unittest.TestCase):
             "old session must still be unrevoked after rolled-back supersession")
         self.assertIsNone(after_row["revoked_reason"])
 
-    # --- F -----------------------------------------------------
+    # F
 
     def test_F_no_token_returned_when_commit_fails(self) -> None:
         v = _seed_vault()

@@ -50,9 +50,7 @@ from typing import Any, Dict, Mapping, Optional
 from fastapi import HTTPException
 
 
-# ---------------------------------------------------------------------
 # Error catalog
-# ---------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
@@ -234,9 +232,7 @@ def inheritance_http_error(
     )
 
 
-# ---------------------------------------------------------------------
 # Log redaction
-# ---------------------------------------------------------------------
 
 
 # Any key matching one of these regex fragments gets its value

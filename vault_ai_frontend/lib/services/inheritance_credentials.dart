@@ -204,9 +204,7 @@ class DecryptedInheritanceCredentials {
   });
 }
 
-// ---------------------------------------------------------------------
 // Beneficiary reveal — stage-complete decrypt pipeline
-// ---------------------------------------------------------------------
 //
 // Stage naming (2026-07-22 revision): ONE stable convention —
 // UPPER_SNAKE. The prior lowercase constants ("eph_pub_decode",
@@ -331,7 +329,7 @@ Future<DecryptedInheritanceCredentials> revealInheritanceCredentialsStaged({
   required SecretKey beneficiarySkVault,
   required Map<String, dynamic> rawPackage,
 }) async {
-  // ---- Stage 1 · LOAD_SECRET_KEY ------------------------------
+  // Stage 1 · LOAD_SECRET_KEY
   // sk.extractBytes() -> Uint8List. Also length-check the 32-byte
   // X25519 seed invariant before feeding it to newKeyPairFromSeed
   // (which would otherwise throw an unstaged ArgumentError from
@@ -348,7 +346,7 @@ Future<DecryptedInheritanceCredentials> revealInheritanceCredentialsStaged({
     return bytes;
   });
 
-  // ---- Stage 2 · PARSE_EPHEMERAL_PUBLIC_KEY --------------------
+  // Stage 2 · PARSE_EPHEMERAL_PUBLIC_KEY
   // Base64url-decode the ephemeral public key AND construct the
   // SimplePublicKey object. cryptography 2.9.0's SimplePublicKey
   // constructor length-checks the bytes so a wrong-length input
@@ -366,7 +364,7 @@ Future<DecryptedInheritanceCredentials> revealInheritanceCredentialsStaged({
     return SimplePublicKey(bytes, type: KeyPairType.x25519);
   });
 
-  // ---- Stage 3 · DERIVE_SHARED_SECRET --------------------------
+  // Stage 3 · DERIVE_SHARED_SECRET
   // Import seed as X25519 keypair, then ECDH with the ephemeral pk.
   // Both operations live in the same stage — they represent one
   // conceptual failure mode (agreement between our sk and the
@@ -381,7 +379,7 @@ Future<DecryptedInheritanceCredentials> revealInheritanceCredentialsStaged({
     );
   });
 
-  // ---- Stage 4 · DERIVE_WRAP_KEY -------------------------------
+  // Stage 4 · DERIVE_WRAP_KEY
   // HKDF-SHA256 with the ephemeral pk as salt and the fixed
   // ``vaultai.inh-cred.v1`` info label. Output is the 32-byte AES
   // key that unwraps the CEK.
@@ -393,7 +391,7 @@ Future<DecryptedInheritanceCredentials> revealInheritanceCredentialsStaged({
     );
   });
 
-  // ---- Stage 5 · UNWRAP_DATA_KEY -------------------------------
+  // Stage 5 · UNWRAP_DATA_KEY
   // AES-GCM decrypt the wrapped CEK. Combines the wrapped-key
   // + wrapping-nonce decode, ct/tag split, decrypt, and 32-byte
   // CEK length assertion — they collectively represent "recover
@@ -430,7 +428,7 @@ Future<DecryptedInheritanceCredentials> revealInheritanceCredentialsStaged({
     return unwrapped;
   });
 
-  // ---- Stage 6 · DECRYPT_PAYLOAD -------------------------------
+  // Stage 6 · DECRYPT_PAYLOAD
   // AES-GCM decrypt the credential payload using the CEK. A tag
   // mismatch here means the credential ciphertext was tampered
   // with — or (much more likely) that a subtle envelope format
@@ -457,7 +455,7 @@ Future<DecryptedInheritanceCredentials> revealInheritanceCredentialsStaged({
     );
   });
 
-  // ---- Stage 7 · UTF8_DECODE -----------------------------------
+  // Stage 7 · UTF8_DECODE
   // Convert plaintext bytes to a Dart string. Any malformed UTF-8
   // surface as a FormatException with 'utf' in the message; the
   // classifier maps this to PAYLOAD.
@@ -465,7 +463,7 @@ Future<DecryptedInheritanceCredentials> revealInheritanceCredentialsStaged({
     return utf8.decode(plainBytes);
   });
 
-  // ---- Stage 8 · JSON_PARSE ------------------------------------
+  // Stage 8 · JSON_PARSE
   // Parse the plaintext string as a JSON object. If it isn't a
   // Map (e.g. an array or a scalar sneaked through), we throw
   // StateError with 'not a JSON object' — the classifier maps
@@ -478,7 +476,7 @@ Future<DecryptedInheritanceCredentials> revealInheritanceCredentialsStaged({
     return j;
   });
 
-  // ---- Stage 9 · MAP_CREDENTIAL --------------------------------
+  // Stage 9 · MAP_CREDENTIAL
   // Extract the four fields into a strongly-typed record. Missing
   // ``version`` throws a TypeError → classified as SHAPE.
   return _stage(kRevealStageMapCredential, () async {
@@ -515,9 +513,7 @@ Future<DecryptedInheritanceCredentials> decryptInheritanceCredentials({
   );
 }
 
-// ---------------------------------------------------------------------
 // helpers
-// ---------------------------------------------------------------------
 
 Uint8List _randomBytes(Random rng, int n) {
   final out = Uint8List(n);

@@ -128,9 +128,7 @@ from vault_chat_semantic_decision_v2 import (
 )
 
 
-# =====================================================================
 # Reply kinds (closed set)
-# =====================================================================
 
 REPLY_KIND_NONE:                str = "none"
 REPLY_KIND_CLARIFICATION:       str = "clarification"
@@ -147,9 +145,7 @@ REPLY_KINDS: frozenset[str] = frozenset({
 })
 
 
-# =====================================================================
 # Focus actions (closed set)
-# =====================================================================
 
 FOCUS_ACTION_PRESERVE:           str = "preserve"
 FOCUS_ACTION_SET:                str = "set"
@@ -216,9 +212,7 @@ PRESERVE_FOCUS: FocusUpdate = FocusUpdate(action=FOCUS_ACTION_PRESERVE)
 CLEAR_FOCUS:    FocusUpdate = FocusUpdate(action=FOCUS_ACTION_CLEAR)
 
 
-# =====================================================================
 # Next-state hints (closed set)
-# =====================================================================
 
 NEXT_STATE_AWAIT_USER:      str = "await_user"
 NEXT_STATE_EXECUTE:         str = "execute"
@@ -244,9 +238,7 @@ _EXECUTE_NEXT_STATES: frozenset[str] = frozenset({
 })
 
 
-# =====================================================================
 # Action kinds inside ExecutionPlanV2
-# =====================================================================
 
 ACTION_KIND_CONFIRM_SAVE:            str = "confirm_save"
 ACTION_KIND_CONFIRM_DELETE:          str = "confirm_delete"
@@ -267,13 +259,11 @@ ACTION_KINDS: frozenset[str] = frozenset({
 })
 
 
-# =====================================================================
 # Deferred reply templates
 #
 # Integration calls get_success_reply(key) / get_failure_reply(key)
 # AFTER the executor completes. The router itself never sends
 # "Saved." text before the save actually happens.
-# =====================================================================
 
 _REPLY_KEY_SAVE_DRAFT:       str = "save_draft"
 _REPLY_KEY_SAVE_PENDING:     str = "save_pending"
@@ -328,9 +318,7 @@ def get_failure_reply(reply_key: str) -> str:
     return FAILURE_REPLY_TEMPLATES.get(reply_key, "")
 
 
-# =====================================================================
 # ExecutionPlanV2
-# =====================================================================
 
 @dataclass(frozen=True)
 class ExecutionPlanV2:
@@ -380,9 +368,7 @@ class ExecutionPlanV2:
             )
 
 
-# =====================================================================
 # RouterResultV2
-# =====================================================================
 
 @dataclass(frozen=True)
 class RouterResultV2:
@@ -440,9 +426,7 @@ class RouterResultV2:
             )
 
 
-# =====================================================================
 # Immediate reply templates (clarify + reject)
-# =====================================================================
 
 _CLARIFICATION_TEMPLATES: Mapping[str, str] = MappingProxyType({
     REASON_INSUFFICIENT_CONTEXT:
@@ -505,9 +489,7 @@ _REJECTION_TEMPLATES: Mapping[str, str] = MappingProxyType({
 _GENERIC_REJECTION: str = "I can't process that request."
 
 
-# =====================================================================
 # Public entry point
-# =====================================================================
 
 def route_v2(
     *, policy_result: PolicyResultV2,
@@ -555,9 +537,7 @@ def route_v2(
     )
 
 
-# =====================================================================
 # Result builders — clarify / reject / fallthrough
-# =====================================================================
 
 def _fallthrough_result(policy_result: PolicyResultV2) -> RouterResultV2:
     return RouterResultV2(
@@ -687,7 +667,6 @@ def _reject_generic(
     )
 
 
-# =====================================================================
 # Result builders — allow paths (produce ExecutionPlanV2)
 #
 # Each allow builder returns:
@@ -698,7 +677,6 @@ def _reject_generic(
 #
 # Integration reads the plan's success/failure focus + reply key
 # after executing.
-# =====================================================================
 
 def _allow_confirm_draft(policy_result: PolicyResultV2) -> RouterResultV2:
     tid = policy_result.target_id or ""

@@ -274,7 +274,6 @@ def upgrade_opaque_read_offer_token(token: str, offer_bits: int) -> str:
     return sign_opaque_read_offer_token(_format_token(claims[0]), offer_bits)
 
 
-# ============================================================
 # Client-label normalizer (Step B.1)
 #
 # Coarse, server-side derivation of a session-audit label from the
@@ -286,7 +285,6 @@ def upgrade_opaque_read_offer_token(token: str, offer_bits: int) -> str:
 #     "like Mac OS X", Android UAs contain "Linux".
 #   * Edge must precede Chrome — Edge UAs contain "Chrome/".
 #   * Chrome must precede Safari — Chrome UAs contain "Safari/".
-# ============================================================
 
 _CLIENT_LABEL_MAX_LEN = 64
 _UA_INSPECTION_LIMIT = 512
@@ -671,9 +669,7 @@ def revoke_all_sessions_for_vault(
         conn.close()
 
 
-# ============================================================
 # Session-error codes (Step B.3)
-# ============================================================
 #
 # Every 401 produced by verify_session_token carries a
 # machine-readable ``code`` in the response body's ``detail`` object.

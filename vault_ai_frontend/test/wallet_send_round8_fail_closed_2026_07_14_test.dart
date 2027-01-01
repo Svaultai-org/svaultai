@@ -1,4 +1,4 @@
-// 2026-07-14 (Round 8 corrective completion): fail-closed
+// fail-closed
 // regression suite.
 //
 // Areas exercised:
@@ -683,7 +683,7 @@ void main() {
         'ETH Max with NO destination → BLOCKED asking for '
         'destination (no 21000 * 100 gwei fallback, no draft '
         'requirement)', (tester) async {
-      // 2026-07-14 (Round 10 — Max UX): Max no longer requires a
+      // Max no longer requires a
       // persisted draft. Instead it needs a valid destination so
       // it can ask the fee-estimate endpoint for the authoritative
       // maximum fee for THAT recipient. This test asserts the
@@ -733,7 +733,7 @@ void main() {
         'SOL Max without destination → BLOCKED asking for '
         'destination (Round 10 — no draft required)',
         (tester) async {
-      // 2026-07-14 (Round 10 — Max UX): SOL Max no longer needs a
+      // SOL Max no longer needs a
       // persisted draft. It calls the fee-estimate endpoint for
       // the destination the user has entered. Missing destination
       // → clear fail-closed message.
@@ -754,7 +754,7 @@ void main() {
         'source: SOL Max helper reads fee from the authoritative '
         'fee-estimate endpoint and does NOT hard-code any fee',
         (tester) async {
-      // 2026-07-14 (Round 10 — Max UX): SOL Max reads the fee from
+      // SOL Max reads the fee from
       // `postCryptoWalletSendFeeEstimateNetwork`, not from a
       // persisted draft. The property this test enforces — no
       // hard-coded numeric fee — is unchanged. Only the source

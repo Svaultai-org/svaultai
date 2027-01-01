@@ -67,9 +67,7 @@ VAULT = "vault-int-test"
 SESSION = "sess-int-test"
 
 
-# =====================================================================
 # Helpers
-# =====================================================================
 
 def _snap(now: float = 1.0) -> PolicySnapshotV2:
     return PolicySnapshotV2(
@@ -151,9 +149,7 @@ class _ExecutorCallCounter:
             raise self._raises
 
 
-# =====================================================================
 # NO_EXECUTION path (router with no execution_plan)
-# =====================================================================
 
 class NoExecutionPathTest(unittest.TestCase):
 
@@ -183,9 +179,7 @@ class NoExecutionPathTest(unittest.TestCase):
         self.assertIsNone(result.reply_key)
 
 
-# =====================================================================
 # SUCCESS path
-# =====================================================================
 
 class SuccessPathTest(unittest.TestCase):
 
@@ -281,9 +275,7 @@ class SuccessPathTest(unittest.TestCase):
         )
 
 
-# =====================================================================
 # EXECUTOR_FAILED path
-# =====================================================================
 
 class ExecutorFailedPathTest(unittest.TestCase):
 
@@ -319,9 +311,7 @@ class ExecutorFailedPathTest(unittest.TestCase):
         self.assertIn("executor_exception", result.telemetry_reason)
 
 
-# =====================================================================
 # AUTHORIZATION_FAILED path
-# =====================================================================
 
 class AuthorizationFailedPathTest(unittest.TestCase):
 
@@ -364,9 +354,7 @@ class AuthorizationFailedPathTest(unittest.TestCase):
             st.reset_chat_state_backend_for_tests()
 
 
-# =====================================================================
 # CONSUME_FAILED path
-# =====================================================================
 
 class ConsumeFailedPathTest(unittest.TestCase):
     """The record is minted; then a *concurrent* consumer wipes it
@@ -420,9 +408,7 @@ class ConsumeFailedPathTest(unittest.TestCase):
             vi_mod.mint_authorization = original_mint  # type: ignore[assignment]
 
 
-# =====================================================================
 # INTERNAL_ERROR path (no executor mapped)
-# =====================================================================
 
 class InternalErrorPathTest(unittest.TestCase):
 
@@ -488,9 +474,7 @@ class InternalErrorPathTest(unittest.TestCase):
         )
 
 
-# =====================================================================
 # Focus persistence side effects
-# =====================================================================
 
 class FocusPersistenceTest(unittest.TestCase):
 

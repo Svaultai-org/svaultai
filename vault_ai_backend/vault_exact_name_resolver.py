@@ -51,11 +51,9 @@ STATUS_MISS      = "miss"
 STATUS_AMBIGUOUS = "ambiguous"
 
 
-# ---------------------------------------------------------------------------
 # Wrapper verbs — words users prepend when asking about a specific item.
 # We do NOT strip them from the input; we simply rely on substring
 # containment. The list is documented so the intent is auditable.
-# ---------------------------------------------------------------------------
 
 _KNOWN_WRAPPER_VERBS: tuple[str, ...] = (
     "show", "show me", "show my", "find", "find me", "find my",

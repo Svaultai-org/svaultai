@@ -67,9 +67,7 @@ def _fresh_diff(
     )
 
 
-# =====================================================================
 # ShadowMetrics
-# =====================================================================
 
 class ShadowMetricsTest(unittest.TestCase):
 
@@ -195,9 +193,7 @@ class ShadowMetricsTest(unittest.TestCase):
             self.assertLessEqual(len(k), 64)
 
 
-# =====================================================================
 # validate_shadow_configuration
-# =====================================================================
 
 class ValidateShadowConfigurationTest(unittest.TestCase):
 
@@ -264,9 +260,7 @@ class ValidateShadowConfigurationTest(unittest.TestCase):
         self.assertIn("mode_unrecognized_value", codes)
 
 
-# =====================================================================
 # run_startup_self_test
-# =====================================================================
 
 class StartupSelfTestTest(unittest.TestCase):
 
@@ -305,9 +299,7 @@ class StartupSelfTestTest(unittest.TestCase):
         self.assertTrue(any(s.name == "decider" for s in report.stages))
 
 
-# =====================================================================
 # shadow_health_summary
-# =====================================================================
 
 class ShadowHealthSummaryTest(unittest.TestCase):
 
@@ -401,9 +393,7 @@ class ShadowHealthSummaryTest(unittest.TestCase):
         self.assertIn("metrics", d)
 
 
-# =====================================================================
 # check_enum_consistency (commit 8-c)
-# =====================================================================
 
 class CheckEnumConsistencyTest(unittest.TestCase):
 
@@ -452,9 +442,7 @@ class CheckEnumConsistencyTest(unittest.TestCase):
             diag.FAILURE_REPLY_TEMPLATES = original_failure
 
 
-# =====================================================================
 # Split HealthReport dimensions (commit 8-d)
-# =====================================================================
 
 class HealthReportDimensionsTest(unittest.TestCase):
 
@@ -508,9 +496,7 @@ class HealthReportDimensionsTest(unittest.TestCase):
         self.assertIn("runtime", report.reasons_by_dimension)
 
 
-# =====================================================================
 # Sample-size confidence tier (commit 8-e)
-# =====================================================================
 
 class ConfidenceTierTest(unittest.TestCase):
 
@@ -554,9 +540,7 @@ class ConfidenceTierTest(unittest.TestCase):
         self.assertEqual(report.confidence_tier, diag.CONFIDENCE_HIGH)
 
 
-# =====================================================================
 # Authoritative readiness gate (commit 8-f)
-# =====================================================================
 
 class AuthoritativeReadinessGateTest(unittest.TestCase):
 
@@ -762,9 +746,7 @@ class AuthoritativeReadinessGateTest(unittest.TestCase):
         self.assertIn("evidence_valid", d)
 
 
-# =====================================================================
 # Revision stamp (commit 8-a)
-# =====================================================================
 
 class RevisionStampTest(unittest.TestCase):
 
@@ -798,9 +780,7 @@ class RevisionStampTest(unittest.TestCase):
             sr.reset_fingerprint_secret_for_tests()
 
 
-# =====================================================================
 # Disagreement source attribution (commit 8-b)
-# =====================================================================
 
 class DisagreementSourceAttributionTest(unittest.TestCase):
 

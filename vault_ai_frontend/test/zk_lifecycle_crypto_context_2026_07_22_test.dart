@@ -1,33 +1,6 @@
-// Review-gate regression tests for the 2026-07-22 (2) production
-// incident aftermath. The reviewer required, in order:
-//
-//   1. Concrete evidence — not source inference — that the failing
-//      production request shape emits ciphertext-with-null-KDF-fields.
-//
-//   2. A full ZK lifecycle regression: login → chat → rotate → chat
-//      → logout → login → chat → reload → chat, with every send
-//      asserting (a) the key used to encrypt is the PBKDF2 context
-//      key, (b) the declared salt and iterations come from the SAME
-//      snapshot, (c) both KDF fields are present, (d) MVK is never
-//      used for chat ciphertext.
-//
-//   3. Backend contract via a request-body `crypto_protocol_version`
-//      field — NOT the client-controlled X-App-Release header.
-//
-//   4. Audit — for every remaining `_keyCache` / `_keyOrigin` read
-//      in the production frontend, prove it cannot affect /chat
-//      encryption.
-//
-//   5. Error classification:
-//        - 400 crypto/decrypt mismatch → no logout, no sign-out
-//        - 401 invalid_pin → no logout
-//        - 401 with a session-termination code → sign out
-//        - any other 401 → typed ApiAuthorizationException, no
-//          sign-out (401 alone is NOT proof of session expiry)
-//
-// All tests here are pure Dart — no HTTP, no widgets, no live
-// backend. The point is a deterministic proof of the request shape
-// that the client actually emits.
+// Chat needs the key, salt and iteration count from the same snapshot,
+// including after key rotation or a reload. Only an explicit session
+// termination code should sign the user out.
 
 import 'dart:convert';
 import 'dart:io';
@@ -49,12 +22,10 @@ String _mainDart() => File('lib/main.dart').readAsStringSync();
 String _apiClient() => File('lib/api_client.dart').readAsStringSync();
 
 
-// ------------------------------------------------------------
 // Small helpers to mint a Context in a test without doing a full
 // PBKDF2 derive (which slows the suite down for no marginal
 // coverage — the derive is exercised in a dedicated slow-path test
 // below).
-// ------------------------------------------------------------
 VaultCryptoContext _fakeCtx({
   required String vaultId,
   required String vaultName,
@@ -98,10 +69,8 @@ void main() {
     VaultCryptoRegistry.clear(reason: 'test.tearDown');
   });
 
-  // =============================================================
   // (1) Concrete evidence — the pre-fix ZK-path request omitted
   //     both kdf_salt_used and kdf_iterations_used.
-  // =============================================================
   group('(1) Evidence: pre-fix ZK-path body shape', () {
     test('buildChatRequestBody with null KDF params (the pre-fix '
          'ZK-path shape) produces a body with NO kdf_salt_used and '
@@ -178,9 +147,7 @@ void main() {
     });
   }, skip: 'Historical PIN chat serializer is no longer shipped.');
 
-  // =============================================================
   // (2) Full ZK lifecycle regression.
-  // =============================================================
   group('(2) ZK lifecycle: MVK is never used for /chat ciphertext',
         () {
     test(
@@ -260,10 +227,8 @@ void main() {
                           serverExpectedKey);
         }
 
-        // --------------------------------------------------------
         // 1. OPAQUE login → unwrap MVK → derive PBKDF2 K1 →
         //    install context.
-        // --------------------------------------------------------
         // Legacy mirror step (what the pre-fix ZK path did AND
         // what the current post-fix ZK path still does for the ZK
         // metadata surface):
@@ -300,9 +265,7 @@ void main() {
           reason: 'chat #1 ciphertext MUST NOT decrypt under MVK',
         );
 
-        // --------------------------------------------------------
         // 3. Rotate → install new context (generation +1).
-        // --------------------------------------------------------
         final ctxRotate = await deriveAndInstallCryptoContext(
           vaultId: vaultId, vaultName: vaultName,
           pin: '424242',
@@ -332,9 +295,7 @@ void main() {
           throwsA(isA<Exception>()),
         );
 
-        // --------------------------------------------------------
         // 5. Logout → registry cleared.
-        // --------------------------------------------------------
         VaultCryptoRegistry.clear(reason: 'logout');
         expect(VaultCryptoRegistry.current, isNull);
 
@@ -363,10 +324,8 @@ void main() {
           throwsA(isA<Exception>()),
         );
 
-        // --------------------------------------------------------
         // 8. Browser reload / session restore — registry cleared,
         //    then a fresh derive on the restored session.
-        // --------------------------------------------------------
         VaultCryptoRegistry.clear(reason: 'browser_reload');
         expect(VaultCryptoRegistry.current, isNull);
 
@@ -449,9 +408,7 @@ void main() {
     );
   }, skip: 'Legacy PBKDF2 chat was replaced by OPAQUE private chat.');
 
-  // =============================================================
   // (3) Backend contract audit — X-App-Release is NOT the boundary.
-  // =============================================================
   group('(3) Backend enforcement gate uses '
         'crypto_protocol_version, not X-App-Release', () {
     test('main.py /chat handler branches on '
@@ -498,10 +455,8 @@ void main() {
     });
   });
 
-  // =============================================================
   // (4) Audit — every remaining _keyCache / _keyOrigin reader has
   //     a documented safety case.
-  // =============================================================
   group('(4) Audit — remaining _keyCache / _keyOrigin references', () {
     test('every _VaultCrypto._keyCache read is in a documented '
          'safe path: presence check, ZK metadata migration '
@@ -614,9 +569,7 @@ void main() {
     });
   });
 
-  // =============================================================
   // (5) Error classification
-  // =============================================================
   group('(5) Error classification', () {
     test('ApiAuthorizationException type exists and is DISTINCT '
          'from AuthExpiredException / SessionTerminatedException', () {

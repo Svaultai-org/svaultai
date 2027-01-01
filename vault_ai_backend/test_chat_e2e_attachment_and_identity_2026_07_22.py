@@ -82,7 +82,7 @@ class _FakeCursor:
         sql_norm = " ".join(sql.split()).strip()
         self._last_result = []
 
-        # ---------- uploaded_files reads ----------
+        # uploaded_files reads
         if (
             "SELECT id, file_name, content_type, created_at,"
             in sql_norm
@@ -147,7 +147,7 @@ class _FakeCursor:
             self._last_result = rows
             return
 
-        # ---------- save_named_uploaded_asset UPDATE flow ----------
+        # save_named_uploaded_asset UPDATE flow
         if (
             "SELECT id, file_name, content_type, detected_service,"
             in sql_norm
@@ -185,7 +185,7 @@ class _FakeCursor:
                         r["upload_status"] = "saved"
             return
 
-        # ---------- Anything else we deliberately don't support. ----
+        # Anything else we deliberately don't support.
         raise NotImplementedError(
             f"unmocked SQL in test: {sql_norm[:200]}"
         )

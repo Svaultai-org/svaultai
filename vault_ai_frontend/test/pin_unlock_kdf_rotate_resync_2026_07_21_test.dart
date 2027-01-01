@@ -1,46 +1,4 @@
-// Source-scan regression for the c2f917e production failure:
-//
-//   Sign in -> Enter PIN -> Vault unlocks -> Send first chat -> error
-//   "Your vault unlock session expired or no longer matches this vault.
-//    Please enter your PIN again."
-//
-// Root cause: in AppState.verifyPin (main.dart:1549) the rotate step
-// at ~1652-1671 is:
-//
-//   try {
-//     final rotateResult = await client.rotateVaultKdf(...);
-//     if (rotateResult['rotated'] == true) {
-//       final newSalt = rotateResult['pin_salt']?.toString();
-//       final newIter = (rotateResult['kdf_iterations'] as num?)?.toInt();
-//       if (newSalt != null && newSalt.isNotEmpty && newIter != null) {
-//         await _VaultCrypto.deriveAndCacheKey(...);
-//       }
-//     }
-//   } catch (_) {}
-//
-// Fragilities that produced the desync:
-//   1. Gated on `rotated == true`. Any client-side type-coercion or
-//      JSON-decoding weirdness that made `rotateResult['rotated']`
-//      not-strictly-`true` silently skipped the re-derive — the DB
-//      had a new salt, the client kept the old key, and the very
-//      first /chat POST decrypted with the wrong key server-side.
-//   2. `try { ... } catch (_) {}` swallowed EVERY throw — network
-//      errors, HTTP status errors, PBKDF2 exceptions. Nothing was
-//      logged; the frontend had no visibility.
-//   3. No recovery path if the rotate response was malformed or
-//      lost. The DB could commit a rotation while the client
-//      thought nothing happened.
-//
-// The 2026-07-21 fix (in this branch) tightens verifyPin so that:
-//   * the client always refetches /vault-meta AFTER the rotate call
-//     as the authoritative source of the CURRENT DB salt/iter,
-//   * if that salt/iter differs from what K1 was derived from, it
-//     re-derives K2 and replaces the cache — no `rotated` flag gate,
-//   * rotate errors are LOGGED via vlog, not silently swallowed.
-//
-// These source-scan tests fail on the pre-fix code and pass on the
-// fixed code — they lock the structural change in place so a
-// future refactor can't silently re-introduce the fragile pattern.
+// Refresh key derivation settings after a PIN change.
 
 import 'dart:io';
 

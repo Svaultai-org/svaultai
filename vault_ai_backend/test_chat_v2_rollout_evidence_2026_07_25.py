@@ -114,9 +114,7 @@ def _write_envelope(
         json.dump(envelope, fh)
 
 
-# =====================================================================
 # Canonicalization
-# =====================================================================
 
 class CanonicalPayloadTest(unittest.TestCase):
 
@@ -166,9 +164,7 @@ class CanonicalPayloadTest(unittest.TestCase):
             ev.payload_dict_to_evidence(payload)
 
 
-# =====================================================================
 # HMAC sign + verify
-# =====================================================================
 
 class SignVerifyTest(unittest.TestCase):
 
@@ -224,9 +220,7 @@ class SignVerifyTest(unittest.TestCase):
         )
 
 
-# =====================================================================
 # load_rollout_evidence_from_path
-# =====================================================================
 
 class LoadFromPathTest(unittest.TestCase):
 
@@ -335,9 +329,7 @@ class LoadFromPathTest(unittest.TestCase):
         )
 
 
-# =====================================================================
 # load_rollout_evidence_from_env
-# =====================================================================
 
 class LoadFromEnvTest(unittest.TestCase):
 
@@ -374,9 +366,7 @@ class LoadFromEnvTest(unittest.TestCase):
         self.assertIn(ev.BLOCKER_EVIDENCE_SECRET_TOO_SHORT, result.blockers)
 
 
-# =====================================================================
 # validate_rollout_evidence
-# =====================================================================
 
 class ValidateEvidenceTest(unittest.TestCase):
 
@@ -541,9 +531,7 @@ class ValidateEvidenceTest(unittest.TestCase):
         self.assertIn(ev.BLOCKER_APPROVAL_ID_MISSING, r.blockers)
 
 
-# =====================================================================
 # Process-local metrics labeling (commit 8a-3)
-# =====================================================================
 
 class ProcessLocalLabelingTest(unittest.TestCase):
 
@@ -576,9 +564,7 @@ class ProcessLocalLabelingTest(unittest.TestCase):
         self.assertEqual(a, b)
 
 
-# =====================================================================
 # Exception window (commit 8a-4)
-# =====================================================================
 
 class ExceptionWindowTest(unittest.TestCase):
 
@@ -633,9 +619,7 @@ class ExceptionWindowTest(unittest.TestCase):
         self.assertGreaterEqual(snap["last_exception_at"], before)
 
 
-# =====================================================================
 # Memory-bounds stress (commit 8a-6)
-# =====================================================================
 
 class MemoryBoundsStressTest(unittest.TestCase):
     """Adversarial distinct inputs: verify every histogram stays
@@ -731,9 +715,7 @@ class MemoryBoundsStressTest(unittest.TestCase):
         )
 
 
-# =====================================================================
 # Release / deployment identifier (commit 8b)
-# =====================================================================
 
 class ReleaseIdTest(unittest.TestCase):
 
@@ -791,9 +773,7 @@ class ReleaseIdTest(unittest.TestCase):
         self.assertEqual(ev.SUPPORTED_EVIDENCE_VERSIONS, frozenset({2}))
 
 
-# =====================================================================
 # Revision invariants (commit 8b)
-# =====================================================================
 
 class RevisionInvariantsTest(unittest.TestCase):
 

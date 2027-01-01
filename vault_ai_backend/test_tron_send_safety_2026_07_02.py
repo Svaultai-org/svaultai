@@ -414,7 +414,7 @@ class TronBroadcastBehaviorTests(unittest.TestCase):
     def _broadcast_payload(self, key: str = "idempo-key-1",
                             signed_tx: dict | None = None,
                             with_draft: bool = True):
-        # 2026-07-14 (Round 6): TRON broadcast requires a draftId.
+        # TRON broadcast requires a draftId.
         # Auto-seed a matching draft in the fake store keyed by the
         # signed tx's txID.
         from routes.crypto_wallet_routes import SendBroadcastPayload

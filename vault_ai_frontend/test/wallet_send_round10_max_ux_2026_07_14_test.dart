@@ -1,25 +1,10 @@
-// 2026-07-14 (Round 10 — Max UX fix): regression suite for the
-// destination-first, fee-estimate-driven Max button.
-//
-// Previous behavior (Round 8): Max required a persisted draft to
-// know the fee. Users had to enter an amount and tap Review first —
-// unacceptable UX for a wallet.
-//
-// New behavior (Round 10):
-//   * ETH Max requires a valid destination address (fee estimate
-//     depends on it), then fetches verified balance + calls the
-//     fee-estimate endpoint. BigInt only. No hard-coded fallback.
-//   * ERC-20 Max = full verified token base-unit balance. Never
-//     subtracts ETH. Gas is checked separately by the pre-sign
-//     exact-fee gate.
-//   * SOL Max requires a valid destination + verified lamports +
-//     fee-estimate call. BigInt only.
-//   * USDT-TRC20 Max = full verified token base-unit balance.
-//     Never subtracts TRX. Draft-time TRX check is the pre-sign
-//     gate's responsibility.
-//   * No encrypted secret / signing / broadcast during Max.
+// Max uses the fee estimate for the destination without requiring a saved draft.
 
+import 'dart:convert';
 import 'dart:io';
+
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -699,15 +684,30 @@ void main() {
     testWidgets(
         'API client fee-estimate call sends the intended endpoint',
         (tester) async {
-      final src = await _readLibFile('api_client.dart');
-      final idx = src.indexOf(
-          'postCryptoWalletSendFeeEstimateNetwork');
-      expect(idx, greaterThan(-1));
-      final scope = src.substring(idx, idx + 2000);
-      expect(scope.contains('/send/fee_estimate'), isTrue);
-      expect(scope.contains("'fromAddress'"), isTrue);
-      expect(scope.contains("'destinationAddress'"), isTrue);
-      expect(scope.contains("'asset'"), isTrue);
+      final requests = <http.Request>[];
+      final client = VaultAIClient(
+        baseUrl: 'https://wallet.example',
+        httpClient: MockClient((request) async {
+          requests.add(request);
+          return http.Response('{"status":"fee_estimate_ready"}', 200);
+        }),
+      );
+      final result = await client.postCryptoWalletSendFeeEstimateNetwork(
+        network: 'ethereum_mainnet',
+        fromAddress: 'source',
+        destinationAddress: 'recipient',
+        asset: 'ETH',
+        authToken: 'synthetic-session',
+      );
+      expect(result['status'], 'fee_estimate_ready');
+      final request = requests.single;
+      expect(request.method, 'POST');
+      expect(request.url.path, '/crypto/wallet/network/ethereum_mainnet/send/fee_estimate');
+      expect(jsonDecode(request.body), {
+        'fromAddress': 'source',
+        'destinationAddress': 'recipient',
+        'asset': 'ETH',
+      });
     });
   });
 }

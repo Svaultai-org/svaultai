@@ -94,9 +94,7 @@ _MAX_DISTINCT_REVISION_STAMPS:           int = 32
 _EXCEPTION_TYPE_NAME_MAX_LEN:            int = 64
 
 
-# =====================================================================
 # Process correlation
-# =====================================================================
 
 def _compute_process_id_hmac() -> str:
     """HMAC of (pid, worker_started_at). Uses the shadow

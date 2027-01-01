@@ -1,45 +1,4 @@
-// 2026-07-13 regression tests for the "No Ethereum wallet exists yet"
-// production bug on the Send path.
-//
-// Production evidence:
-//   * User created an ETH wallet successfully.
-//   * ETH balance card showed a live 0.04367029 ETH balance.
-//   * Tapping Send showed the banner "No Ethereum wallet exists yet."
-//
-// Root cause:
-//   `loadFromAddress` (in main.dart) was calling the LEGACY endpoint
-//   `getCryptoWalletReceive(asset: 'ETH')` which queries the wallet
-//   row keyed by service='ETH'. The mainnet ETH wallet is persisted
-//   with service='ETH:ethereum_mainnet' (see backend
-//   routes/crypto_wallet_routes.py:_service_key_for_network). Balance
-//   and Receive already used the network-scoped endpoint
-//   getCryptoWalletReceiveNetwork(network: 'ethereum_mainnet',
-//   asset: 'ETH'), which found the wallet. Send didn't.
-//
-// Fix:
-//   * loadFromAddress signature is now `Future<String?> Function(String
-//     network)` — network is threaded from CryptoWalletEnginePage's
-//     effectiveNetwork through both _openSendPanel call sites.
-//   * The provider in main.dart calls getCryptoWalletReceiveNetwork
-//     with the passed-in network. Balance/Receive/Send now share one
-//     source of truth.
-//   * On the asset-detail page, the send handler prefers the
-//     already-loaded _address (populated by _loadAddressAndBalance
-//     which uses the network endpoint) and only calls
-//     loadFromAddress as a fallback.
-//
-// This suite exercises:
-//   1. Existing ETH wallet + live positive balance → Send resolves
-//      the wallet and opens the Send sheet (regression of the exact
-//      reported bug).
-//   2. Existing ETH wallet + ZERO balance → Send still resolves the
-//      wallet — existence must NOT be inferred from balance > 0.
-//   3. Really-missing wallet (no_account status) → still shows the
-//      correct error banner.
-//   4. USDT_ERC20 Send reuses the parent ETH wallet address (no
-//      separate ERC20-keyed lookup).
-//   5. loadFromAddress hits the network-scoped endpoint with the
-//      network arg (asserted via spy client) — not the legacy path.
+// Resolve the wallet before opening the ETH send form.
 
 import 'dart:async';
 

@@ -75,9 +75,7 @@ def _valid_dict(**overrides):
     return base
 
 
-# =====================================================================
 # Prompt contract
-# =====================================================================
 
 class PromptContractTest(unittest.TestCase):
 
@@ -121,9 +119,7 @@ class PromptContractTest(unittest.TestCase):
         self.assertIn("TotallyReal99!", messages[1]["content"])
 
 
-# =====================================================================
 # decide_v2 — happy paths
-# =====================================================================
 
 class DecideHappyPathTest(unittest.TestCase):
 
@@ -151,9 +147,7 @@ class DecideHappyPathTest(unittest.TestCase):
         self.assertEqual(r.target.id, "d-1")
 
 
-# =====================================================================
 # decide_v2 — failure paths
-# =====================================================================
 
 class DecideFailurePathTest(unittest.TestCase):
 
@@ -246,9 +240,7 @@ class DecideFailurePathTest(unittest.TestCase):
         self.assertEqual(r.error, "context_invalid")
 
 
-# =====================================================================
 # Provider is called with the right kwargs
-# =====================================================================
 
 class ProviderKwargsTest(unittest.TestCase):
 

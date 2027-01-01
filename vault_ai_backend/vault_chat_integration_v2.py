@@ -85,9 +85,7 @@ from vault_chat_policy_v2 import PolicySnapshotV2
 logger = logging.getLogger(__name__)
 
 
-# =====================================================================
 # Execution status (closed set)
-# =====================================================================
 
 STATUS_SUCCESS:                str = "SUCCESS"
 STATUS_EXECUTOR_FAILED:        str = "EXECUTOR_FAILED"
@@ -106,9 +104,7 @@ EXECUTION_STATUSES: frozenset[str] = frozenset({
 })
 
 
-# =====================================================================
 # IntegrationResultV2
-# =====================================================================
 
 @dataclass(frozen=True)
 class IntegrationResultV2:
@@ -130,9 +126,7 @@ class IntegrationResultV2:
             )
 
 
-# =====================================================================
 # ExecutorRegistry
-# =====================================================================
 
 Executor = Callable[..., None]
 """Executor callable. Signature is intentionally permissive — the
@@ -174,7 +168,6 @@ class ExecutorRegistry:
         return m.get(action_kind)
 
 
-# =====================================================================
 # Action-kind classification (commit 5b)
 #
 # Every action_kind the router can emit belongs to exactly ONE of
@@ -201,7 +194,6 @@ class ExecutorRegistry:
 #     * the two sets are disjoint;
 #     * their union equals ACTION_KINDS;
 #     * no unknown string appears in either.
-# =====================================================================
 
 EXECUTOR_REQUIRED_ACTION_KINDS: frozenset[str] = frozenset({
     ACTION_KIND_CONFIRM_SAVE,
@@ -252,7 +244,6 @@ def _assert_action_kind_partition() -> None:
 _assert_action_kind_partition()
 
 
-# =====================================================================
 # Action inventory (commit 6a)
 #
 # Every mode of the v2 pipeline (shadow, on) must operate over the
@@ -261,7 +252,6 @@ _assert_action_kind_partition()
 # emit. The parity guarantees that shadow rollout analysis can
 # never miss an action_kind that only exists in authoritative
 # mode (or vice versa).
-# =====================================================================
 
 def get_v2_action_inventory() -> frozenset[str]:
     """Closed set of every action_kind the v2 pipeline can emit
@@ -312,9 +302,7 @@ def assert_shadow_authoritative_parity(
     return (len(diff) == 0, diff)
 
 
-# =====================================================================
 # Runtime-readiness guard for mode==on
-# =====================================================================
 
 def validate_v2_runtime_readiness(
     registry: ExecutorRegistry,
@@ -338,9 +326,7 @@ def validate_v2_runtime_readiness(
     return (len(missing) == 0, missing)
 
 
-# =====================================================================
 # Focus application
-# =====================================================================
 
 def _apply_focus(
     focus:                       FocusUpdate,
@@ -395,7 +381,6 @@ def _apply_focus(
     )
 
 
-# =====================================================================
 # Native handlers for NON_EXECUTOR_ACTION_KINDS (commit 5b)
 #
 # These are pure v2 draft operations -- they touch only the
@@ -403,7 +388,6 @@ def _apply_focus(
 # No executor lookup, no v1 code path, no external DB call.
 # Integration owns them so the readiness guard does not have to
 # demand an artificial executor for pure state transformation.
-# =====================================================================
 
 def _run_native_handler(
     *,
@@ -560,9 +544,7 @@ def _native_apply_create(
     return (True, "native_apply_create:ok", draft.draft_id)
 
 
-# =====================================================================
 # apply_router_result_v2 — the public entry point
-# =====================================================================
 
 def apply_router_result_v2(
     *,
@@ -602,9 +584,7 @@ def apply_router_result_v2(
     vault_id = snapshot.vault_id
     session_id = snapshot.session_id
 
-    # -----------------------------------------------------------------
     # Step 1: apply immediate focus (router-declared).
-    # -----------------------------------------------------------------
     try:
         _apply_focus(
             router_result.focus_update,
@@ -618,9 +598,7 @@ def apply_router_result_v2(
         # continue. No mixed v1/v2 concern — this is still v2.
     immediate_focus = router_result.focus_update
 
-    # -----------------------------------------------------------------
     # Step 2: no execution required → return.
-    # -----------------------------------------------------------------
     plan = router_result.execution_plan
     if plan is None:
         return IntegrationResultV2(
@@ -640,9 +618,7 @@ def apply_router_result_v2(
             telemetry_reason=f"unknown_action_kind:{plan.action_kind!r}",
         )
 
-    # -----------------------------------------------------------------
     # Step 3: mint + CAS-consume authorization if the plan carries one.
-    # -----------------------------------------------------------------
     if plan.authorization_intent is not None:
         try:
             record = mint_authorization(
@@ -701,12 +677,10 @@ def apply_router_result_v2(
                 telemetry_reason=f"consume:{consume.reason}",
             )
 
-    # -----------------------------------------------------------------
     # Step 4: dispatch -- executor for EXECUTOR_REQUIRED kinds, or
     # native handler for NON_EXECUTOR kinds. The partition is
     # verified at import time; any action_kind reaching this point
     # is in exactly one set.
-    # -----------------------------------------------------------------
     if plan.action_kind in NON_EXECUTOR_ACTION_KINDS:
         executor_ok, executor_reason, created_target_id = _run_native_handler(
             plan=plan, snapshot=snapshot,
@@ -752,9 +726,7 @@ def apply_router_result_v2(
             executor_reason = f"executor_exception:{type(exc).__name__}"
             logger.exception("[INTEGRATION_V2] executor_uncontrolled_failure")
 
-    # -----------------------------------------------------------------
     # Step 5: apply success or failure focus + return.
-    # -----------------------------------------------------------------
     focus_to_apply = (
         plan.success_focus_update if executor_ok
         else plan.failure_focus_update

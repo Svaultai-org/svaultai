@@ -61,9 +61,7 @@ from vault_chat_deterministic_router import (
     try_route_deterministically,
 )
 
-# ---------------------------------------------------------------------------
 # Fixtures
-# ---------------------------------------------------------------------------
 
 _VAULT_ID = "vault-router-test-0001"
 _SESSION_ID = "sess-router-test-1234"
@@ -204,9 +202,7 @@ class _ActiveEntitySpy:
         return dict(rec)
 
 
-# ---------------------------------------------------------------------------
 # Level 1: helper unit tests
-# ---------------------------------------------------------------------------
 
 class NormalizeNameTest(unittest.TestCase):
 
@@ -744,9 +740,7 @@ class ExtractServiceFromMessageTest(unittest.TestCase):
         )
 
 
-# ---------------------------------------------------------------------------
 # Level 2: try_route_deterministically integration tests
-# ---------------------------------------------------------------------------
 
 class TryRouteBug1NaimIdTest(unittest.TestCase):
     """Bug 1: 'show me naim id' MUST return a structured vault_file
@@ -1543,9 +1537,7 @@ class DiagnosticsTest(unittest.TestCase):
         self.assertEqual(lines, [])
 
 
-# ---------------------------------------------------------------------------
 # Level 3: main.py wiring tests
-# ---------------------------------------------------------------------------
 
 class MainPyWiringTest(unittest.TestCase):
     """Static-source guards on the main.py wiring. If any of these
@@ -1638,9 +1630,7 @@ class SecurityHeadersEnumTest(unittest.TestCase):
         )
 
 
-# ---------------------------------------------------------------------------
 # Level 3b: production-flag interaction test
-# ---------------------------------------------------------------------------
 
 class ProductionFlagInteractionTest(unittest.TestCase):
     """Confirm the router is enabled AND the OpenAI planner short-circuit
@@ -1676,9 +1666,7 @@ class ProductionFlagInteractionTest(unittest.TestCase):
                 os.environ["VAULTAI_DETERMINISTIC_ROUTER_ENABLED"] = prev
 
 
-# ---------------------------------------------------------------------------
 # Level 3c: no-secret-leak audit of the router itself
-# ---------------------------------------------------------------------------
 
 class NoSecretLeakInRouterModuleTest(unittest.TestCase):
     """The router module source itself must not print/log field values

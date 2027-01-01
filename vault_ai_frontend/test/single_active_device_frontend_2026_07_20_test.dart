@@ -1,34 +1,4 @@
-// Single-active-device frontend behavior (2026-07-20).
-//
-// The backend now trusts the current device on ZK signup / login
-// and revokes every other device row for that vault, in one
-// transaction. The `/devices/register` endpoint has the same
-// semantics. Any older device therefore receives a 403 with
-// ``detail.code == "device_revoked"`` on its next protected
-// request.
-//
-// This suite locks the client half of that contract:
-//
-//   1. api_client's ``_throwIfDeviceNotTrusted`` recognizes the new
-//      ``device_revoked`` code (in addition to the legacy
-//      ``device_not_trusted`` and ``missing_device_id`` codes).
-//   2. ``DeviceNotTrustedException.fromResponseBody`` carries the
-//      status through as ``"revoked"``.
-//   3. ``AppState.handleApiException`` for a DeviceNotTrustedException
-//      now routes to ``/auth`` (the login screen), NEVER to
-//      ``/device-pending``. This bypasses the legacy pending-trust
-//      screen from normal login.
-//   4. The source no longer routes device errors to /device-pending
-//      from handleApiException — a source-level guard against the
-//      old flow silently returning.
-//
-// Widget-level flow through the login screen is a manual step (a
-// live backend + browser build); this suite covers the invariants
-// tests can actually reach without full HTTP mocking.
-//
-// Related backend tests:
-//   * test_single_active_device_2026_07_20.py
-//   * test_device_register_idempotency.py (rewrite for new model)
+// A revoked device must clear its session without affecting the new device.
 
 import 'dart:io';
 
@@ -88,75 +58,36 @@ void main() {
   });
 
   group('AppState.handleApiException routes device errors to /auth', () {
-    // The old ed825aa+earlier behavior: device errors → /device-pending
-    // (the "This device is not trusted yet" screen). Under the single-
-    // active-device model that screen must NOT appear from normal
-    // login. handleApiException now pushes /auth and calls clearSession
-    // (keepLastVaultName: true so the user's account name is still
-    // pre-filled on the unlock screen when they log in on this
-    // browser).
-
-    test('DeviceNotTrustedException branch pushes /auth', () {
+    String deviceBranch() {
       final src = _lib('main.dart');
-      final idx = src.indexOf('DeviceNotTrustedException');
-      expect(idx, greaterThan(-1));
-      // Scan the block that follows the ``if (error is
-      // DeviceNotTrustedException)`` for the navigation call. We do
-      // this by taking a bounded window after the match, then
-      // looking at the pushNamedAndRemoveUntil call inside it.
-      final window = src.substring(idx, (idx + 3000).clamp(0, src.length));
-      final navIdx = window.indexOf('pushNamedAndRemoveUntil(');
-      expect(navIdx, greaterThan(-1),
-          reason: 'the DeviceNotTrustedException branch must call '
-                  'pushNamedAndRemoveUntil to reroute the user');
-      final navWindow = window.substring(
-        navIdx,
-        (navIdx + 300).clamp(0, window.length),
-      );
-      expect(
-        navWindow.contains("'/auth'"),
-        isTrue,
-        reason: 'device errors must land on the LOGIN screen (/auth); '
-                'the legacy /device-pending waiting-period flow is '
-                'bypassed for normal login',
-      );
+      final handler = src.indexOf('bool handleApiException(Object error)');
+      expect(handler, greaterThan(-1));
+      final start = src.indexOf('if (error is DeviceNotTrustedException) {', handler);
+      final end = src.indexOf('\n    }', start);
+      expect(end, greaterThan(start));
+      return src.substring(start, end);
+    }
+
+    test('a stale device response leaves the new session alone', () {
+      final branch = deviceBranch();
+      final guard = branch.indexOf('!st.SessionTermination.instance.isCurrentRequest(scope)');
+      expect(guard, greaterThan(-1));
+      expect(branch.indexOf('return true;', guard), inExclusiveRange(guard, branch.indexOf('clearSession(')));
     });
 
-    test('DeviceNotTrustedException branch does NOT push /device-pending', () {
-      final src = _lib('main.dart');
-      final idx = src.indexOf('DeviceNotTrustedException');
-      final window = src.substring(idx, (idx + 3000).clamp(0, src.length));
-      // Between the match and the branch's return true, no route
-      // string of '/device-pending' should appear. It may appear
-      // elsewhere in the file (route registration), but not here.
-      final endOfBranch = window.indexOf('return true;');
-      expect(endOfBranch, greaterThan(-1));
-      final branchBody = window.substring(0, endOfBranch);
-      expect(
-        branchBody.contains("'/device-pending'"),
-        isFalse,
-        reason: 'handleApiException must NOT route to /device-pending '
-                'for device errors under the single-active-device model',
-      );
+    test('a revoked device goes back to sign-in', () {
+      final branch = deviceBranch();
+      expect(branch, matches(RegExp(r"pushNamedAndRemoveUntil\(\s*'/auth',\s*\(_\) => false")));
     });
 
-    test('DeviceNotTrustedException branch calls clearSession', () {
-      // Without a clearSession the client would still hold a
-      // (revoked) session_token and re-hit /auth/me → SessionTermination
-      // → /login again. Cheaper and cleaner: clear now, keep the
-      // last vault name so the user's account is pre-filled.
-      final src = _lib('main.dart');
-      final idx = src.indexOf('DeviceNotTrustedException');
-      final window = src.substring(idx, (idx + 3000).clamp(0, src.length));
-      final endOfBranch = window.indexOf('return true;');
-      final branchBody = window.substring(0, endOfBranch);
-      expect(
-        branchBody.contains('clearSession'),
-        isTrue,
-        reason: 'device-error branch must drop the local session — '
-                'the current session_token is no longer valid against '
-                'the backend now that this device is revoked',
-      );
+    test('revocation skips device approval', () {
+      expect(deviceBranch(), isNot(contains("'/device-pending'")));
+    });
+
+    test('clear the revoked session before navigating', () {
+      final branch = deviceBranch();
+      expect(branch.indexOf('clearSession('),
+          inExclusiveRange(0, branch.indexOf('pushNamedAndRemoveUntil(')));
     });
   });
 

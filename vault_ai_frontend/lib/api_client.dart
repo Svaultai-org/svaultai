@@ -2968,12 +2968,10 @@ class VaultAIClient {
     return jsonDecode(response.body) as Map<String, dynamic>;
   }
 
-  // ------------------------------------------------------------------
   // Inheritance credential escrow (Phase 1).
   //
   // All five endpoints require a session bearer token. The server
   // never sees decrypted credential material.
-  // ------------------------------------------------------------------
 
   Future<Map<String, dynamic>> getInheritanceBeneficiaryPubKey({
     required int linkId,
@@ -3860,13 +3858,11 @@ class VaultAIClient {
     return jsonDecode(response.body) as Map<String, dynamic>;
   }
 
-  // ------------------------------------------------------------------
   // Inheritance release flow (Phase 2).
   //
   // All endpoints require a session token; state transitions are
   // authoritative on the server. The server never returns decrypted
   // credential bytes — the beneficiary decrypts locally.
-  // ------------------------------------------------------------------
 
   Future<Map<String, dynamic>> _inhReleasePost({
     required String path,
@@ -8618,7 +8614,7 @@ class VaultAIClient {
     return decoded;
   }
 
-  // 2026-07-14 (Round 8 hardening): authoritative pre-sign +
+  // Authoritative pre-sign +
   // pre-broadcast draft-expiry verification.
   //
   // Response shape:
@@ -8633,7 +8629,7 @@ class VaultAIClient {
   // `expired == null` means the authoritative chain observation
   // could not be fetched (RPC unavailable). The caller MUST treat
   // null as a block signal — never as "not expired".
-  // 2026-07-14 (Round 10 — Max UX): fee-estimate endpoint used by
+  // fee-estimate endpoint used by
   // the Send-form Max button so users do NOT have to enter an
   // amount + tap Review before Max can populate the field.
   //

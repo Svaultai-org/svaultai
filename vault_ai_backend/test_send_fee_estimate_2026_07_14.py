@@ -143,9 +143,7 @@ def _make_client_no_auth():
     return TestClient(app)
 
 
-# ---------------------------------------------------------------
 # ETH
-# ---------------------------------------------------------------
 
 
 class EthFeeEstimate(unittest.TestCase):
@@ -315,9 +313,7 @@ class EthFeeEstimate(unittest.TestCase):
         self.assertEqual(before, self._m._solana_store._drafts)
 
 
-# ---------------------------------------------------------------
 # SOL
-# ---------------------------------------------------------------
 
 
 class SolFeeEstimate(unittest.TestCase):
@@ -412,10 +408,8 @@ class SolFeeEstimate(unittest.TestCase):
         self.assertEqual(body["reason"], "malformed_fee_estimate")
 
 
-# ---------------------------------------------------------------
 # TRON — endpoint declines with a stable envelope so the client
 # knows not to call it for TRC-20 Max.
-# ---------------------------------------------------------------
 
 
 class TronFeeEstimateDeclines(unittest.TestCase):
@@ -444,9 +438,7 @@ class TronFeeEstimateDeclines(unittest.TestCase):
         )
 
 
-# ---------------------------------------------------------------
 # Auth
-# ---------------------------------------------------------------
 
 
 class FeeEstimateAuth(unittest.TestCase):

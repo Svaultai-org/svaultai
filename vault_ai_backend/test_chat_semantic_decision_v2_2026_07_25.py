@@ -35,9 +35,7 @@ def _valid_decision_dict(**overrides):
     return base
 
 
-# =====================================================================
 # Dataclass validation
-# =====================================================================
 
 class TargetRefTest(unittest.TestCase):
 
@@ -142,9 +140,7 @@ class SemanticDecisionV2SchemaVersionTest(unittest.TestCase):
             )
 
 
-# =====================================================================
 # validate_semantic_decision_v2
-# =====================================================================
 
 class ValidatorTopLevelTest(unittest.TestCase):
 
@@ -418,9 +414,7 @@ class ValidatorHappyIntentsTest(unittest.TestCase):
         sd.validate_semantic_decision_v2(self._minimal(sd.INTENT_FALLTHROUGH))
 
 
-# =====================================================================
 # parse_semantic_decision_v2
-# =====================================================================
 
 class ParserTest(unittest.TestCase):
 
@@ -481,11 +475,9 @@ class FallthroughFactoryTest(unittest.TestCase):
         self.assertFalse(r.authorization.granted)
 
 
-# =====================================================================
 # Cross-module sanity — action/target compatibility mirrors
 # vault_chat_authorization_record. If these ever diverge, this
 # test loudly fails; keep them in sync.
-# =====================================================================
 
 class ActionCompatibilityMirrorTest(unittest.TestCase):
 

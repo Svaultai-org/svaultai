@@ -1,16 +1,4 @@
-// 2026-07-13 regression tests for CryptoWalletActionCard dark refresh.
-//
-// Root cause of the reported production issue: this widget hardcoded
-// Colors.white / Colors.black87 / #EEF2FB (light blue) / #FFF3E0
-// (peach) / #1F3D7A (bright blue button), which rendered as bright
-// white cards inside Svaultai's forced-dark chat surface. The other
-// crypto chat cards in lib/ui/crypto_vault_chat_cards.dart already
-// used walletDarkCard() + kWalletTextPrimary + walletGhostButtonStyle
-// — this file now uses the same tokens so Balance / Receive / Send /
-// Transactions replies belong to one coherent design system.
-//
-// Suite locks the dark palette in and forbids the legacy white/light
-// colors so a future regression can't reintroduce them.
+// Wallet actions need readable labels in dark mode.
 
 import 'dart:io';
 import 'package:flutter/material.dart';

@@ -43,10 +43,8 @@ from typing import Optional
 logger = logging.getLogger(__name__)
 
 
-# ---------------------------------------------------------------------------
 # Action taxonomy — every follow-up on a pending draft must be classifiable
 # into exactly one of these. Handlers act on the kind, not the raw phrase.
-# ---------------------------------------------------------------------------
 
 ACTION_CREATE          = "create"           # start a fresh credential draft
 ACTION_EDIT_PENDING    = "edit_pending"     # modify the live pending draft
@@ -122,10 +120,8 @@ class CredentialCommand:
             self.service = service
 
 
-# ---------------------------------------------------------------------------
 # Wrapper / verb stripping — used to normalize the message before we look
 # for value patterns. Never removes anything a value might depend on.
-# ---------------------------------------------------------------------------
 
 # Common leading conversational filler. Keep this list short and
 # only strip when it clearly leads a request. Order matters: longest
@@ -150,11 +146,9 @@ def _strip_leading_filler(msg: str) -> str:
     return _LEADING_FILLER_RE.sub("", msg or "").strip()
 
 
-# ---------------------------------------------------------------------------
 # Explicit-value token patterns. Each pattern captures ONE value in a
 # named group. The extractor tries them in priority order and records
 # every distinct hit.
-# ---------------------------------------------------------------------------
 
 # A bare email address surrounded by word boundaries / punctuation.
 _EMAIL_RE = re.compile(
@@ -516,11 +510,9 @@ _PRESERVE_HINT_PATTERNS = (
 )
 
 
-# ---------------------------------------------------------------------------
 # Follow-up classifier (used by the state machine). These operate on a
 # pending draft and decide whether the message edits, saves, cancels,
 # regenerates, shows, or is unrelated.
-# ---------------------------------------------------------------------------
 
 # Save phrases — MORE permissive than vault_pending_draft_confirm because
 # by the time we consult this classifier we already know the draft
@@ -649,9 +641,7 @@ _REJECT_FIELD_PATTERNS = (
 )
 
 
-# ---------------------------------------------------------------------------
 # Public entry points
-# ---------------------------------------------------------------------------
 
 
 def extract_explicit_fields(message: Optional[str]) -> dict[str, str]:

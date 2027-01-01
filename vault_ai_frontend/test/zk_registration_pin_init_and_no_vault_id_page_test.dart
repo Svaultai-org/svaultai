@@ -1,20 +1,4 @@
-// Corrective-release regression tests (2026-07-19).
-//
-// After the 828ad4d deploy, production surfaced two issues:
-//
-//   1. A newly registered beneficiary hitting /beneficiary/link was
-//      rejected with HTTP 400 "PIN not initialized". Root cause:
-//      /auth/zk-register-finalize wrote empty strings into
-//      vaults.pin_salt / pin_verifier; the legacy verify_vault_pin
-//      helper used by /beneficiary/link treats those as unset.
-//
-//   2. The "Save your Vault ID" onboarding screen was still shown
-//      after ZK registration and legacy → ZK adoption. Product
-//      direction (2026-07-19): username + PIN only; the internal
-//      vault handle stays internal.
-//
-// This file locks in both fixes with source-scan invariants that a
-// future refactor cannot silently regress.
+// Check PIN setup after registration and keep internal vault IDs off the screen.
 
 import 'dart:io';
 

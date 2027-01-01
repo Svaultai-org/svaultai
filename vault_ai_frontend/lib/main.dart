@@ -12716,7 +12716,6 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
     }
   }
 
-// ---------------------------------------------------------------------
 // Inheritance credential escrow — owner side (Phase 1).
 //
 // Encrypts {version, username, pin, created_at} client-side against
@@ -12724,7 +12723,6 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
 // wrapped bytes to /inheritance/credentials/{save,replace,delete}.
 // The username field is autofilled from the authenticated vault
 // name to reduce typos; the owner can still edit it.
-// ---------------------------------------------------------------------
 
   String _shortDateFromIso(String? iso) {
     if (iso == null || iso.isEmpty) return '';
@@ -13334,7 +13332,6 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
     return diff == 0;
   }
 
-// ---------------------------------------------------------------------
 // Phase 2 — release-flow helpers (approve / reject / request /
 // cancel / claim / reveal).
 //
@@ -13342,7 +13339,6 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
 // lists, and surfaces safe operator-readable messages. The reveal
 // helper additionally requires a local PIN reauth before showing
 // plaintext credentials on screen.
-// ---------------------------------------------------------------------
 
   Future<void> _ownerApproveInheritance({
     required int linkId,
@@ -27099,12 +27095,7 @@ class _LanguageCardState extends State<LanguageCard> {
           ),
           const SizedBox(height: 12),
 
-          // 2026-07-17 UX redesign — replace the wall of chips with a
-          // sectioned selectable list (iOS/Android Settings pattern).
-          // Non-search state: a small Popular list + a "Show all
-          // languages" toggle. Search state: a flat filtered list
-          // with no section headers, matching the ChatGPT / Notion
-          // search-clears-the-navigation UX.
+          // Search across all languages, even when only popular ones are visible.
           if (_query.trim().isNotEmpty) ...[
             if (visibleLangs.isEmpty)
               Padding(

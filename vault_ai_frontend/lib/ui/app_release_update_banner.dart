@@ -1,4 +1,4 @@
-/// 2026-07-14 (Round 11 — real controller wiring): the update
+/// The update
 /// banner rendered when the running Flutter bundle disagrees with
 /// what the server reports at `/release.json`.
 ///

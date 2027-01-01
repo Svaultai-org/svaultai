@@ -142,7 +142,7 @@ _IDEMPOTENCY_KEY_RE = __import__("re").compile(r"^[A-Za-z0-9._\-]{8,128}$")
 # with a fake in-process backend so they exercise the routing paths
 # without a live database.
 import crypto_mainnet_control_store as _mainnet_store
-# 2026-07-14 (Round 6 hardening): SOL + TRON control stores mirror the
+# SOL + TRON control stores mirror the
 # ETH pattern (register_draft → claim → consume → record_outcome).
 # Same rebind trick from conftest.py — tests swap in an in-process
 # FakeSolanaStore / FakeTronStore.
@@ -808,7 +808,7 @@ def _decode_ciphertext_first_fields(
     return (ct, lh)
 
 
-# 2026-07-14 (Round 10 — Max UX): payload for the fee-estimate
+# Payload for the fee-estimate
 # endpoint used by the client's Max button. No amount is required —
 # the endpoint returns the authoritative maximum network fee the
 # server would authorize for a plain transfer to `destinationAddress`
@@ -4647,7 +4647,6 @@ def _get_mainnet_transaction_status(
     }
 
 
-# ---------------------------------------------------------------
 # 2026-07-13 (durability slice). Vault-scoped authenticated read
 # of the outgoing send history — the durable source of truth that
 # lets the Activity card survive Flutter web reload / browser
@@ -4667,9 +4666,7 @@ def _get_mainnet_transaction_status(
 # state lives in the indexer + the client's LocalOutgoingTxStore.
 # Mainnet is where the canary-caliber durability guarantee is
 # required and where the shared-state Postgres store already exists.
-# ---------------------------------------------------------------
-# ---------------------------------------------------------------
-# 2026-07-14 (Round 8 hardening): authoritative pre-sign +
+# Authoritative pre-sign +
 # pre-broadcast draft-expiry verification.
 #
 # The Round-7 SOL/TRON panels signed transactions locally and only
@@ -4692,7 +4689,6 @@ def _get_mainnet_transaction_status(
 #     height) → `expired: null` — the client reads this as
 #     "cannot verify" and BLOCKS the flow. Never treats null as
 #     "not expired".
-# ---------------------------------------------------------------
 @router.get(
     "/crypto/wallet/network/{network}/draft/{draft_id}/expiry",
 )
@@ -4881,8 +4877,7 @@ def _get_tron_draft_expiry(
     }
 
 
-# ---------------------------------------------------------------
-# 2026-07-14 (Round 10 — Max UX): fee-estimate endpoint.
+# fee-estimate endpoint.
 #
 # The Max button on the Send form must not depend on the user
 # entering an amount + tapping Review first. This endpoint returns
@@ -4913,7 +4908,6 @@ def _get_tron_draft_expiry(
 # For TRC-20 the same principle applies: Max = full token balance;
 # the endpoint is not called for TRC-20 Max. TRC-20 draft flow
 # already verifies feeLimitSun < TRX balance before signing.
-# ---------------------------------------------------------------
 @router.post(
     "/crypto/wallet/network/{network}/send/fee_estimate",
 )
@@ -5208,7 +5202,7 @@ def get_outgoing_history_network(
         ethereum_mainnet_token_decimals,
         ethereum_mainnet_token_unit,
     )
-    # 2026-07-14 (Round 6 hardening): Solana + TRON durable outgoing
+    # Solana + TRON durable outgoing
     # history now exists (mirrors ETH). Route each network to its
     # own store.
     if nid == NETWORK_SOLANA_MAINNET:
@@ -6198,7 +6192,7 @@ def _solana_send_dispatch(
     fee_sol = lamports_to_sol_string(fee_lamports)
     expected_message_commitment = message_commitment(msg_bytes)
 
-    # 2026-07-14 (Round 6 hardening): persist the Solana draft so
+    # Persist the Solana draft so
     # broadcast can bind the signed transaction to it. Mirrors ETH
     # Mainnet draft registration. Returns None on single-active-
     # draft-per-sender conflict.
@@ -6274,7 +6268,7 @@ def _solana_send_dispatch(
         "feeLamports":         fee_lamports,
         "feeSol":              fee_sol,
         "feeSource":           fee_source,
-        # 2026-07-14 (Round 6): draft ID must be echoed back to the
+        # Draft ID must be echoed back to the
         # client and re-supplied on /broadcast so the state machine
         # can enforce single-attempt semantics.
         "draftId":             draft_id,
@@ -6360,7 +6354,7 @@ def _solana_broadcast_dispatch(
     if rate_limit is not None:
         return rate_limit["envelope"]
 
-    # 2026-07-14 (Round 6 hardening): draft binding + state machine.
+    # Draft binding + state machine.
     # 1. Validate + load the draft (SELECT-only, does not mutate).
     # 2. Claim it (ACTIVE → CLAIMED, owner-token).
     # 3. Extract the primary signature from the signed tx as the
@@ -6456,7 +6450,7 @@ def _solana_broadcast_dispatch(
             },
         ) from exc
 
-    # 2026-07-14 (Round 9): authoritative pre-broadcast block-height
+    # Authoritative pre-broadcast block-height
     # expiry check. Same shared helper as `_get_solana_draft_expiry`
     # so the client's pre-sign endpoint check and this pre-broadcast
     # guard cannot drift. On RPC failure the transaction MUST NOT be
@@ -7598,7 +7592,7 @@ def _tron_send_dispatch(
         sun_to_trx_string(trx_sun) if trx_sun is not None else None
     )
 
-    # 2026-07-14 (Round 6 hardening): persist the TRON draft. The
+    # Persist the TRON draft. The
     # expiration comes from the Trongrid-issued raw_data; we extract
     # it from `unsignedTransaction["raw_data"]["expiration"]` so the
     # state machine can refuse to consume an expired draft.
@@ -7681,7 +7675,7 @@ def _tron_send_dispatch(
         "trxBalance":          trx_balance_str,
         "resourceStatus":      resource_status,
         "resourceInfo":        resource_info,
-        # 2026-07-14 (Round 6): draftId must be echoed to the client.
+        # draftId must be echoed to the client.
         "draftId":             draft_id,
         "expirationMs":        expiration_ms,
         "feeWarning": (
@@ -7770,7 +7764,7 @@ def _tron_broadcast_dispatch(
     if rate_blocked is not None:
         return rate_blocked["envelope"]
 
-    # 2026-07-14 (Round 6 hardening): draft binding for TRON. Same
+    # Draft binding for TRON. Same
     # state machine as ETH/SOL. txID from the signed_tx must match
     # the drafted server_txid_hex — if not, the client signed a
     # different transaction than we drafted (potentially malicious

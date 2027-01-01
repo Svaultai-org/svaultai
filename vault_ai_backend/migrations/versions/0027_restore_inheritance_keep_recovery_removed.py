@@ -88,7 +88,7 @@ depends_on: Union[str, list[str], None] = None
 
 
 def upgrade() -> None:
-    # ---- vaults columns ---------------------------------------------
+    # vaults columns
     op.execute(
         """
         ALTER TABLE vaults
@@ -98,7 +98,7 @@ def upgrade() -> None:
         """
     )
 
-    # ---- beneficiary_links table ------------------------------------
+    # beneficiary_links table
     # Shape matches the post-0024 schema: passer_label is NULL-able,
     # passer_label_ciphertext BYTEA is present, both foreign keys
     # back onto vaults(vault_id).

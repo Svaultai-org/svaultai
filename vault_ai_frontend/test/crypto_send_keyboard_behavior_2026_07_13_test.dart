@@ -1,26 +1,5 @@
-// 2026-07-13: Send-sheet mobile-keyboard behavior regression suite.
-//
-// Production Safari found the previous Send sheets compressed the
-// form body between the header and a Review button that floated in
-// the middle of the screen when the keyboard opened. Root cause:
-// double `viewInsets.bottom` accounting -- the shared scaffold
-// added `AnimatedPadding(bottom: viewInsets.bottom)` to the footer
-// while the sheet's own overall bounds still sat at the physical
-// viewport bottom, so the footer got shoved up into the body.
-//
-// The fix applies the keyboard inset ONCE, at the sheet's outer edge
-// in `CryptoWalletSheetChrome`, and lets the descendant subtree see
-// `viewInsets.bottom == 0`. As a result the whole sheet (header,
-// scroll body, footer) lifts as one unit and the Review button sits
-// naturally at the bottom of the sheet, immediately above the
-// keyboard. The scaffold body picks up extra bottom scroll padding
-// so `Scrollable.ensureVisible` has room to slide the focused
-// destination or amount field above the keyboard.
-//
-// This suite locks in those invariants at the three mobile
-// viewports the user asked for (320 / 390 / 430) across every asset
-// that shares the layout (ETH mainnet + Sepolia, USDT/USDC ERC20,
-// SOL, USDT_TRC20).
+// Apply the keyboard inset once at the sheet edge. Counting it again
+// in the footer pushes Review over the amount field on small screens.
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';

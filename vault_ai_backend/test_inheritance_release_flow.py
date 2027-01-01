@@ -31,9 +31,7 @@ from typing import Any, Optional
 import pytest
 
 
-# ---------------------------------------------------------------------
 # Constants used by the tests
-# ---------------------------------------------------------------------
 
 
 _OWNER_VAULT_ID = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
@@ -52,9 +50,7 @@ def _b64u(raw: bytes) -> str:
     return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
 
 
-# ---------------------------------------------------------------------
 # Fake DB — mirrors only the tables and SQL shapes the release flow uses
-# ---------------------------------------------------------------------
 
 
 class _FakeCursor:
@@ -299,9 +295,7 @@ def store() -> dict:
     }
 
 
-# ---------------------------------------------------------------------
 # Test app factory
-# ---------------------------------------------------------------------
 
 
 def _build_client(store: dict, *, principal_vault_id: str,
@@ -361,9 +355,7 @@ def _build_client(store: dict, *, principal_vault_id: str,
     return client, notifications, _restore
 
 
-# ---------------------------------------------------------------------
 # Access-request lifecycle
-# ---------------------------------------------------------------------
 
 
 def test_beneficiary_can_request_access(store: dict) -> None:
@@ -520,9 +512,7 @@ def test_owner_can_reject_and_beneficiary_can_request_again(
         ben2_restore()
 
 
-# ---------------------------------------------------------------------
 # Claim + cooldown boundary
-# ---------------------------------------------------------------------
 
 
 def test_early_claim_fails(store: dict) -> None:
@@ -560,9 +550,7 @@ def test_claim_succeeds_at_zero_cooldown_boundary(store: dict) -> None:
         os.environ.pop("VAULTAI_INHERITANCE_COOLDOWN_DAYS", None)
 
 
-# ---------------------------------------------------------------------
 # Retrieve gating
-# ---------------------------------------------------------------------
 
 
 def test_retrieve_before_approval_or_expiry_fails(store: dict) -> None:
@@ -652,9 +640,7 @@ def test_retrieve_by_another_beneficiary_fails(store: dict) -> None:
         restore()
 
 
-# ---------------------------------------------------------------------
 # Status endpoint role reporting
-# ---------------------------------------------------------------------
 
 
 def test_status_reports_role_and_server_now(store: dict) -> None:
@@ -671,9 +657,7 @@ def test_status_reports_role_and_server_now(store: dict) -> None:
         restore()
 
 
-# ---------------------------------------------------------------------
 # Device authorization
-# ---------------------------------------------------------------------
 
 
 def _drive_to_released(store: dict) -> None:
@@ -842,9 +826,7 @@ def test_device_authorize_revokes_previous_active_token(
         restore()
 
 
-# ---------------------------------------------------------------------
 # Response-body / redaction invariants
-# ---------------------------------------------------------------------
 
 
 def test_status_response_never_carries_credential_bytes(store: dict) -> None:

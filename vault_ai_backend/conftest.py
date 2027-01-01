@@ -223,9 +223,7 @@ def _reset_rate_limit_backend_between_tests():
         pass
 
 
-# ------------------------------------------------------------------
 # Crypto Vault entitlement — test default: PASS
-# ------------------------------------------------------------------
 # Every user-facing /crypto/wallet/* route now requires the shared
 # crypto entitlement dependency (see crypto_entitlement.py). The
 # existing wallet-route tests build fake principals whose vault_id

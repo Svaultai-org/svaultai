@@ -99,9 +99,7 @@ void main() {
     VaultCryptoRegistry.clear(reason: 'test.tearDown');
   });
 
-  // -------------------------------------------------------------
   // Test 1 (spec) — atomic context snapshot
-  // -------------------------------------------------------------
   group('Test 1 — atomic context snapshot', () {
     testWidgets(
       'encryptWithContext uses EXACTLY the passed context\'s key '
@@ -210,9 +208,7 @@ void main() {
     );
   });
 
-  // -------------------------------------------------------------
   // Test 2 (spec) — stale async completion cannot overwrite
-  // -------------------------------------------------------------
   group('Test 2 — stale async cannot clobber newer context', () {
     test(
       'earlier operationId cannot overwrite a later install',
@@ -301,9 +297,7 @@ void main() {
     );
   });
 
-  // -------------------------------------------------------------
   // Test 3 (spec) — production serializer includes KDF fields
-  // -------------------------------------------------------------
   group('Test 3 — production serializer includes KDF fields', () {
     test('buildChatRequestBody serializes kdf_salt_used + '
          'kdf_iterations_used + crypto_protocol_version = 2', () {
@@ -361,10 +355,8 @@ void main() {
     });
   }, skip: 'Legacy PIN chat serializer was retired.');
 
-  // -------------------------------------------------------------
   // Test 7 (spec) — 400 decrypt failure UI: no logout, no
   // "Incorrect PIN"
-  // -------------------------------------------------------------
   group('Test 7 — 400 decrypt failure classification', () {
     test('api_client._throwIfInvalidVaultUnlock throws '
          'CryptoContextMismatchException, NOT InvalidVaultUnlockException',
@@ -470,10 +462,8 @@ void main() {
     });
   });
 
-  // -------------------------------------------------------------
   // Test 8 (spec) partial — legitimate session terminations
   // still terminate. See backend test file for the code-list guard.
-  // -------------------------------------------------------------
   group('Test 8 — real session codes still sign out', () {
     test('handleApiException(SessionTerminatedException) is '
          'documented as clearing session', () {
@@ -491,9 +481,7 @@ void main() {
     });
   });
 
-  // -------------------------------------------------------------
   // Fingerprint helpers safety
-  // -------------------------------------------------------------
   group('Fingerprint helpers', () {
     test('PIN-derived key fingerprint is unavailable', () {
       expect(_mainDart(), isNot(contains('cryptoFingerprintForKey')));

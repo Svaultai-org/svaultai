@@ -61,9 +61,7 @@ from typing import Any, Optional
 logger = logging.getLogger(__name__)
 
 
-# -------------------------------------------------------------------
 # Closed-set pending-action kinds.
-# -------------------------------------------------------------------
 
 KIND_NONE:                str = "none"
 KIND_DELETE_SECURE_ITEM:  str = "delete_secure_item"
@@ -86,10 +84,8 @@ _KIND_PRIORITY: dict[str, int] = {
 }
 
 
-# -------------------------------------------------------------------
 # Backing-store identifiers (used by consumers to route to the right
 # consume function). Never exposed to the model.
-# -------------------------------------------------------------------
 
 SOURCE_SECURE_DELETE_INTENT:  str = "secure_delete_intent"
 SOURCE_CREDENTIAL_DRAFT:      str = "credential_draft"

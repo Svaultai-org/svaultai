@@ -52,11 +52,9 @@ def _allow_synthetic_tron_expiry_fixtures():
 import vault_config
 
 
-# ---------------------------------------------------------------
 # Env / test client scaffolding — matches the pattern used by
 # test_sol_tron_xmr_hardening_2026_07_14.py so this file drops
 # into the existing conftest fakes.
-# ---------------------------------------------------------------
 
 
 _ENV_KEYS = (
@@ -143,9 +141,7 @@ def _make_app_no_auth():
     return TestClient(app), app
 
 
-# =================================================================
 # 1. Shared helpers — direct boundary rule tests.
-# =================================================================
 
 
 class SharedHelperBoundaryRules(unittest.TestCase):
@@ -283,9 +279,7 @@ class SharedHelperBoundaryRules(unittest.TestCase):
             )
 
 
-# =================================================================
 # 2. SOL endpoint — direct helper + HTTP envelope + boundary.
-# =================================================================
 
 
 class SolExpiryEndpointMatrix(unittest.TestCase):
@@ -331,7 +325,7 @@ class SolExpiryEndpointMatrix(unittest.TestCase):
             f"draft/{draft_id}/expiry",
         ).json()
 
-    # --- boundary matrix -----------------------------------------
+    # boundary matrix
 
     def test_current_below_last_valid_reports_not_expired(self):
         did = self._seed(last_valid_block_height=1_000)
@@ -376,7 +370,7 @@ class SolExpiryEndpointMatrix(unittest.TestCase):
             body = self._hit(did)
         self.assertEqual(body["expired"], True)
 
-    # --- draft state machine paths -------------------------------
+    # draft state machine paths
 
     def test_unknown_draft_fails_closed_without_leak(self):
         # No RPC patch needed — unknown draft short-circuits before
@@ -481,7 +475,7 @@ class SolExpiryEndpointMatrix(unittest.TestCase):
             body["reason"], "malformed_last_valid_block_height",
         )
 
-    # --- RPC transport / shape failures -> `expired: null` -------
+    # RPC transport / shape failures -> `expired: null`
 
     def test_rpc_timeout_reports_expired_null(self):
         from solana_rpc import (
@@ -547,7 +541,7 @@ class SolExpiryEndpointMatrix(unittest.TestCase):
         self.assertIs(body["expired"], None)
         self.assertEqual(body["reason"], "rpc_not_configured")
 
-    # --- privacy -------------------------------------------------
+    # privacy
 
     def test_response_never_leaks_claim_or_owner_details(self):
         did = self._seed(last_valid_block_height=1_000)
@@ -573,7 +567,7 @@ class SolExpiryEndpointMatrix(unittest.TestCase):
         self.assertIn("expired", body)
         self.assertIn("reason", body)
 
-    # --- 422 on invalid draft_id ---------------------------------
+    # 422 on invalid draft_id
 
     def test_invalid_draft_id_returns_422(self):
         # Path length below 16 chars, or chars outside [A-Za-z0-9_-]
@@ -593,9 +587,7 @@ class SolExpiryEndpointMatrix(unittest.TestCase):
         self.assertEqual(r.status_code, 422)
 
 
-# =================================================================
 # 3. TRON endpoint — direct helper + HTTP envelope + boundary.
-# =================================================================
 
 
 class TronExpiryEndpointMatrix(unittest.TestCase):
@@ -643,7 +635,7 @@ class TronExpiryEndpointMatrix(unittest.TestCase):
             f"draft/{draft_id}/expiry",
         ).json()
 
-    # --- boundary matrix -----------------------------------------
+    # boundary matrix
 
     def test_before_expiration_reports_not_expired(self):
         did = self._seed(expiration_ms=99_999_999_999_999)
@@ -684,7 +676,7 @@ class TronExpiryEndpointMatrix(unittest.TestCase):
             body = self._hit(did)
         self.assertEqual(body["expired"], False)
 
-    # --- draft state machine paths -------------------------------
+    # draft state machine paths
 
     def test_unknown_draft_fails_closed_without_leak(self):
         body = self._hit("expiry-tron-nonexistent-abcd1234")
@@ -748,7 +740,7 @@ class TronExpiryEndpointMatrix(unittest.TestCase):
         self.assertEqual(body["expired"], True)
         self.assertEqual(body["reason"], "malformed_expiration_ms")
 
-    # --- privacy -------------------------------------------------
+    # privacy
 
     def test_response_never_leaks_claim_or_owner_details(self):
         did = self._seed(expiration_ms=99_999_999_999_999)
@@ -771,9 +763,7 @@ class TronExpiryEndpointMatrix(unittest.TestCase):
         self.assertIn("reason", body)
 
 
-# =================================================================
 # 4. SOL parity — endpoint and broadcast state machine agree.
-# =================================================================
 
 
 class SolExpiryEndpointBroadcastParity(unittest.TestCase):
@@ -865,9 +855,7 @@ class SolExpiryEndpointBroadcastParity(unittest.TestCase):
         self.assertEqual(broadcast["status"], "draft_expired")
 
 
-# =================================================================
 # 5. TRON parity — endpoint and broadcast state machine agree.
-# =================================================================
 
 
 class TronExpiryEndpointBroadcastParity(unittest.TestCase):
@@ -965,9 +953,7 @@ class TronExpiryEndpointBroadcastParity(unittest.TestCase):
         self.assertEqual(broadcast["status"], "draft_expired")
 
 
-# =================================================================
 # 6. Auth / ownership / privacy on the HTTP layer.
-# =================================================================
 
 
 class ExpiryEndpointAuthAndOwnership(unittest.TestCase):
@@ -1070,9 +1056,7 @@ class ExpiryEndpointAuthAndOwnership(unittest.TestCase):
             )
 
 
-# =================================================================
 # 7. Non-SOL/TRON network routing on the endpoint.
-# =================================================================
 
 
 class ExpiryEndpointNonSolTronNetworks(unittest.TestCase):

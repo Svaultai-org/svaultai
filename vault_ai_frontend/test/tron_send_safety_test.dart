@@ -101,7 +101,7 @@ class _SendSpyClient extends VaultAIClient {
     return {'transactionStatus': s};
   }
 
-  // 2026-07-14 (Round 8 hardening): default not-expired.
+  // Default not-expired.
   @override
   Future<Map<String, dynamic>>
       getCryptoWalletDraftExpiryNetwork({
@@ -181,7 +181,7 @@ Map<String, dynamic> _draftReady({String amount = '5.5'}) {
     'trxBalanceSun':       200000000,
     'trxBalance':          '200',
     'resourceStatus':      'ready',
-    // 2026-07-14 (Round 8): draftId + expirationMs for fail-closed
+    // draftId + expirationMs for fail-closed
     // pre-sign integer gate and expiry verification.
     'draftId':             'trn-drft-existing',
     'expirationMs':        99999999999999,
@@ -492,7 +492,7 @@ void main() {
           findsOneWidget,
         );
         expect(find.text('USDT TRC20'), findsOneWidget);
-        // 2026-07-14 (Round 8): the network label was upgraded from
+        // The network label was upgraded from
         // 'TRON' to 'TRON Mainnet' (kTronReviewNetworkValue).
         expect(find.text('TRON Mainnet'), findsAtLeastNWidgets(1));
         expect(find.text('5.5 USDT'), findsOneWidget);
@@ -620,7 +620,7 @@ void main() {
                   _secretJson(wallet.privateKeyHex),
               isVaultKeyAvailable: () => true,
               features: _features(),
-              // 2026-07-14 (Round 8): TRON Send now REQUIRES wired
+              // TRON Send now REQUIRES wired
               // balance hooks to reach broadcast.
               fetchAvailableTokenBaseUnits: () async =>
                   BigInt.from(999999999999),
@@ -696,7 +696,7 @@ void main() {
                   _secretJson(wallet.privateKeyHex),
               isVaultKeyAvailable: () => true,
               features: _features(),
-              // 2026-07-14 (Round 8): TRON Send now REQUIRES wired
+              // TRON Send now REQUIRES wired
               // balance hooks to reach broadcast.
               fetchAvailableTokenBaseUnits: () async =>
                   BigInt.from(999999999999),
@@ -743,7 +743,7 @@ void main() {
                   _secretJson(wallet.privateKeyHex),
               isVaultKeyAvailable: () => true,
               features: _features(),
-              // 2026-07-14 (Round 8): TRON Send now REQUIRES wired
+              // TRON Send now REQUIRES wired
               // balance hooks to reach broadcast.
               fetchAvailableTokenBaseUnits: () async =>
                   BigInt.from(999999999999),

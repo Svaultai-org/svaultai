@@ -1,32 +1,4 @@
-// 2026-07-14 (Round 9) API-client parser regression for
-// `getCryptoWalletDraftExpiryNetwork`.
-//
-// The SOL / TRON send panels' pre-sign and pre-broadcast fail-
-// closed checks depend on this parser NEVER converting an
-// unexpected / malformed / non-200 backend envelope into an
-// `expired: false` allow. This test file drives the parser
-// against the exact envelope shapes the Round-9 backend endpoint
-// emits (see `_get_solana_draft_expiry` / `_get_tron_draft_expiry`
-// in routes/crypto_wallet_routes.py) plus every documented failure
-// mode.
-//
-// Failure surface exercised:
-//   * HTTP 200 with `expired: false`             → returns map
-//   * HTTP 200 with `expired: true`              → returns map
-//   * HTTP 200 with `expired: null`              → returns map
-//   * HTTP 401                                   → throws
-//   * HTTP 403                                   → throws
-//   * HTTP 404                                   → throws
-//   * HTTP 422                                   → throws
-//   * HTTP 500                                   → throws
-//   * HTTP 200 with body that isn't a JSON map   → throws
-//   * HTTP 200 with body that isn't valid JSON   → throws
-//   * HTTP 200 with empty body                   → throws
-//
-// The panels then convert "map returned but expired != false"
-// into a fail-closed block — see the panel-level Round-9
-// `strict-bool-only` unit tests below for that half of the
-// contract.
+// Check expiry times from the API before showing a draft.
 
 import 'dart:convert';
 import 'dart:io';

@@ -46,7 +46,7 @@ import 'package:vault_ai_frontend/main.dart';
 import 'package:vault_ai_frontend/services/native_secure_store.dart';
 
 
-// --------------------------- harness --------------------------------
+// harness
 
 typedef _Viewport = ({double w, double h, String name});
 
@@ -106,7 +106,7 @@ Widget _wrap(AppState app, {Locale uiLocale = const Locale('en')}) {
 }
 
 
-// --------------------------- tests ----------------------------------
+// tests
 
 void main() {
   // Suppress the debug prints that main.dart emits during hydrate;
@@ -121,9 +121,7 @@ void main() {
     NativeSecureStore.useSharedPreferencesForTesting = false;
   });
 
-  // ==================================================================
   // 1. Overflow-free layout at 3 viewport sizes × collapsed / expanded
-  // ==================================================================
 
   group('viewport overflow', () {
     for (final v in _kViewports) {
@@ -197,9 +195,7 @@ void main() {
   });
 
 
-  // ==================================================================
   // 2. All 7 locales render with no overflow (long-string safety)
-  // ==================================================================
 
   group('locale render — no overflow', () {
     const supportedUiLocales = <Locale>[
@@ -227,9 +223,7 @@ void main() {
   });
 
 
-  // ==================================================================
   // 3. Auto-expand when selected language is hidden (#1 blocker)
-  // ==================================================================
 
   group('auto-expand on hidden selection', () {
     testWidgets('mounting with Hindi selected auto-expands All languages',
@@ -285,9 +279,7 @@ void main() {
   });
 
 
-  // ==================================================================
   // 4. Search flat-filter
-  // ==================================================================
 
   group('search filter', () {
     testWidgets('typing "hindi" surfaces the Hindi row and hides Popular',
@@ -322,9 +314,7 @@ void main() {
   });
 
 
-  // ==================================================================
   // 5. Accessibility — Semantics + tap targets
-  // ==================================================================
 
   group('accessibility', () {
     testWidgets('every language row has Semantics(button, selected, label)',
@@ -391,9 +381,7 @@ void main() {
   });
 
 
-  // ==================================================================
   // 6. Selecting a language updates AppState + highlight
-  // ==================================================================
 
   testWidgets('tapping a Popular row calls setAppLocale', (tester) async {
     _setViewport(tester, _kViewports[0]);
