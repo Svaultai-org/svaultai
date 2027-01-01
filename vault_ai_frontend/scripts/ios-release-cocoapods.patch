@@ -1,0 +1,9 @@
+diff --git a/vault_ai_frontend/pubspec.yaml b/vault_ai_frontend/pubspec.yaml
+index 1e539e8..9fa12db 100644
+--- a/vault_ai_frontend/pubspec.yaml
++++ b/vault_ai_frontend/pubspec.yaml
+@@ -112,2 +112,4 @@ dev_dependencies:
+ flutter:
++  config:
++    enable-swift-package-manager: false
+   uses-material-design: true
