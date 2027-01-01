@@ -248,6 +248,9 @@ class UploadQueueController extends ChangeNotifier {
   
   
   final int maxConcurrency;
+  // Jobs above this threshold run alone, including during retries.
+  final int? parallelByteLimit;
+  bool _exclusiveRunning = false;
 
   
   final int maxAttempts;
@@ -276,6 +279,7 @@ class UploadQueueController extends ChangeNotifier {
   UploadQueueController({
     required this.action,
     this.maxConcurrency = 3,
+    this.parallelByteLimit,
     this.maxAttempts = 3,
     this.maxBackoff = const Duration(seconds: 30),
     this.onDuplicate,
@@ -451,6 +455,10 @@ class UploadQueueController extends ChangeNotifier {
     while (_inFlight < maxConcurrency) {
       final next = _nextPending();
       if (next == null) return;
+      final limit = parallelByteLimit;
+      final exclusive = limit != null && (next.size <= 0 || next.size > limit);
+      if (_exclusiveRunning || (exclusive && _inFlight != 0)) return;
+      _exclusiveRunning = exclusive;
       _inFlight += 1;
       
       _runJob(next);
@@ -664,6 +672,7 @@ class UploadQueueController extends ChangeNotifier {
         }
       }
     } finally {
+      _exclusiveRunning = false;
       _inFlight -= 1;
       if (!_disposed) _pump();
     }

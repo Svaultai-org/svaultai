@@ -685,3 +685,54 @@ Map<String, dynamic> buildZkGeneralChatBody({
     ],
   };
 }
+
+/// Inventory requests are always answered locally, without reading file bodies.
+bool isPrivateFileListRequest(String prompt) => RegExp(
+  r'^(?:please\s+)?(?:(?:list|show|display)(?:\s+me)?(?:\s+all)?(?:\s+of)?(?:\s+my)?(?:\s+(?:saved|uploaded|vault))?\s+files(?:\s+in\s+my\s+vault)?|what\s+files\s+(?:do\s+i\s+have|are\s+in\s+my\s+vault))[?.!]*$',
+  caseSensitive: false,
+).hasMatch(prompt.trim());
+
+/// Locally rank verified file text. Titles and user labels are deliberately
+/// excluded: they cannot establish what the document itself says.
+List<ZkLocalChatRecord> privateTextMatches(
+  String query, Iterable<ZkLocalChatRecord> files,
+) {
+  final q = query.trim().toLowerCase();
+  if (q.isEmpty || q.length > 120) return const [];
+  const concepts = [
+    {'invoice','invoices','bill','bills','billing'},
+    {'receipt','receipts','purchase','purchases'},
+    {'flight','flights','airfare','airline'},
+    {'rental','rent','lease','tenancy'},
+    {'agreement','contract','contracts'},
+    {'expiry','expires','expiration','expire'},
+    {'insurance','insured','insurer'},
+    {'color','colour'}, {'favorite','favourite'},
+    {'salary','payroll','payslip','wages'},
+    {'car','auto','vehicle','automobile'},
+    {'doctor','physician','medical'},
+  ];
+  final words = RegExp(r'[\p{L}\p{N}]+', unicode: true);
+  final terms = words.allMatches(q).map((m) => m[0]!).toSet()
+    ..removeAll({'a','an','the','my','of','for','in','about','and','is','to'});
+  final ranked = <(int,ZkLocalChatRecord)>[];
+  for (final f in files) {
+    if (f.kind != ZkLocalChatKind.file || f.requiresLegacyProof ||
+        f.readableText == null) {
+      continue;
+    }
+    final text = f.readableText!.toLowerCase();
+    if (text.contains(q)) {
+      ranked.add((0,f));
+    } else if (terms.isNotEmpty) {
+      final tokens = words.allMatches(text).map((m) => m[0]!).toSet();
+      if (terms.every((t) => tokens.contains(t) ||
+          concepts.any((g) => g.contains(t) && g.any(tokens.contains)))) {
+        ranked.add((tokens.containsAll(terms) ? 1 : 2,f));
+      }
+    }
+  }
+  ranked.sort((a,b) => a.$1 != b.$1 ? a.$1.compareTo(b.$1) :
+      a.$2.title.compareTo(b.$2.title));
+  return ranked.map((pair) => pair.$2).toList();
+}

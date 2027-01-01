@@ -3738,6 +3738,7 @@ class AppState extends ChangeNotifier {
           authToken: token,
         );
       }
+      if (_disposed || sessionToken != token || vaultName != currentVaultName) return;
       applyBackendStats(stats);
     } catch (_) {}
 
@@ -3776,6 +3777,7 @@ class AppState extends ChangeNotifier {
         },
       );
 
+      if (_disposed || sessionToken != token) return;
       _logDevBillingMeShape(ent, seq: seq);
 
       final parsedOk = ent.isNotEmpty &&
@@ -3795,6 +3797,7 @@ class AppState extends ChangeNotifier {
         return;
       }
       _billingRefreshLatestApplied = seq;
+      storageUsedBytes = (ent['used_bytes'] as num?)?.toInt() ?? storageUsedBytes;
 
       billingEffectiveLimitBytes =
           (ent['effective_limit_bytes'] as num?)?.toInt() ??
@@ -3936,6 +3939,8 @@ class AppState extends ChangeNotifier {
   Future<void> retryBilling() => refreshBilling();
 
   void applyBillingPayload(Map<String, dynamic> ent) {
+    _billingRefreshLatestApplied = ++_billingRefreshSeq;
+    storageUsedBytes = (ent['used_bytes'] as num?)?.toInt() ?? storageUsedBytes;
     billingEffectiveLimitBytes =
         (ent['effective_limit_bytes'] as num?)?.toInt() ??
             billingEffectiveLimitBytes;
@@ -10378,11 +10383,30 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
     }
   }
 
+  Future<bool> _confirmSavedItemAccess(AppState app) async {
+    final token = app.sessionToken;
+    final epoch = app._sessionEpoch;
+    bool current() => mounted && app.unlocked && token != null &&
+        app.sessionToken == token && app._sessionEpoch == epoch &&
+        !app.sessionVerificationBlocked && app._sessionForeground;
+    if (!current()) return false;
+    final pin = await _promptForActionPin(context, 'Verify saved item access');
+    if (pin == null || !current()) return false;
+    try {
+      if (await verifyCurrentVaultPinForWallet(app, pin) && current()) return true;
+    } catch (_) {
+      // Fail closed on proof or connection failure.
+    }
+    if (current()) _showSnack('Could not verify access. Check your PIN and try again.');
+    return false;
+  }
+
   Future<void> _openSecureItemView(String service, String itemType,
       {String? itemId}) async {
     final app = context.read<AppState>();
     final token = app.sessionToken;
     final vaultName = app.vaultName;
+    if (!await _confirmSavedItemAccess(app)) return;
     final safeTitle = service.trim();
     if (token == null || vaultName == null || safeTitle.isEmpty) {
       _showSnack('Session expired.');
@@ -10617,6 +10641,8 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
         (!keylessZkWrite ||
             identical(zk_mvk_store.ZkActiveMvk.current(), dialogMvk));
 
+    if (!createMode && !await _confirmSavedItemAccess(app)) return;
+    if (!dialogIsCurrent()) return;
     Map<String, String> resolved = initialFields ?? const {};
     bool legacyKeylessEdit = false;
     // A create dialog has no existing item to fetch. Calling the read endpoint
@@ -16163,7 +16189,8 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
       action: _runUploadAction,
       // A V2 upload retains its source bytes for retry. Limit concurrent
       // large uploads so several 512 MiB sources cannot exhaust mobile RAM.
-      maxConcurrency: kEnableNewFileV2Upload ? 1 : 3,
+      maxConcurrency: 3,
+      parallelByteLimit: kEnableNewFileV2Upload ? 2 * 1024 * 1024 : null,
       maxAttempts: 3,
       onDuplicate: _resolveUploadDuplicate,
       onNameConflict: _resolveNameConflict,
@@ -16221,11 +16248,12 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
         );
         app._reportSuccessfulLoginFirstFrame();
       }
-      await app.refreshVaultStats();
-      if (!mounted) return;
-      await _loadVaultFiles();
-      if (!mounted) return;
-      await _loadVaultLogins();
+      // Do not wait for every file manifest before counting saved logins.
+      await Future.wait<void>([
+        app.refreshVaultStats(),
+        _loadVaultLogins(),
+        _loadVaultFiles(),
+      ]);
       authTimingDiagnosticPrint(
         'initial_vault_data_loaded',
         initialChatTiming.elapsed,
@@ -22738,6 +22766,7 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
           // both ids and credential fields. Fetch the one exact selected
           // service after matching so the detail card contains its real
           // client-decrypted fields instead of an empty shell.
+          if (!await _confirmSavedItemAccess(app)) return true;
           final detail = await client.getVaultSecureItem(
             vaultName: vaultName,
             service: service,
@@ -23213,6 +23242,24 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
     required String text,
     required bool Function() accessIsCurrent,
   }) async {
+    if (zk_private_chat.isPrivateFileListRequest(text)) {
+      final records = await _pinFreePrivateChatFileRecords(
+        client: client, token: token, accessIsCurrent: accessIsCurrent,
+      );
+      if (!accessIsCurrent()) return true;
+      if (records.length > 1) {
+        _zkPrivateChatFlow?.rememberLocalMatches(records.take(5).toList());
+      } else if (records.isNotEmpty) {
+        _zkPrivateChatFlow?.rememberLocalSelection(records.single);
+      } else {
+        _zkPrivateChatFlow?.clear();
+      }
+      final names = records.map((r) => '• ${r.title.replaceAll(RegExp(r"[\r\n]"), " ")}').join('\n');
+      _appendLocalVaultReply(text, records.isEmpty
+          ? 'There are no saved files in this vault.'
+          : 'Saved files (${records.length}):\n$names');
+      return true;
+    }
     // Content questions must reach the client-decrypted index. A filename
     // match is not evidence that a phrase occurs inside a document.
     if (zk_private_chat.ZkLocalChatRouter.searchesSavedDocumentText(text)) {
@@ -24053,6 +24100,7 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
           input.clear();
         });
         _scrollToBottom();
+        unawaited(app.refreshVaultStats());
         unawaited(_loadVaultFiles());
       } else {
         _appendAssistantMessage(
@@ -25207,6 +25255,88 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
     );
   }
 
+  bool _searchingContents = false;
+
+  Future<void> _searchPrivateContents() async {
+    final app = context.read<AppState>();
+    final token = app.sessionToken;
+    final mvk = zk_mvk_store.ZkActiveMvk.current();
+    final vaultId = app.vaultId;
+    if (token == null || mvk == null || vaultId == null || sending ||
+        _searchingContents || _pendingLocalDelete != null) {
+      return;
+    }
+    final epoch = app._sessionEpoch;
+    final foreground = app._sessionProbeEpoch;
+    final generation = st.SessionTermination.instance.generation;
+    bool current() => mounted && app.unlocked && app.sessionToken == token &&
+        app.vaultId == vaultId && app._sessionEpoch == epoch &&
+        app._sessionProbeEpoch == foreground && app._sessionForeground &&
+        !app.sessionVerificationBlocked && !st.SessionTermination.instance.isTerminated &&
+        st.SessionTermination.instance.generation == generation &&
+        identical(zk_mvk_store.ZkActiveMvk.current(), mvk) &&
+        zk_mvk_store.ZkActiveMvk.currentVaultId() == vaultId &&
+        selectedSection == _DashboardSection.files;
+    if (!current()) return;
+    String phrase = '';
+    final query = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Search inside files'),
+        content: TextField(
+          autofocus: true, maxLength: 120, autocorrect: false,
+          enableSuggestions: false,
+          decoration: const InputDecoration(
+            hintText: 'Words or topics, like car insurance',
+            helperText: 'Search available text on this device. Scans without text and untranscribed media are skipped.',
+            helperMaxLines: 5,
+          ),
+          onChanged: (v) => phrase = v.trim(),
+          onSubmitted: (v) => Navigator.pop(ctx, v.trim()),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, phrase), child: const Text('Search')),
+        ],
+      ),
+    );
+    if (query == null || query.isEmpty || !current()) return;
+    setState(() => _searchingContents = true);
+    try {
+      final client = VaultAIClient(baseUrl: backendBaseUrl);
+      final index = await zk_chat_index.ZkPrivateChatIndexLoader(
+        mvk: mvk, includeSavedItems: false, accessIsCurrent: current,
+        allowPartialFileListing: true, paginateFiles: true,
+        get: (path) => client.zkPrivateChatCiphertextGet(
+          authToken: token, path: path,
+          accessGuard: () {
+            if (!current()) throw StateError('Vault access changed');
+          },
+        ),
+      ).load();
+      if (!current()) return;
+      final hits = zk_private_chat.privateTextMatches(query, index.files);
+      final scanned = index.files.where((f) => f.readableText?.trim().isNotEmpty == true).length;
+      final partial = index.incomplete || scanned < vaultFiles.length;
+      final summary = '${hits.length} matches in $scanned searchable files.'
+          '${partial ? " Some files could not be searched." : ""}';
+      setState(() {
+        selectedSection = _DashboardSection.chat;
+        msgs.add(_Msg('assistant', hits.length > 20 ? '$summary Showing the first 20.' : summary));
+        for (final f in hits.take(20)) {
+          msgs.add(_Msg('assistant', f.title, kind: ChatMessage.kVaultFile,
+            fileId: f.id, fileName: f.title, mimeType: f.mimeType,
+            payload: const {'zk_private_chat_v2': true}));
+        }
+      });
+      _scrollToBottom();
+    } catch (_) {
+      if (current()) _showSnack('Private search could not finish. Please try again.');
+    } finally {
+      if (mounted) setState(() => _searchingContents = false);
+    }
+  }
+
   Widget _buildFilesSection(bool isMobile) {
     final showQaFixtures = kEnableQaFileHook &&
         context.read<AppState>().unlocked;
@@ -25366,7 +25496,16 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
                   ),
                 ),
                 const SizedBox(height: 16),
-                const ZkSemanticSearchUnavailableBanner(),
+                if (kEnableZkPrivateChat && kZkChatFileCardsEnabled &&
+                    zk_mvk_store.ZkActiveMvk.current() != null)
+                  OutlinedButton.icon(
+                    icon: const Icon(Icons.manage_search),
+                    label: Text(_searchingContents ? 'Searching…' : 'Search inside files'),
+                    onPressed: sending || _searchingContents || _pendingLocalDelete != null
+                        ? null : _searchPrivateContents,
+                  )
+                else
+                  const ZkSemanticSearchUnavailableBanner(),
                 if (_folderTreeData != null)
                   FolderBrowser(
                     treeData: _folderTreeData!,
@@ -25619,7 +25758,8 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
     final cards = [
       _OverviewCardData(
         title: 'Logins',
-        value: app.loginCount.toString(),
+        value: secureItemsError != null ? '—' : !hasLoadedSecureItems || loadingLogins
+            ? '…' : vaultLogins.where((item) => isLoginLikeType(item.itemType)).length.toString(),
         icon: Icons.lock_outline,
         iconColor: VaultColors.accent,
         bgColor: VaultColors.accent.withValues(alpha: 0.12),
@@ -25844,6 +25984,10 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
           key: ValueKey('sidebar_section_${section.name}'),
           onTap: () {
             setState(() => selectedSection = section);
+            if (section == _DashboardSection.settings ||
+                section == _DashboardSection.dashboard) {
+              unawaited(context.read<AppState>().refreshVaultStats());
+            }
             Navigator.of(context).maybePop();
           },
           borderRadius: BorderRadius.circular(radius),
