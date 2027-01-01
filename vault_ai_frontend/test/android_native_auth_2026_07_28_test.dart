@@ -85,7 +85,7 @@ void main() {
   });
 
   test('native wrapper exposes OPAQUE through Rust C FFI without logging', () {
-    expect(cargoSource, contains('opaque-ke = { version = "4.0"'));
+    expect(cargoSource, contains('opaque-ke = { version = "=5.0.0-pre.1"'));
     expect(rustSource, contains('type OprfCs = Ristretto255'));
     expect(rustSource, contains('TripleDh<Ristretto255, Sha512>'));
     expect(rustSource, contains("type Ksf = argon2::Argon2<'static>"));
