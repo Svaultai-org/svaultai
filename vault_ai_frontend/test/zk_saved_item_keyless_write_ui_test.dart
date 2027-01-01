@@ -1,3 +1,5 @@
+import 'package:vault_ai_frontend/services/session_termination.dart' as st;
+import 'package:vault_ai_frontend/services/zk_active_sk_vault.dart';
 import 'dart:convert';
 
 import 'package:cryptography/cryptography.dart';
@@ -15,7 +17,18 @@ import 'package:vault_ai_frontend/logins_page.dart';
 import 'package:vault_ai_frontend/main.dart';
 import 'package:vault_ai_frontend/services/zk_active_mvk.dart';
 
+Future<void> confirmAccess(WidgetTester tester) async {
+  expect(find.text('Verify saved item access'), findsOneWidget);
+  await tester.enterText(
+      find.byKey(const Key('zk_action_pin_field')), '726184');
+  await tester.tap(find.widgetWithText(FilledButton, 'Continue'));
+  await tester.pumpAndSettle();
+}
+
 class _App extends AppState {
+  @override
+  Future<bool> verifySavedItemAccess(String pin) async => pin == '726184';
+
   int statsRefreshCalls = 0;
 
   @override
@@ -57,14 +70,16 @@ void main() {
     final oldPlatform = debugDefaultTargetPlatformOverride;
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
     try {
-      await tester.runAsync(() => deriveAndInstallCryptoContext(
-            vaultId: app.vaultId!,
-            vaultName: app.vaultName!,
-            pin: '123456',
-            pinSaltBase64: base64Encode(List<int>.filled(16, 7)),
-            iterations: 1,
-            source: 'synthetic-private-write-ui',
-          ));
+      if (!kPrivateOnlyUnlockEnabled) {
+        await tester.runAsync(() => deriveAndInstallCryptoContext(
+              vaultId: app.vaultId!,
+              vaultName: app.vaultName!,
+              pin: '123456',
+              pinSaltBase64: base64Encode(List<int>.filled(16, 7)),
+              iterations: 1,
+              source: 'synthetic-private-write-ui',
+            ));
+      }
     } finally {
       debugDefaultTargetPlatformOverride = oldPlatform;
     }
@@ -74,7 +89,13 @@ void main() {
       vaultId: app.vaultId!,
       vaultHandle: app.vaultHandle!,
     );
+    if (kPrivateOnlyUnlockEnabled) {
+      ZkActiveSkVault.set(
+          skVault: SecretKey(List<int>.filled(32, 61)), vaultId: app.vaultId!);
+    }
+    st.SessionTermination.instance.bindSession(app.sessionToken!);
     app.unlocked = true;
+    expect(app.unlocked, isTrue);
     setApiClientDeviceId('synthetic-write-device');
     final rows = <Map<String, dynamic>>[];
     final requests = <http.Request>[];
@@ -82,6 +103,10 @@ void main() {
     final mock = MockClient((request) async {
       requests.add(request);
       final path = request.url.path;
+      if (path == '/vault/files/metadata')
+        return http.Response('{"records":[],"has_more":false}', 200);
+      if (path == '/vault/file-v2')
+        return http.Response('{"files":[],"has_more":false}', 200);
       if (request.method == 'GET' && path == '/vault/items/metadata') {
         return http.Response(
             jsonEncode(<String, dynamic>{
@@ -170,6 +195,7 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(edit);
         await tester.pumpAndSettle();
+        await confirmAccess(tester);
         await tester.enterText(find.byKey(const Key('secure_item_edit_title')),
             'Synthetic renamed account');
         await tester.enterText(

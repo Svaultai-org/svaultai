@@ -197,7 +197,7 @@ void main() {
       }),
     );
     final listed = await client.listVaultFiles(
-      vaultName: 'Do not send', pin: '123456',
+      vaultName: 'Do not send', pin: '',
       authToken: 'synthetic-session',
     );
     final file = (listed['files'] as List).single as Map;

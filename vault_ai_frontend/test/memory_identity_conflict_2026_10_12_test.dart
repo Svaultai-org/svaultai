@@ -170,6 +170,16 @@ void main() {
       expect(saved.single['payload_ciphertext'], firstCiphertext);
     },
         () => MockClient((request) async {
+              if (request.url.path == '/vault/memory/legacy-copy/list') {
+                expect(request.method, 'GET');
+                return http.Response(
+                    '{"copies":[],"unavailable_count":0,"has_more":false,"next_after_memory_id":0}',
+                    200);
+              }
+              if (request.method == 'GET' &&
+                  request.url.path == '/vault/memory/legacy-copy/generation') {
+                return http.Response('{"generation":"0"}', 200);
+              }
               methods.add(request.method);
               if (request.method == 'GET')
                 return http.Response(jsonEncode(saved), 200);
@@ -294,6 +304,16 @@ void main() {
       );
     },
         () => MockClient((request) async {
+              if (request.url.path == '/vault/memory/legacy-copy/list') {
+                expect(request.method, 'GET');
+                return http.Response(
+                    '{"copies":[],"unavailable_count":0,"has_more":false,"next_after_memory_id":0}',
+                    200);
+              }
+              if (request.method == 'GET' &&
+                  request.url.path == '/vault/memory/legacy-copy/generation') {
+                return http.Response('{"generation":"0"}', 200);
+              }
               methods.add(request.method);
               return http.Response(jsonEncode([existing]), 200);
             }));
@@ -316,6 +336,16 @@ void main() {
       );
     },
         () => MockClient((request) async {
+              if (request.url.path == '/vault/memory/legacy-copy/list') {
+                expect(request.method, 'GET');
+                return http.Response(
+                    '{"copies":[],"unavailable_count":0,"has_more":false,"next_after_memory_id":0}',
+                    200);
+              }
+              if (request.method == 'GET' &&
+                  request.url.path == '/vault/memory/legacy-copy/generation') {
+                return http.Response('{"generation":"0"}', 200);
+              }
               if (request.method == 'GET')
                 return http.Response(jsonEncode([existing]), 200);
               writes.add(jsonDecode(request.body) as Map<String, dynamic>);
@@ -351,6 +381,16 @@ void main() {
           throwsA(isA<MemoryTitleConflictException>()));
     },
         () => MockClient((request) async {
+              if (request.url.path == '/vault/memory/legacy-copy/list') {
+                expect(request.method, 'GET');
+                return http.Response(
+                    '{"copies":[],"unavailable_count":0,"has_more":false,"next_after_memory_id":0}',
+                    200);
+              }
+              if (request.method == 'GET' &&
+                  request.url.path == '/vault/memory/legacy-copy/generation') {
+                return http.Response('{"generation":"0"}', 200);
+              }
               methods.add(request.method);
               return http.Response(jsonEncode([other]), 200);
             }));
@@ -369,6 +409,16 @@ void main() {
           throwsA(isA<MemoryTitleConflictException>()));
     },
         () => MockClient((request) async {
+              if (request.url.path == '/vault/memory/legacy-copy/list') {
+                expect(request.method, 'GET');
+                return http.Response(
+                    '{"copies":[],"unavailable_count":0,"has_more":false,"next_after_memory_id":0}',
+                    200);
+              }
+              if (request.method == 'GET' &&
+                  request.url.path == '/vault/memory/legacy-copy/generation') {
+                return http.Response('{"generation":"0"}', 200);
+              }
               methods.add(request.method);
               return request.method == 'GET'
                   ? http.Response('[]', 200)
@@ -393,6 +443,16 @@ void main() {
           throwsA(isA<MemoryTitleConflictException>()));
     },
         () => MockClient((request) async {
+              if (request.url.path == '/vault/memory/legacy-copy/list') {
+                expect(request.method, 'GET');
+                return http.Response(
+                    '{"copies":[],"unavailable_count":0,"has_more":false,"next_after_memory_id":0}',
+                    200);
+              }
+              if (request.method == 'GET' &&
+                  request.url.path == '/vault/memory/legacy-copy/generation') {
+                return http.Response('{"generation":"0"}', 200);
+              }
               methods.add(request.method);
               return http.Response(jsonEncode([existing]), 200);
             }));
@@ -421,8 +481,14 @@ void main() {
       expect(inventory['counts'], {'note': 2});
       expect(inventory['unavailable_count'], 1);
     },
-        () =>
-            MockClient((_) async => http.Response(jsonEncode(envelopes), 200)));
+        () => MockClient((request) async => request.url.path ==
+                '/vault/memory/legacy-copy/generation'
+            ? http.Response('{"generation":"0"}', 200)
+            : request.url.path == '/vault/memory/legacy-copy/list'
+                ? http.Response(
+                    '{"copies":[],"unavailable_count":0,"has_more":false,"next_after_memory_id":0}',
+                    200)
+                : http.Response(jsonEncode(envelopes), 200)));
   });
 
   testWidgets('duplicate editor warning retains the unsaved values',

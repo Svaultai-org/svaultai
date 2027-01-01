@@ -1,3 +1,5 @@
+import 'package:vault_ai_frontend/services/zk_auth_service.dart'
+    show kSignedBeneficiaryClientEnabled;
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -5,9 +7,8 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:vault_ai_frontend/api_client.dart';
 
-
 void main() {
-  test('four safe beneficiary calls send only an OPAQUE proof', () async {
+  test('supported beneficiary calls send only an OPAQUE proof', () async {
     final sent = <http.Request>[];
     final client = VaultAIClient(
       baseUrl: 'https://example.invalid',
@@ -26,12 +27,19 @@ void main() {
       authToken: 'synthetic-bearer',
       zkProofToken: 'proof-two',
     );
-    await client.requestTransfer(
+    final private =
+        kEnableZkPrivateOnlyUnlock || kSignedBeneficiaryClientEnabled;
+    final request = client.requestTransfer(
       linkId: 7,
       vaultName: 'synthetic-vault',
       authToken: 'synthetic-bearer',
       zkProofToken: 'proof-three',
     );
+    if (private) {
+      await expectLater(request, throwsStateError);
+    } else {
+      await request;
+    }
     await client.cancelTransfer(
       linkId: 7,
       vaultName: 'synthetic-vault',
@@ -39,12 +47,21 @@ void main() {
       zkProofToken: 'proof-four',
     );
     expect(sent.map((request) => request.url.path).toList(), [
-      '/beneficiary/list-mine',
-      '/beneficiary/list-inheritances',
-      '/beneficiary/request-transfer',
-      '/beneficiary/cancel-transfer',
+      private ? '/beneficiary/proof/list-mine' : '/beneficiary/list-mine',
+      private
+          ? '/beneficiary/proof/list-inheritances'
+          : '/beneficiary/list-inheritances',
+      if (!private) '/beneficiary/request-transfer',
+      private
+          ? '/beneficiary/proof/cancel-transfer'
+          : '/beneficiary/cancel-transfer',
     ]);
-    const proofs = ['proof-one', 'proof-two', 'proof-three', 'proof-four'];
+    final proofs = [
+      'proof-one',
+      'proof-two',
+      if (!private) 'proof-three',
+      'proof-four'
+    ];
     for (var index = 0; index < sent.length; index++) {
       final body = jsonDecode(sent[index].body) as Map<String, dynamic>;
       expect(body.containsKey('pin'), isFalse);
@@ -54,7 +71,8 @@ void main() {
     }
   });
 
-  test('legacy beneficiary call keeps PIN shape', () async {
+  test('signed beneficiary rejects PIN while legacy retains its contract',
+      () async {
     http.Request? sent;
     final client = VaultAIClient(
       baseUrl: 'https://example.invalid',
@@ -63,11 +81,17 @@ void main() {
         return http.Response('{}', 200);
       }),
     );
-    await client.listBeneficiaries(
+    final call = client.listBeneficiaries(
       vaultName: 'synthetic-vault',
       authToken: 'synthetic-bearer',
       pin: 'synthetic-legacy-pin',
     );
+    if (kSignedBeneficiaryClientEnabled || kEnableZkPrivateOnlyUnlock) {
+      await expectLater(call, throwsStateError);
+      expect(sent, isNull);
+      return;
+    }
+    await call;
     expect(jsonDecode(sent!.body), {'pin': 'synthetic-legacy-pin'});
   });
 }

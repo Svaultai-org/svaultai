@@ -5274,6 +5274,9 @@ class VaultAIClient {
     required String pin,
     required String authToken,
   }) async {
+    if (kRequirePinFreeZkFiles && pin.isNotEmpty) {
+      throw StateError('Private file lists require a PIN-free request.');
+    }
     if (zk_mvk_store.ZkActiveMvk.current() == null) {
       throw StateError('Vault encryption key is unavailable');
     }

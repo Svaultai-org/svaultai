@@ -1,3 +1,4 @@
+import 'package:vault_ai_frontend/services/zk_active_sk_vault.dart';
 import 'dart:async';
 import 'dart:convert';
 
@@ -73,6 +74,12 @@ class _NetworkFixture {
       case 'POST /vault-stats':
         return json(
             {'login_count': 1, 'file_count': 0, 'storage_used_bytes': 0});
+      case 'GET /vault/files/metadata':
+        return json({'records': [], 'has_more': false});
+      case 'GET /vault/file-v2':
+        return json({'files': [], 'has_more': false});
+      case 'GET /vault/items/metadata':
+        return json({'records': [], 'has_more': false});
       case 'GET /vault-stats/zk':
         return json(
             {'login_count': 1, 'file_count': 0, 'storage_used_bytes': 0});
@@ -175,18 +182,26 @@ Future<(AppState, _NetworkFixture)> _fixture() async {
     ..billingPurchasedBytes = 50 * kVaultStorageLimitBytes
     ..billingIncludedBytes = kVaultStorageLimitBytes
     ..billingEffectiveLimitBytes = 51 * kVaultStorageLimitBytes;
-  final context = await deriveAndInstallCryptoContext(
-      vaultId: _vaultId,
-      vaultName: app.vaultName!,
-      pin: '123456',
-      pinSaltBase64: base64Encode(List.filled(16, 9)),
-      iterations: 1,
-      source: 'dashboard-integration-fixture');
-  expect(context, isNotNull);
+  if (!kPrivateOnlyUnlockEnabled) {
+    final context = await deriveAndInstallCryptoContext(
+        vaultId: _vaultId,
+        vaultName: app.vaultName!,
+        pin: '123456',
+        pinSaltBase64: base64Encode(List.filled(16, 9)),
+        iterations: 1,
+        source: 'dashboard-integration-fixture');
+    expect(context, isNotNull);
+  }
+
   final mvk = SecretKey(List.generate(32, (i) => i + 1));
   ZkActiveMvk.set(mvk: mvk, vaultId: _vaultId, vaultHandle: app.vaultHandle!);
   setApiClientDeviceId(_device);
+  if (kPrivateOnlyUnlockEnabled) {
+    ZkActiveSkVault.set(
+        skVault: SecretKey(List<int>.filled(32, 61)), vaultId: app.vaultId!);
+  }
   app.unlocked = true;
+  expect(app.unlocked, isTrue);
   expect(app.unlocked, isTrue);
   final key = await VaultKeyHierarchy(mvk).metadataKey();
   Future<String> encrypt(Object value) async => b64urlEncode(await aesGcmWrap(
@@ -302,7 +317,9 @@ void main() {
       expect(network.count('/concierge/capabilities'), 1);
       expect(find.textContaining('Free checks for exposed, weak and reused'),
           findsOneWidget);
-      expect(find.textContaining('Email breach monitoring, background email checks'),
+      expect(
+          find.textContaining(
+              'Email breach monitoring, background email checks'),
           findsOneWidget);
       expect(find.textContaining('Provider not configured'), findsNothing);
       await _enableChecks(tester);

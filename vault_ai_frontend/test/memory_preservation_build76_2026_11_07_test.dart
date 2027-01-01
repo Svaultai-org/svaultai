@@ -55,9 +55,8 @@ class _MigrationStore {
       final rowId = Uri.decodeComponent(path.split('/').last);
       return {
         'row_id': rowId,
-        'payload_ciphertext': corruptReadback
-            ? 'AA'
-            : ciphertext[rowId]?['payload_ciphertext'],
+        'payload_ciphertext':
+            corruptReadback ? 'AA' : ciphertext[rowId]?['payload_ciphertext'],
       };
     }
     if (path.endsWith('/status')) {
@@ -219,7 +218,8 @@ void main() {
     expect(store.preservedSources.single, row);
   });
 
-  test('old server capability blocks memory write before transmission', () async {
+  test('old server capability blocks memory write before transmission',
+      () async {
     final row = <String, dynamic>{'memory_key': _title, 'memory_value': _value};
     final store = _MigrationStore([row])..safeCapabilityAvailable = false;
     final result = await store.client().runOnce();
@@ -240,7 +240,8 @@ void main() {
     expect(store.preservedSources.single, row);
   });
 
-  test('mismatched readback reports failure while source stays intact', () async {
+  test('mismatched readback reports failure while source stays intact',
+      () async {
     final row = <String, dynamic>{'memory_key': _title, 'memory_value': _value};
     final store = _MigrationStore([row])..corruptReadback = true;
     final result = await store.client().runOnce();
@@ -299,9 +300,8 @@ void main() {
           }
           if (path.contains('/memory-readback/')) {
             return {
-              'payload_ciphertext':
-                  ((applied!['rows'] as List).single['ciphertext']
-                      as Map)['payload_ciphertext'],
+              'payload_ciphertext': ((applied!['rows'] as List)
+                  .single['ciphertext'] as Map)['payload_ciphertext'],
             };
           }
           return {
@@ -364,6 +364,16 @@ void main() {
     final client = VaultAIClient(
         baseUrl: 'http://127.0.0.1:1',
         httpClient: MockClient((request) async {
+          if (request.url.path == '/vault/memory/legacy-copy/list') {
+            expect(request.method, 'GET');
+            return http.Response(
+                '{"copies":[],"unavailable_count":0,"has_more":false,"next_after_memory_id":0}',
+                200);
+          }
+          if (request.method == 'GET' &&
+              request.url.path == '/vault/memory/legacy-copy/generation') {
+            return http.Response('{"generation":"0"}', 200);
+          }
           expect(request.method, 'GET');
           expect(request.url.path, '/vault/ciphertext/vault-ai-memory');
           return http.Response(

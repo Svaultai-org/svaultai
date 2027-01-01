@@ -18,7 +18,18 @@ import 'package:vault_ai_frontend/services/zk_active_mvk.dart';
 import 'package:vault_ai_frontend/services/zk_active_sk_vault.dart';
 import 'package:vault_ai_frontend/ui/chat/chat_message_list.dart';
 
+Future<void> confirmAccess(WidgetTester tester) async {
+  expect(find.text('Verify saved item access'), findsOneWidget);
+  await tester.enterText(
+      find.byKey(const Key('zk_action_pin_field')), '726184');
+  await tester.tap(find.widgetWithText(FilledButton, 'Continue'));
+  await tester.pumpAndSettle();
+}
+
 class _App extends AppState {
+  @override
+  Future<bool> verifySavedItemAccess(String pin) async => pin == '726184';
+
   @override
   Future<void> refreshVaultStats() async {}
 }
@@ -110,6 +121,17 @@ void main() {
           return http.Response(
               jsonEncode({
                 'records': [
+                  for (final row in [
+                    if (exists) encrypted,
+                    if (secondExists) secondEncrypted
+                  ])
+                    {
+                      'item_id': row['item_id'],
+                      'item_type_ciphertext': row['item_type_ciphertext'],
+                      'service_ciphertext': row['service_ciphertext'],
+                      'is_legacy': false,
+                      'has_v2_payload': true
+                    },
                   {
                     'item_id': 77,
                     'item_type_ciphertext': legacyType,
@@ -165,20 +187,28 @@ void main() {
 
         final legacyCard = find.byKey(const ValueKey('secure_item_card_id_77'));
         expect(legacyCard, findsOneWidget);
-        expect(tester.widget<OutlinedButton>(find.descendant(
-          of: legacyCard,
-          matching: find.widgetWithText(OutlinedButton, 'Edit'),
-        )).onPressed, isNull);
-        expect(tester.widget<OutlinedButton>(find.descendant(
-          of: legacyCard,
-          matching: find.widgetWithText(OutlinedButton, 'Delete'),
-        )).onPressed, isNull);
+        expect(
+            tester
+                .widget<OutlinedButton>(find.descendant(
+                  of: legacyCard,
+                  matching: find.widgetWithText(OutlinedButton, 'Edit'),
+                ))
+                .onPressed,
+            kEnableKeylessLegacySavedItemEdit ? isNotNull : isNull);
+        expect(
+            tester
+                .widget<OutlinedButton>(find.descendant(
+                  of: legacyCard,
+                  matching: find.widgetWithText(OutlinedButton, 'Delete'),
+                ))
+                .onPressed,
+            kEnableKeylessLegacySavedItemDelete ? isNotNull : isNull);
         await tester.tap(find.descendant(
           of: legacyCard,
           matching: find.widgetWithText(OutlinedButton, 'View'),
         ));
         await tester.pumpAndSettle();
-        expect(find.text('Verify saved-item view'), findsOneWidget);
+        expect(find.text('Verify saved item access'), findsOneWidget);
         expect(find.byKey(const Key('zk_action_pin_field')), findsOneWidget);
         await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
         await tester.pumpAndSettle();
@@ -191,6 +221,7 @@ void main() {
           matching: find.widgetWithText(OutlinedButton, 'View'),
         ));
         await tester.pumpAndSettle();
+        await confirmAccess(tester);
         expect(find.textContaining('synthetic-user'), findsWidgets);
         await tester
             .tap(find.byKey(const Key('secure_item_detail_copy_username')));
@@ -229,6 +260,7 @@ void main() {
         await sendChat('Show my Second account login');
         ChatMessageList chat() =>
             tester.widget<ChatMessageList>(find.byType(ChatMessageList));
+        await confirmAccess(tester);
         expect(chat().messages.last.text,
             contains('Here is your "Second account" login'));
         await sendChat('Delete my Second account login');
@@ -239,7 +271,7 @@ void main() {
         expect(requests.where((request) => request.method == 'DELETE'),
             hasLength(2));
         await sendChat('Show my Older account login');
-        expect(find.text('Verify saved-item view'), findsOneWidget);
+        expect(find.text('Verify saved item access'), findsOneWidget);
         await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
@@ -270,8 +302,9 @@ void main() {
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(SystemChannels.platform, null);
     }
-  }, skip: !(kPrivateOnlyUnlockEnabled &&
-      kEnableKeylessSavedItemRead &&
-      kEnableFileV2UiRead &&
-      kEnableZkPrivateChat));
+  },
+      skip: !(kPrivateOnlyUnlockEnabled &&
+          kEnableKeylessSavedItemRead &&
+          kEnableFileV2UiRead &&
+          kEnableZkPrivateChat));
 }

@@ -71,9 +71,17 @@ void main() {
             200);
       }),
     );
+    if (kRequirePinFreeZkFiles) {
+      await expectLater(client.listVaultFiles(
+        vaultName: 'synthetic-vault',
+        pin: 'raw-pin-marker',
+        authToken: 'opaque-session',
+      ), throwsStateError);
+      expect(paths, isEmpty);
+    }
     final result = await client.listVaultFiles(
       vaultName: 'synthetic-vault',
-      pin: 'raw-pin-marker',
+      pin: kRequirePinFreeZkFiles ? '' : 'raw-pin-marker',
       authToken: 'opaque-session',
     );
     final file = (result['files'] as List).single as Map<String, dynamic>;
@@ -160,7 +168,7 @@ void main() {
     );
     final result = await client.listVaultFiles(
       vaultName: 'synthetic-vault',
-      pin: 'raw-pin-marker',
+      pin: kRequirePinFreeZkFiles ? '' : 'raw-pin-marker',
       authToken: 'opaque-session',
     );
     final files = (result['files'] as List).cast<Map<String, dynamic>>();
@@ -197,7 +205,7 @@ void main() {
     await expectLater(
       client.listVaultFiles(
         vaultName: 'synthetic-vault',
-        pin: 'raw-pin-marker',
+        pin: kRequirePinFreeZkFiles ? '' : 'raw-pin-marker',
         authToken: 'opaque-session',
       ),
       throwsStateError,
@@ -208,7 +216,7 @@ void main() {
     await expectLater(
       client.listVaultFiles(
         vaultName: 'synthetic-vault',
-        pin: 'raw-pin-marker',
+        pin: kRequirePinFreeZkFiles ? '' : 'raw-pin-marker',
         authToken: 'opaque-session',
       ),
       throwsStateError,
@@ -241,7 +249,7 @@ void main() {
     await expectLater(
       client.listVaultFiles(
         vaultName: 'synthetic-vault',
-        pin: 'raw-pin-marker',
+        pin: kRequirePinFreeZkFiles ? '' : 'raw-pin-marker',
         authToken: 'opaque-session',
       ),
       throwsA(isA<ZkLegacyFileListChangedException>()),

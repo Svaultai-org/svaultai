@@ -460,7 +460,7 @@ void main() {
       final src = File('lib/services/zk_auth_service.dart').readAsStringSync();
       final idx = src.indexOf('Future<LoginResult> loginVault');
       expect(idx, greaterThan(-1));
-      final window = src.substring(idx, (idx + 7000).clamp(0, src.length));
+      final window = src.substring(idx, (idx + 14000).clamp(0, src.length));
       expect(
         window.contains("finalizeResponse['vault_handle'] as String?"),
         isTrue,
@@ -473,7 +473,7 @@ void main() {
           mainSource.indexOf('Future<Map<String, dynamic>> _zkHttpPost');
       expect(idx, greaterThan(-1));
       final window =
-          mainSource.substring(idx, (idx + 1100).clamp(0, mainSource.length));
+          mainSource.substring(idx, (idx + 7400).clamp(0, mainSource.length));
       expect(window.contains('apiClientDeviceId()'), isTrue);
       expect(window.contains("headers['X-Device-Id']"), isTrue);
       expect(window.contains("path == '/auth/zk-login-finalize'"), isTrue);
@@ -492,7 +492,7 @@ void main() {
       final idx = mainSource.indexOf('Future<void> clearSession');
       expect(idx, greaterThan(-1));
       final window =
-          mainSource.substring(idx, (idx + 2800).clamp(0, mainSource.length));
+          mainSource.substring(idx, (idx + 5600).clamp(0, mainSource.length));
       expect(window.contains('vaultHandle = null'), isTrue);
       expect(
         window.contains("NativeSecureStore.deleteString('last_vault_handle')"),

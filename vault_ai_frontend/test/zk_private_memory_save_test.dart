@@ -44,6 +44,16 @@ void main() {
     final client = VaultAIClient(
       baseUrl: _base,
       httpClient: MockClient((request) async {
+        if (request.url.path == '/vault/memory/legacy-copy/list') {
+          expect(request.method, 'GET');
+          return http.Response(
+              '{"copies":[],"unavailable_count":0,"has_more":false,"next_after_memory_id":0}',
+              200);
+        }
+        if (request.method == 'GET' &&
+            request.url.path == '/vault/memory/legacy-copy/generation') {
+          return http.Response('{"generation":"0"}', 200);
+        }
         methods.add(request.method);
         expect(request.headers['authorization'], 'Bearer $_token');
         expect(request.headers['x-device-id'], 'synthetic-memory-device');
@@ -58,9 +68,11 @@ void main() {
           expect(request.url.queryParameters['memory_lookup_hash'],
               stored?['memory_lookup_hash']);
         }
-        return http.Response(jsonEncode([
-          if (stored != null) stored,
-        ]), 200);
+        return http.Response(
+            jsonEncode([
+              if (stored != null) stored,
+            ]),
+            200);
       }),
     );
     await client.upsertZkMemory(
@@ -76,7 +88,8 @@ void main() {
     expect(stored, isNot(contains('pin')));
   }, skip: !kEnableZkPrivateOnlyUnlock);
 
-  test('private save with missing readback fails and same-record retry succeeds',
+  test(
+      'private save with missing readback fails and same-record retry succeeds',
       () async {
     _bindPrivateVault();
     Map<String, dynamic>? stored;
@@ -85,6 +98,16 @@ void main() {
     final client = VaultAIClient(
       baseUrl: _base,
       httpClient: MockClient((request) async {
+        if (request.url.path == '/vault/memory/legacy-copy/list') {
+          expect(request.method, 'GET');
+          return http.Response(
+              '{"copies":[],"unavailable_count":0,"has_more":false,"next_after_memory_id":0}',
+              200);
+        }
+        if (request.method == 'GET' &&
+            request.url.path == '/vault/memory/legacy-copy/generation') {
+          return http.Response('{"generation":"0"}', 200);
+        }
         if (request.method == 'POST') {
           writes++;
           stored ??= jsonDecode(request.body) as Map<String, dynamic>;
@@ -93,12 +116,15 @@ void main() {
         if (request.url.queryParameters.containsKey('memory_lookup_hash')) {
           filteredReads++;
           return http.Response(
-            filteredReads == 1 ? '[]' : jsonEncode([stored]), 200,
+            filteredReads == 1 ? '[]' : jsonEncode([stored]),
+            200,
           );
         }
-        return http.Response(jsonEncode([
-          if (stored != null) stored,
-        ]), 200);
+        return http.Response(
+            jsonEncode([
+              if (stored != null) stored,
+            ]),
+            200);
       }),
     );
     const data = <String, dynamic>{
@@ -123,6 +149,16 @@ void main() {
     final client = VaultAIClient(
       baseUrl: _base,
       httpClient: MockClient((request) async {
+        if (request.url.path == '/vault/memory/legacy-copy/list') {
+          expect(request.method, 'GET');
+          return http.Response(
+              '{"copies":[],"unavailable_count":0,"has_more":false,"next_after_memory_id":0}',
+              200);
+        }
+        if (request.method == 'GET' &&
+            request.url.path == '/vault/memory/legacy-copy/generation') {
+          return http.Response('{"generation":"0"}', 200);
+        }
         methods.add(request.method);
         expect(request.headers['x-device-id'], 'synthetic-memory-device');
         expect(request.headers['authorization'], 'Bearer $_token');
@@ -132,18 +168,22 @@ void main() {
           stored = jsonDecode(request.body) as Map<String, dynamic>;
           return http.Response('{"memory_id":"1","duplicate":false}', 200);
         }
-        return http.Response(jsonEncode([
-          if (stored != null) stored,
-        ]), 200);
+        return http.Response(
+            jsonEncode([
+              if (stored != null) stored,
+            ]),
+            200);
       }),
     );
-    expect(await client.tryZkFinalizeMemoryProposal(
-      baseUrl: _base,
-      authToken: _token,
-      memoryType: 'note',
-      memoryKey: 'Synthetic proposal',
-      memoryValue: _secretMarker,
-    ), isTrue);
+    expect(
+        await client.tryZkFinalizeMemoryProposal(
+          baseUrl: _base,
+          authToken: _token,
+          memoryType: 'note',
+          memoryKey: 'Synthetic proposal',
+          memoryValue: _secretMarker,
+        ),
+        isTrue);
     expect(methods, ['GET', 'POST', 'GET']);
   }, skip: !kEnableZkPrivateOnlyUnlock);
 
@@ -158,6 +198,16 @@ void main() {
     final client = VaultAIClient(
       baseUrl: _base,
       httpClient: MockClient((request) async {
+        if (request.url.path == '/vault/memory/legacy-copy/list') {
+          expect(request.method, 'GET');
+          return http.Response(
+              '{"copies":[],"unavailable_count":0,"has_more":false,"next_after_memory_id":0}',
+              200);
+        }
+        if (request.method == 'GET' &&
+            request.url.path == '/vault/memory/legacy-copy/generation') {
+          return http.Response('{"generation":"0"}', 200);
+        }
         methods.add(request.method);
         if (request.method == 'GET') return http.Response('[]', 200);
         return http.Response('{"memory_id":"1"}', 200);

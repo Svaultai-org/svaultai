@@ -319,7 +319,7 @@ void main() {
       queue.dispose();
     });
 
-    test('retry() is a no-op for stoppedForStorage', () async {
+    test('retry after quota exhaustion stops again if still full', () async {
       final queue = UploadQueueController(
         maxConcurrency: 1,
         action: (job, bytes, report) async {
@@ -331,6 +331,7 @@ void main() {
       queue.enqueue(_job('j1'));
       await queue.waitForIdle();
       queue.retry('j1');
+      await queue.waitForIdle();
       expect(
         queue.jobs.single.status,
         equals(UploadJobStatus.stoppedForStorage),
@@ -603,7 +604,7 @@ void main() {
 
   group('Source guard: api_client.dart upload 413 routes to typed exception',
       () {
-    test('uploadVaultFile parses 413 into StorageLimitExceededException',
+    test('encrypted upload parses 413 into StorageLimitExceededException',
         () {
       final file = File('lib/api_client.dart');
       final src = file.readAsStringSync();
@@ -615,7 +616,7 @@ void main() {
       );
       expect(
         src,
-        contains('throw _parseStorageLimitException(responseBody)'),
+        contains('throw _parseStorageLimitException(response.body)'),
       );
     });
   });

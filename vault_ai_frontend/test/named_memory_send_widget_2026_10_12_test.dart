@@ -1,3 +1,4 @@
+import 'package:vault_ai_frontend/services/zk_active_sk_vault.dart';
 import 'dart:convert';
 
 import 'package:cryptography/cryptography.dart';
@@ -44,14 +45,16 @@ Future<AppState> _fixture() async {
   final requestedPlatform = debugDefaultTargetPlatformOverride;
   debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
   try {
-    await deriveAndInstallCryptoContext(
-      vaultId: app.vaultId!,
-      vaultName: app.vaultName!,
-      pin: '123456',
-      pinSaltBase64: base64Encode(List.filled(16, 4)),
-      iterations: 1,
-      source: 'named-memory-regression-fixture',
-    );
+    if (!kPrivateOnlyUnlockEnabled) {
+      await deriveAndInstallCryptoContext(
+        vaultId: app.vaultId!,
+        vaultName: app.vaultName!,
+        pin: '123456',
+        pinSaltBase64: base64Encode(List.filled(16, 4)),
+        iterations: 1,
+        source: 'named-memory-regression-fixture',
+      );
+    }
   } finally {
     debugDefaultTargetPlatformOverride = requestedPlatform;
   }
@@ -60,7 +63,15 @@ Future<AppState> _fixture() async {
     vaultId: app.vaultId!,
     vaultHandle: app.vaultHandle!,
   );
+  if (kPrivateOnlyUnlockEnabled) {
+    ZkActiveSkVault.set(
+        skVault: SecretKey(List<int>.filled(32, 61)), vaultId: app.vaultId!);
+  }
+  sessions.SessionTermination.instance.bindSession(app.sessionToken!);
+  if (kPrivateOnlyUnlockEnabled)
+    PrivateZkPinTransportSession.bind(app.sessionToken!);
   app.unlocked = true;
+  expect(app.unlocked, isTrue);
   return app;
 }
 
@@ -99,6 +110,7 @@ void main() {
     );
   });
   tearDown(() {
+    PrivateZkPinTransportSession.clear();
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(
       const MethodChannel('com.llfbandit.record/messages'),
@@ -192,10 +204,34 @@ void main() {
           expect(tester.takeException(), isNull);
         },
             () => MockClient((request) async {
+                  if (request.url.path == '/vault/memory/legacy-copy/list') {
+                    expect(request.method, 'GET');
+                    return http.Response(
+                        '{"copies":[],"unavailable_count":0,"has_more":false,"next_after_memory_id":0}',
+                        200);
+                  }
+                  if (request.method == 'GET' &&
+                      request.url.path ==
+                          '/vault/memory/legacy-copy/generation') {
+                    return http.Response('{"generation":"0"}', 200);
+                  }
                   final route = '${request.method} ${request.url.path}';
                   requests.add(route);
                   final Object body;
                   switch (route) {
+                    case 'GET /vault/items/metadata':
+                      body = {
+                        'records': [],
+                        'has_more': false,
+                        'next_after_item_id': 0
+                      };
+                      break;
+                    case 'GET /vault/files/metadata':
+                      body = {'records': [], 'has_more': false};
+                      break;
+                    case 'GET /vault/file-v2':
+                      body = {'files': [], 'has_more': false};
+                      break;
                     case 'POST /list-files':
                       body = {'files': []};
                       break;
@@ -212,6 +248,7 @@ void main() {
                       body = records
                           .map((r) => <String, dynamic>{
                                 'memory_id': r['memory_id'],
+                                'memory_lookup_hash': r['memory_lookup_hash'],
                                 'memory_type': r['memory_type'],
                                 'payload_ciphertext': r['payload_ciphertext'],
                               })

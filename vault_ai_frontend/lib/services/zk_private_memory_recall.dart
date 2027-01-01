@@ -13,6 +13,12 @@ final RegExp _explicitRecallCue = RegExp(
   r'\b(?:memor(?:y|ies)|remember|notes?|facts?)\b',
   caseSensitive: false,
 );
+// Renewal and expiry questions can omit "my" and still refer to a
+// saved date. Only a strong local match may supply the answer.
+final RegExp _deadlineCue = RegExp(
+  r'\b(?:renewal|expiration|expiry|deadline|appointment)\b',
+  caseSensitive: false,
+);
 final RegExp _privateOwnershipCue = RegExp(
   r'\b(?:my|mine|vault|saved|stored)\b',
   caseSensitive: false,
@@ -34,7 +40,8 @@ Future<String?> tryZkPrivateMemoryRecall({
   // private-memory request is made.
   if (!command.explicitKind &&
       !_explicitRecallCue.hasMatch(prompt) &&
-      !_privateOwnershipCue.hasMatch(prompt)) {
+      !_privateOwnershipCue.hasMatch(prompt) &&
+      !_deadlineCue.hasMatch(prompt)) {
     return null;
   }
   if (!accessIsCurrent()) {

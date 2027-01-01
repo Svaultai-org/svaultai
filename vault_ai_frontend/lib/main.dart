@@ -1684,6 +1684,9 @@ bool shouldRotateLegacyVaultKdfAfterUnlock(String? vaultHandle) =>
     vaultHandle == null || vaultHandle.isEmpty;
 
 class AppState extends ChangeNotifier {
+  Future<bool> verifySavedItemAccess(String pin) =>
+      verifyCurrentVaultPinForWallet(this, pin);
+
   AppState({
     Future<Map<String, dynamic>> Function(String token)? sessionValidator,
     Duration sessionCheckInterval = const Duration(seconds: 15),
@@ -10393,7 +10396,7 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
     final pin = await _promptForActionPin(context, 'Verify saved item access');
     if (pin == null || !current()) return false;
     try {
-      if (await verifyCurrentVaultPinForWallet(app, pin) && current()) return true;
+      if (await app.verifySavedItemAccess(pin) && current()) return true;
     } catch (_) {
       // Fail closed on proof or connection failure.
     }
@@ -23611,7 +23614,12 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
       await _scanPrivateCredentialFiles(app, token, question: text);
       return;
     }
-    if (!safeBridgeOnly && parseVaultLocalMemorySaveCommand(text) != null) {
+    // A fully unlocked private session can handle explicit memory saves
+    // locally. Never hand the command or its payload to general chat.
+    final localMemoryWrite = kPrivateOnlyUnlockEnabled &&
+        kEnableZkPrivateChat && PrivateZkPinTransportSession.active;
+    if ((!safeBridgeOnly || localMemoryWrite) &&
+        parseVaultLocalMemorySaveCommand(text) != null) {
       final handled = await _tryLocalMemorySaveCommand(
         text, accessIsCurrent: currentAccess,
       );

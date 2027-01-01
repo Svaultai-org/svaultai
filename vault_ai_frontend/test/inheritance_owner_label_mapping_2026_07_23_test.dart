@@ -102,7 +102,7 @@ void main() {
       final collapsed = src.replaceAll(RegExp(r'\s+'), ' ');
       expect(
         collapsed.contains(
-            "i['passer_label'] ?? i['owner_vault_name'] ?? 'Unknown'"),
+            "i['passer_label'] ?? i['owner_vault_name'] ?? (i['zk_pairing_v2'] == true ? 'Private vault' : 'Unknown')"),
         isTrue,
         reason: 'the inheritances-list render must chain the three '
             'fallbacks — passer_label first, owner_vault_name '

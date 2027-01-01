@@ -164,13 +164,12 @@ void main() {
       );
     });
 
-    test('successful memory mutations force an immediate Memory page reload',
-        () {
+    test('successful memory mutations signal the mounted Memory page', () {
       final src = _readMain();
       expect(src, contains('int _memoryRefreshGeneration = 0'));
       expect(src, contains('_memoryRefreshGeneration++'));
-      expect(src,
-          contains("'memory-page-\$vaultName-\$_memoryRefreshGeneration'"));
+      expect(src, contains('refreshGeneration: _memoryRefreshGeneration'));
+      expect(src, contains("'memory-page-\$vaultName'"));
     });
 
     test(

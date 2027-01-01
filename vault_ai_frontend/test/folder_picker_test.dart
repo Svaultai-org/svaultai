@@ -255,52 +255,26 @@ void main() {
     });
   });
 
-  group('Source guard: api_client wiring', () {
-    String readApi() {
-      final file = File('lib/api_client.dart');
-      expect(file.existsSync(), isTrue,
-          reason: 'lib/api_client.dart must exist');
-      return file.readAsStringSync();
-    }
-
-    test('uploadVaultFile sends relative_path form field', () {
-      final src = readApi();
-      expect(
-        src,
-        contains("request.fields['relative_path'] = relativePath"),
-        reason: 'legacy upload must forward relative_path to backend',
-      );
+  group('Encrypted folder upload metadata', () {
+    test('encrypted upload normalizes the private folder path', () {
+      final writer =
+          File('lib/services/file_v2_writer.dart').readAsStringSync();
+      expect(writer, contains('normalizePrivateRelativePath(relativePath)'));
     });
-
-    test('initChunkedUpload includes relative_path in JSON body', () {
-      final src = readApi();
+    test('folder path is encrypted before upload', () {
+      final writer =
+          File('lib/services/file_v2_writer.dart').readAsStringSync();
       expect(
-        src,
-        contains("'relative_path': relativePath"),
-        reason: 'chunked init must forward relative_path to backend',
-      );
+          writer,
+          contains(
+              "'relative_path_ciphertext': await wrapMetadata(privatePath)"));
+      expect(writer, isNot(contains("'relative_path': relativePath")));
     });
-
-    test('both upload methods accept optional relativePath parameter', () {
-      final src = readApi();
-
-      final count = 'String? relativePath'.allMatches(src).length;
-      expect(
-        count,
-        greaterThanOrEqualTo(2),
-        reason: 'uploadVaultFile + initChunkedUpload must both '
-            'declare relativePath',
-      );
-    });
-
-    test('relative_path is omitted from the wire when null', () {
-      final src = readApi();
-
-      expect(
-        src,
-        contains("if (relativePath != null && relativePath.isNotEmpty)"),
-        reason: 'null relativePath must NOT be sent (omit-when-null)',
-      );
+    test('null folder path does not add a ciphertext field', () {
+      final writer =
+          File('lib/services/file_v2_writer.dart').readAsStringSync();
+      expect(writer.replaceAll(RegExp(r'\s+'), ' '),
+          contains("if (privatePath != null) 'relative_path_ciphertext':"));
     });
   });
 

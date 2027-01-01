@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:vault_ai_frontend/services/zk_active_sk_vault.dart';
 
 import 'package:cryptography/cryptography.dart';
 import 'package:flutter/foundation.dart';
@@ -42,7 +43,7 @@ void main() {
       final oldPlatform = debugDefaultTargetPlatformOverride;
       debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
       try {
-        await deriveAndInstallCryptoContext(
+        if (!kPrivateOnlyUnlockEnabled) await deriveAndInstallCryptoContext(
           vaultId: app.vaultId!,
           vaultName: app.vaultName!,
           pin: '123456',
@@ -60,7 +61,12 @@ void main() {
         vaultHandle: app.vaultHandle!,
       );
       st.SessionTermination.instance.bindSession(app.sessionToken!);
+      if (kPrivateOnlyUnlockEnabled) {
+        ZkActiveSkVault.set(
+          skVault: SecretKey(List<int>.filled(32, 61)), vaultId: app.vaultId!);
+      }
       app.unlocked = true;
+      expect(app.unlocked, isTrue);
       setApiClientDeviceId('synthetic-v2-device');
       final metadataKey = await VaultKeyHierarchy(mvk).metadataKey();
       final nameCt = b64urlEncode(

@@ -336,7 +336,7 @@ void main() {
       final src = _readLib('services/crypto_wallet_dashboard_reason.dart');
       final start = src.indexOf('balance_shape asset=');
       expect(start, greaterThan(0));
-      final scope = src.substring(start, start + 500);
+      final scope = src.substring(start, src.indexOf(');', start));
 
 
 

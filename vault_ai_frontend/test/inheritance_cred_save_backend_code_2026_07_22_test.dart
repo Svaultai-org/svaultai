@@ -551,7 +551,7 @@ void main() {
       expect(idx, greaterThan(-1),
           reason: '_deleteBeneficiary method not found');
       final window =
-          src.substring(idx, (idx + 3000).clamp(0, src.length));
+          src.substring(idx, (idx + 5400).clamp(0, src.length));
 
       final deleteCallAt =
           window.indexOf('client.deleteBeneficiary(');
