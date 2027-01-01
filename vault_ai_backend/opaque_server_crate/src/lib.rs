@@ -1,4 +1,4 @@
-//! VaultAI pyo3 wrapper for Meta's audited opaque-ke (RFC 9807).
+//! VaultAI pyo3 wrapper for opaque-ke (RFC 9807).
 //!
 //! This module contains **zero custom cryptography.** Every function
 //! is a byte-in / byte-out shim over opaque-ke's typed API. The
@@ -42,28 +42,9 @@ use opaque_ke::{
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::PyBytes;
-use rand::rngs::OsRng;
+use rand::{rand_core::UnwrapErr, rngs::SysRng};
 use sha2::Sha512;
 
-// opaque-ke 4.x compatibility notes (for auditors):
-//
-//   * The `CipherSuite` trait in opaque-ke 4.x drops the standalone
-//     `KeGroup` associated type — group selection is now folded into
-//     the `KeyExchange` implementation. We removed `type KeGroup`.
-//
-//   * `TripleDh` is now generic: `TripleDh<G, H>` where G is the
-//     group (Ristretto255) and H is the hash function used inside the
-//     3DH KDF (SHA-512, to match the OPAQUE spec and the serenity-kit
-//     WASM client).
-//
-//   * `ServerLogin::start` and `ServerLogin::finish` both take a
-//     unified `ServerLoginParameters<'_, '_>`; the old
-//     `ServerLoginStartParameters` type is gone.
-//
-// These changes are wire-transparent — the serialized OPAQUE
-// messages exchanged with the @serenity-kit/opaque client are
-// unchanged, and the ciphersuite (Ristretto255-SHA512-Argon2id)
-// remains identical.
 
 /// Ristretto255-SHA512-Argon2id: matches @serenity-kit/opaque default.
 #[derive(Default)]
@@ -72,7 +53,7 @@ struct VaultAiSuite;
 impl CipherSuite for VaultAiSuite {
     type OprfCs = Ristretto255;
     type KeyExchange =
-        opaque_ke::key_exchange::tripledh::TripleDh<Ristretto255, Sha512>;
+        opaque_ke::TripleDh<Ristretto255, Sha512>;
     type Ksf = argon2::Argon2<'static>;
 }
 
@@ -85,7 +66,7 @@ fn py_err<E: std::fmt::Display>(e: E) -> PyErr {
 /// bytes stored as a secret (env var or KMS-wrapped in DB).
 #[pyfunction]
 fn server_setup_new(py: Python<'_>) -> PyResult<Py<PyBytes>> {
-    let mut rng = OsRng;
+    let mut rng = UnwrapErr(SysRng);
     let setup: ServerSetup<VaultAiSuite> = ServerSetup::new(&mut rng);
     let bytes = setup.serialize();
     Ok(PyBytes::new(py, bytes.as_slice()).unbind())
@@ -152,7 +133,7 @@ fn server_login_start(
     let request: CredentialRequest<VaultAiSuite> =
         CredentialRequest::deserialize(ke1_msg).map_err(py_err)?;
 
-    let mut rng = OsRng;
+    let mut rng = UnwrapErr(SysRng);
     // opaque-ke 4.x uses a single, unified `ServerLoginParameters<'_, '_>`
     // for both start and finish — the old `ServerLoginStartParameters`
     // type was removed. This is a rename-only change; the default

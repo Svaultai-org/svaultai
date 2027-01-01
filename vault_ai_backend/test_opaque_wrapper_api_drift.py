@@ -17,7 +17,7 @@ the failure mode is expensive to iterate on.
 This test detects the drift at the source layer, in seconds, on
 every backend pytest run. It does NOT require a Rust toolchain.
 
-Reference: https://docs.rs/opaque-ke/4.0.1/opaque_ke/
+Reference: https://docs.rs/opaque-ke/5.0.0-pre.1/opaque_ke/
 """
 
 from __future__ import annotations
@@ -62,7 +62,7 @@ class TestCargoManifestPinsCorrectOpaqueKe(unittest.TestCase):
     4.x `TripleDh<G, H>` + unified `ServerLoginParameters` API.
     """
 
-    def test_opaque_ke_minor_version_is_4x(self) -> None:
+    def test_opaque_ke_version_is_pinned(self) -> None:
         src = _read(_CARGO_TOML)
         # Match either `opaque-ke = "4.x"` or the table form.
         m = re.search(
@@ -74,16 +74,7 @@ class TestCargoManifestPinsCorrectOpaqueKe(unittest.TestCase):
             msg="opaque-ke dependency must be declared in Cargo.toml",
         )
         req = m.group(1)
-        self.assertTrue(
-            req.startswith("4.") or req.startswith("=4.") or req == "^4",
-            msg=(
-                f"opaque-ke version constraint must be 4.x — got "
-                f"{req!r}. Downgrading to 3.x reintroduces the "
-                f"KeGroup / TripleDh-no-generics / "
-                f"ServerLoginStartParameters shape that our wrapper "
-                f"is written against 4.x for."
-            ),
-        )
+        self.assertEqual(req, "=5.0.0-pre.1")
 
     def test_opaque_ke_argon2_feature_enabled(self) -> None:
         src = _read(_CARGO_TOML)
@@ -102,12 +93,12 @@ class TestCargoManifestPinsCorrectOpaqueKe(unittest.TestCase):
         # unittest.TestCase.assertRegex has no `flags` kwarg — build
         # a pre-compiled MULTILINE regex so `^sha2` anchors to a
         # line boundary, not the whole file's start.
-        pattern = re.compile(r'^sha2\s*=\s*"0\.10', re.MULTILINE)
+        pattern = re.compile(r'^sha2\s*=\s*"0\.11', re.MULTILINE)
         self.assertRegex(
             src,
             pattern,
             msg=(
-                "sha2 must be a direct dependency at 0.10.x — the "
+                "sha2 must be a direct dependency at 0.11.x — the "
                 "wrapper's CipherSuite uses sha2::Sha512 as the "
                 "hash type for TripleDh<Ristretto255, Sha512>. This "
                 "hash must match the @serenity-kit/opaque WASM "
@@ -160,7 +151,7 @@ class TestCargoLockAgreesWithManifest(unittest.TestCase):
             ),
         )
 
-    def test_lockfile_pins_opaque_ke_4x(self) -> None:
+    def test_lockfile_pins_opaque_ke(self) -> None:
         src = _read(_CARGO_LOCK)
         m = re.search(
             r'\[\[package\]\]\s*\n'
@@ -170,15 +161,18 @@ class TestCargoLockAgreesWithManifest(unittest.TestCase):
         )
         self.assertIsNotNone(m, msg="opaque-ke must be resolved in Cargo.lock")
         pinned = m.group(1)
-        self.assertTrue(
-            pinned.startswith("4."),
-            msg=(
-                f"Cargo.lock must pin opaque-ke to a 4.x resolution "
-                f"— got {pinned!r}. The wrapper depends on the "
-                f"4.x CipherSuite / TripleDh / ServerLoginParameters "
-                f"shape."
-            ),
-        )
+        self.assertEqual(pinned, "5.0.0-pre.1")
+
+    def test_opaque_dependencies_include_rustsec_fixes(self) -> None:
+        import tomllib
+
+        packages = tomllib.loads(_read(_CARGO_LOCK))["package"]
+        for name, minimum in (("crypto-bigint", (0, 7, 6)), ("curve25519-dalek", (5, 1, 0))):
+            versions = [pkg["version"] for pkg in packages if pkg["name"] == name]
+            self.assertTrue(versions, name)
+            for version in versions:
+                self.assertRegex(version, r"^\d+\.\d+\.\d+$")
+                self.assertGreaterEqual(tuple(map(int, version.split("."))), minimum, name)
 
 
 class TestLibRsCipherSuiteContract(unittest.TestCase):
