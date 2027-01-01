@@ -1,9 +1,24 @@
 import 'dart:typed_data';
+import 'package:vault_ai_frontend/api_client.dart' show PrivateUploadWriteQueue;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vault_ai_frontend/services/upload_queue.dart';
 import 'package:vault_ai_frontend/services/zk_private_chat.dart';
 
 void main() {
+  test('overlapping uploads serialize writes and release on failure', () async {
+    final queue = PrivateUploadWriteQueue();
+    final calls = <int>[];
+    final a = queue.run<void>(() async {
+      calls.add(1);
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      calls.add(2);
+      throw StateError('simulated failure');
+    });
+    final b = queue.run(() async => calls.add(3));
+    await expectLater(a, throwsStateError);
+    await b;
+    expect(calls, [1, 2, 3]);
+  });
   test('file inventory intent excludes actions and named lookups', () {
     for (final s in [
       'List my files',

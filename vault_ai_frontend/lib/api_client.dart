@@ -5403,6 +5403,11 @@ class VaultAIClient {
   /// Idempotently stage one prepared MVK file, verify every server byte on
   /// this client, then publish it. No PIN, filename, MIME, or plaintext bytes
   /// are included in any request. The caller retains `prepared` on retry.
+  // Each manifest insert takes a vault foreign-key lock before quota
+  // accounting upgrades it. Serialize mutations from this client so two
+  // uploads cannot simultaneously upgrade locks on the same vault.
+  static final _fileWrites = PrivateUploadWriteQueue();
+
   Future<Map<String, dynamic>> uploadNewV2File({
     required String authToken,
     required PreparedNewFileV2 prepared,
@@ -5446,7 +5451,7 @@ class VaultAIClient {
     }
     Future<Map<String, dynamic>> mutate(
       String method, String path, Map<String, Object> body,
-    ) async {
+    ) => _fileWrites.run(() async {
       checkAccess();
       final uri = Uri.parse('$baseUrl$path');
       final headers = _defaultHeaders(authToken: authToken, json: true);
@@ -5472,7 +5477,7 @@ class VaultAIClient {
         throw const FormatException('Invalid private upload acknowledgement');
       }
       return decoded;
-    }
+    });
 
     final encodedId = Uri.encodeComponent(prepared.fileId);
     final manifestPath = '/vault/file-v2/$encodedId/manifest';
@@ -5512,12 +5517,23 @@ class VaultAIClient {
       onProgress?.call((index + 1) /
           (prepared.chunkCount + 2));
     }
+    // For a single chunk both paths are already fixed by the upload.
+    // Fetch them together, then verify the manifest and all bytes as usual.
+    final readback = <String, Map<String, dynamic>?>{};
+    if (prepared.chunkCount == 1 && prepared.totalBytes <= 2 * 1024 * 1024) {
+      final chunkPath = '/vault/file-v2/$encodedId/chunk/0';
+      final values = await Future.wait([getOptional(manifestPath), getOptional(chunkPath)]);
+      checkAccess();
+      readback[manifestPath] = values.first;
+      readback[chunkPath] = values.last;
+    }
     final writer = FileV2Writer(mvk);
     final verified = await writer.verifyReadback(
       prepared: prepared,
       originalBytes: originalBytes,
       get: (path) async {
-        final value = await getOptional(path);
+        checkAccess();
+        final value = readback.containsKey(path) ? readback[path] : await getOptional(path);
         if (value == null) {
           throw const FormatException('Private file readback is incomplete');
         }
@@ -8766,5 +8782,22 @@ class VaultAIClient {
       throw Exception('Invalid draft expiry response');
     }
     return decoded;
+  }
+}
+
+
+class PrivateUploadWriteQueue {
+  Future<void> _tail = Future<void>.value();
+
+  Future<T> run<T>(Future<T> Function() operation) async {
+    final previous = _tail;
+    final done = Completer<void>();
+    _tail = done.future;
+    try {
+      await previous;
+      return await operation();
+    } finally {
+      done.complete();
+    }
   }
 }
