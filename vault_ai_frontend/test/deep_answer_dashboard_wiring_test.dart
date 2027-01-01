@@ -357,7 +357,7 @@ void main() {
           await File('lib/ui/chat/chat_bubble.dart').readAsString();
       
       
-      expect(src, contains('onScanRemaining: onScanRemaining == null'),
+      expect(src.replaceAll(RegExp(r'\s+'), ' '), contains('onScanRemaining: onScanRemaining == null'),
           reason: 'bubble must pass through host callback');
       expect(src, contains('=> onScanRemaining!(msg)'),
           reason: 'bubble must invoke with the credential ChatMessage');

@@ -68,7 +68,7 @@ void main() {
       expect(exc.message, isNotEmpty);
     });
 
-    test('toString includes status (no PII)', () {
+    test('keeps device status available without logging it', () {
       final exc = DeviceNotTrustedException(
         message: 'This device is not trusted yet.',
         status: 'pending',
@@ -76,7 +76,8 @@ void main() {
       );
 
       final s = exc.toString();
-      expect(s, contains('pending'));
+      expect(exc.status, 'pending');
+      expect(s, 'DeviceNotTrustedException([redacted])');
       
       
     });

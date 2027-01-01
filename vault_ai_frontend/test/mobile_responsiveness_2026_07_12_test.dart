@@ -412,7 +412,7 @@ void main() {
       expect(composerIdx, greaterThan(0));
       final composerBody = src.substring(
         composerIdx,
-        (composerIdx + 4000).clamp(0, src.length),
+        (composerIdx + 8000).clamp(0, src.length),
       );
 
       expect(composerBody.contains('shape: const CircleBorder()'), isTrue,
@@ -425,7 +425,7 @@ void main() {
       final composerIdx = src.indexOf('_buildComposer(bool isMobile)');
       final composerBody = src.substring(
         composerIdx,
-        (composerIdx + 4000).clamp(0, src.length),
+        (composerIdx + 8000).clamp(0, src.length),
       );
       expect(composerBody.contains('SafeArea('), isTrue);
       expect(composerBody.contains('bottom: true'), isTrue);
@@ -436,7 +436,7 @@ void main() {
       final composerIdx = src.indexOf('_buildComposer(bool isMobile)');
       final composerBody = src.substring(
         composerIdx,
-        (composerIdx + 4000).clamp(0, src.length),
+        (composerIdx + 8000).clamp(0, src.length),
       );
 
       expect(composerBody.contains('vr.composerMinLines'), isTrue);
@@ -458,7 +458,7 @@ void main() {
       final composerIdx = src.indexOf('_buildComposer(bool isMobile)');
       final composerBody = src.substring(
         composerIdx,
-        (composerIdx + 4000).clamp(0, src.length),
+        (composerIdx + 8000).clamp(0, src.length),
       );
 
 

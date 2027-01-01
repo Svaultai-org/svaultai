@@ -174,7 +174,7 @@ void main() {
       );
       await expectLater(
         client.authLogin(vaultName: 'QA-only', pin: '000123'),
-        throwsA(isA<AuthServiceUnavailableException>()),
+        kPrivateOnlyTransportRejectPin ? throwsStateError : throwsA(isA<AuthServiceUnavailableException>()),
       );
     });
     test('header takes precedence and message contains the exact retry', () {

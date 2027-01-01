@@ -1,3 +1,6 @@
+import 'package:cryptography/cryptography.dart';
+import 'package:vault_ai_frontend/services/session_termination.dart' as st;
+import 'package:vault_ai_frontend/services/zk_active_sk_vault.dart';
 import 'dart:async';
 import 'dart:convert';
 
@@ -127,6 +130,15 @@ Future<void> _withDashboard(WidgetTester tester, identity.Fixture fixture,
     ..billingLoadState = BillingLoadState.loaded
     ..billingIncludedBytes = kVaultStorageLimitBytes
     ..billingEffectiveLimitBytes = kVaultStorageLimitBytes;
+  st.SessionTermination.instance.bindSession(app.sessionToken!);
+  if (kPrivateOnlyUnlockEnabled) {
+    installZkPrivateOnlyUnlockKeys(
+      app: app, origin: ZkPrivateUnlockOrigin.login,
+      sessionToken: app.sessionToken!, vaultId: app.vaultId!,
+      vaultName: app.vaultName!, vaultHandle: app.vaultHandle!,
+      mvk: fixture.mvk, skVault: SecretKey(List.filled(32, 61)),
+    );
+  } else {
   await tester.runAsync(() => deriveAndInstallCryptoContext(
         vaultId: app.vaultId!,
         vaultName: app.vaultName!,
@@ -136,6 +148,7 @@ Future<void> _withDashboard(WidgetTester tester, identity.Fixture fixture,
         source: 'editor-feedback-regression-fixture',
       ));
   fixture.unlock();
+  }
   app.unlocked = true;
   setApiClientDeviceId('synthetic-editor-device');
   try {
@@ -189,6 +202,7 @@ Future<void> _withDashboard(WidgetTester tester, identity.Fixture fixture,
     app.unlocked = false;
     app.dispose();
     ZkActiveMvk.clear();
+    ZkActiveSkVault.clear();
     VaultCryptoRegistry.clear(reason: 'editor-feedback-fixture-cleanup');
     setApiClientDeviceId('');
     debugDefaultTargetPlatformOverride = previousPlatform;
@@ -206,6 +220,7 @@ void main() {
   });
   tearDown(() {
     ZkActiveMvk.clear();
+    ZkActiveSkVault.clear();
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(
             const MethodChannel('com.llfbandit.record/messages'), null);
@@ -267,8 +282,7 @@ void main() {
   for (final entry in {
     'update requirement': (
       identity.Fixture()
-        ..rejectCiphertextWrite = true
-        ..legacyConflictCode = 'update_app_required',
+        ..rejectCiphertextWrite = true,
       savedItemUpdateRequiredMessage
     ),
     'transport error': (_TransportFailureFixture(), _genericMessage),

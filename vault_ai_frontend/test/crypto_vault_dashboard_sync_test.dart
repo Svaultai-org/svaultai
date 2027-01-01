@@ -123,7 +123,7 @@ void main() {
     test('_loadFeatures schedules _fanOutInitialLiveRefresh', () {
       final src = _readLib('ui/crypto_wallet_engine_page.dart');
       expect(
-        src.contains('_fanOutInitialLiveRefresh()'),
+        src.contains('_fanOutInitialLiveRefresh(epoch)'),
         isTrue,
         reason: 'features load path must fan-out per-asset live '
             'refresh so dashboard cards match reality on open.',
@@ -197,7 +197,7 @@ void main() {
         'Future<void> _refreshLiveAssetState(String asset) async',
       );
       expect(start, greaterThan(0));
-      final scope = src.substring(start, start + 1600);
+      final scope = src.substring(start, start + 3200);
 
 
 

@@ -78,7 +78,7 @@ void main() {
               'table': 'uploaded_files',
               'rows': [
                 {
-                  'row_id': 'abc123',
+                  'row_id': 'abc123', 'row_version': 'fixture-v1',
                   'plaintext': {
                     'file_name': 'passport.pdf',
                     'saved_name': 'My Passport',
@@ -115,6 +115,7 @@ void main() {
       expect(rows.length, 1);
       final row = rows.first as Map;
       expect(row['row_id'], 'abc123');
+      expect(row['row_version'], 'fixture-v1');
       final ct = row['ciphertext'] as Map;
       expect(ct.containsKey('file_name_ciphertext'), isTrue);
       expect(ct.containsKey('saved_name_ciphertext'), isTrue);

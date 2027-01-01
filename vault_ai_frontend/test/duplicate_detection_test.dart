@@ -1,3 +1,8 @@
+import 'dart:convert';
+import 'package:http/testing.dart';
+import 'package:cryptography/cryptography.dart' show SecretKey;
+import 'package:vault_ai_frontend/api_client.dart' show VaultAIClient;
+import 'package:vault_ai_frontend/services/file_v2_writer.dart';
 
 
 import 'dart:io';
@@ -513,34 +518,30 @@ void main() {
     });
   });
 
-  group('Source guard: api_client.dart parses 409 duplicate_found', () {
-    test('throws DuplicateFoundUploadException for 409 envelope', () {
-      final file = File('lib/api_client.dart');
-      expect(file.existsSync(), isTrue);
-      final src = file.readAsStringSync();
-      expect(src, contains("class DuplicateFoundUploadException"));
-      expect(
-        src,
-        contains("'duplicate_found'"),
-        reason: 'the parser must recognise the backend\'s detail.code',
-      );
-      expect(src, contains('throw DuplicateFoundUploadException('));
+  group('Private uploads keep duplicate checks off the legacy wire', () {
+    test('an old upload with a duplicate choice fails before sending', () async {
+      var sent = false;
+      final client = VaultAIClient(baseUrl: 'https://example.invalid',
+        httpClient: MockClient((_) async {
+          sent = true;
+          throw StateError('Unexpected request');
+        }));
+      await expectLater(client.uploadVaultFile(
+        vaultName: 'fixture', pin: '123456', authToken: 'synthetic',
+        filename: 'QA-TEST.txt', fileBytes: Uint8List(4),
+        contentSha256: computeContentSha256(Uint8List(4)), duplicateAction: 'skip',
+      ), throwsA(isA<StateError>().having((e) => e.message, 'message', contains('encrypted V2'))));
+      expect(sent, isFalse);
     });
 
-    test('uploadVaultFile accepts contentSha256 + duplicateAction', () {
-      final file = File('lib/api_client.dart');
-      final src = file.readAsStringSync();
-      expect(src, contains('String? contentSha256'));
-      expect(src, contains('String? duplicateAction'));
-      expect(
-        src,
-        contains("request.fields['content_sha256'] = contentSha256"),
-      );
-      expect(
-        src,
-        contains(
-            "request.fields['duplicate_action'] = duplicateAction"),
-      );
+    test('V2 sends encrypted chunks without a plaintext duplicate fingerprint', () async {
+      final bytes = Uint8List.fromList([1, 2, 3, 4]);
+      final prepared = await FileV2Writer(SecretKey(List.filled(32, 1))).prepare(
+        fileId: FileV2Writer.newFileId(), fileName: 'QA-TEST.txt', bytes: bytes);
+      final wire = jsonEncode([prepared.toManifestBody(), prepared.chunkBody(0)]);
+      expect(wire, isNot(contains(computeContentSha256(bytes))));
+      expect(wire, isNot(contains('duplicate_action')));
+      expect(wire, contains('manifest_ciphertext'));
     });
   });
 

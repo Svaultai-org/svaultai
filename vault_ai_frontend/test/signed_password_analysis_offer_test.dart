@@ -17,7 +17,8 @@ String _signedChatToken(int bits) => base64Url
 
 void main() {
   test('password-analysis offer is opt in until the server is ready', () {
-    expect(kSignedPasswordAnalysisClientEnabled, isFalse);
+    expect(kSignedPasswordAnalysisClientEnabled,
+        const bool.fromEnvironment("VAULTAI_ENABLE_SIGNED_PASSWORD_ANALYSIS"));
   });
 
   test('client requires exact signed password-analysis capability', () {

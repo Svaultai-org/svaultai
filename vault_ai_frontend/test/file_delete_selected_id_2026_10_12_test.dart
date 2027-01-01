@@ -15,12 +15,20 @@ import 'package:vault_ai_frontend/l10n/app_localizations.dart';
 import 'package:vault_ai_frontend/main.dart';
 import 'package:vault_ai_frontend/services/session_termination.dart' as st;
 import 'package:vault_ai_frontend/services/zk_active_mvk.dart';
+import 'package:vault_ai_frontend/services/zk_active_sk_vault.dart';
 
 const _first = 'synthetic-file-first';
 const _second = 'synthetic-file-second';
 const _name = 'same-name.txt';
 
 class _App extends AppState {
+  @override
+  Future<String> verifyFileDeletion(String token, String pin) async {
+    expect(token, sessionToken);
+    expect(pin, '123456');
+    return 'synthetic-delete-proof';
+  }
+
   @override
   Future<void> refreshVaultStats() async {}
 }
@@ -42,13 +50,19 @@ class _Files {
   bool revoked = false;
 
   Future<http.Response> respond(http.Request request) async {
-    if (request.url.host != '127.0.0.1' || request.url.port != 1) {
+    if (request.url.host != 'localhost' || request.url.port != 8000) {
       throw StateError('Foreign destination refused');
     }
     Object data;
     switch ('${request.method} ${request.url.path}') {
-      case 'POST /list-files':
-        data = {'files': rows.map((r) => Map<String, dynamic>.of(r)).toList()};
+      case 'GET /vault/files/metadata':
+        data = {'records': [for (final r in rows) {...r, 'file_id': r['id']}], 'has_more': false};
+        break;
+      case 'GET /vault/file-v2':
+        data = {'files': [], 'has_more': false};
+        break;
+      case 'GET /vault/items/metadata':
+        data = {'records': [], 'has_more': false};
         break;
       case 'GET /folders':
         data = {'path': '', 'folders': [], 'files': rows};
@@ -59,7 +73,10 @@ class _Files {
       case 'GET /vault/ciphertext/vault-items':
         data = [];
         break;
-      case 'POST /manage/file/delete':
+      case 'POST /manage/file/delete-proof':
+        final payload = jsonDecode(request.body) as Map;
+        expect(payload['zk_proof_token'], 'synthetic-delete-proof');
+        expect(payload.containsKey('pin'), isFalse);
         deletes.add(request);
         await deleteGate?.future;
         if (revoked) {
@@ -80,7 +97,7 @@ class _Files {
 
 Future<_App> _fixture() async {
   final app = _App()
-    ..sessionToken = 'synthetic-file-token'
+    ..sessionToken = base64UrlEncode([3,39,...List.filled(48,7)])
     ..vaultId = 'synthetic-file-vault'
     ..vaultName = 'Synthetic file vault'
     ..vaultHandle = 'synthetic-file-handle'
@@ -89,29 +106,43 @@ Future<_App> _fixture() async {
     ..billingLoadState = BillingLoadState.loaded
     ..billingIncludedBytes = kVaultStorageLimitBytes
     ..billingEffectiveLimitBytes = kVaultStorageLimitBytes;
-  // Install the synthetic fixture with the portable PBKDF implementation.
-  // Android UI/controller variants below do not claim to test native KDF/FFI.
-  final platform = debugDefaultTargetPlatformOverride;
-  debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
-  try {
-    await deriveAndInstallCryptoContext(
+  if (kPrivateOnlyUnlockEnabled) {
+    st.SessionTermination.instance.bindSession(app.sessionToken!);
+    installZkPrivateOnlyUnlockKeys(
+      app: app,
+      origin: ZkPrivateUnlockOrigin.login,
+      sessionToken: app.sessionToken!,
       vaultId: app.vaultId!,
       vaultName: app.vaultName!,
-      pin: '123456',
-      pinSaltBase64: base64Encode(List.filled(16, 5)),
-      iterations: 1,
-      source: 'file-delete-regression-fixture',
-    );
-  } finally {
-    debugDefaultTargetPlatformOverride = platform;
-  }
-  ZkActiveMvk.set(
+      vaultHandle: app.vaultHandle!,
       mvk: SecretKey(List.filled(32, 5)),
-      vaultId: app.vaultId!,
-      vaultHandle: app.vaultHandle!);
-  // Match production AppState.setSession: authenticated requests carry a
-  // bound session, rather than an unbound standalone transport fixture.
-  st.SessionTermination.instance.bindSession(app.sessionToken!);
+      skVault: SecretKey(List.filled(32, 61)),
+    );
+  } else {
+    // Install the synthetic fixture with the portable PBKDF implementation.
+    // Android UI/controller variants below do not claim to test native KDF/FFI.
+    final platform = debugDefaultTargetPlatformOverride;
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    try {
+      await deriveAndInstallCryptoContext(
+        vaultId: app.vaultId!,
+        vaultName: app.vaultName!,
+        pin: '123456',
+        pinSaltBase64: base64Encode(List.filled(16, 5)),
+        iterations: 1,
+        source: 'file-delete-regression-fixture',
+      );
+    } finally {
+      debugDefaultTargetPlatformOverride = platform;
+    }
+    ZkActiveMvk.set(
+        mvk: SecretKey(List.filled(32, 5)),
+        vaultId: app.vaultId!,
+        vaultHandle: app.vaultHandle!);
+    // Match production AppState.setSession: authenticated requests carry a
+    // bound session, rather than an unbound standalone transport fixture.
+    st.SessionTermination.instance.bindSession(app.sessionToken!);
+  }
   app.unlocked = true;
   return app;
 }
@@ -154,6 +185,13 @@ Future<void> _send(WidgetTester tester, String text,
   await tester.enterText(find.byKey(const Key('chat_composer_field')), text);
   await tester.pump();
   await tester.tap(find.byKey(const Key('composer_send_button')));
+  await tester.pump();
+  final field = find.byKey(const Key('zk_action_pin_field'));
+  if (field.evaluate().isNotEmpty) {
+    await tester.pumpAndSettle();
+    await tester.enterText(field, '123456');
+    await tester.tap(find.text('Continue'));
+  }
   if (settle) {
     await tester.pumpAndSettle();
   } else {
@@ -181,6 +219,7 @@ Future<void> _withDashboard(
     app.unlocked = false;
     app.dispose();
     ZkActiveMvk.clear();
+    ZkActiveSkVault.clear();
     VaultCryptoRegistry.clear(reason: 'file-delete-regression-cleanup');
     setApiClientDeviceId('');
     await tester.binding.setSurfaceSize(null);
@@ -214,7 +253,7 @@ void main() {
       await _send(tester, 'yes');
       expect(files.deletes, hasLength(1));
       final request = files.deletes.single;
-      expect(request.headers['Authorization'], 'Bearer synthetic-file-token');
+      expect(request.headers['Authorization'], 'Bearer ${app.sessionToken}');
       final body = jsonDecode(request.body) as Map<String, dynamic>;
       expect(body['file_id'], _second);
       expect(body['vault_name'], '');

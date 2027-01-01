@@ -1,3 +1,5 @@
+import 'package:vault_ai_frontend/services/zk_pin_free_file_session.dart';
+import 'synthetic_release_offer.dart';
 import 'dart:async';
 import 'dart:convert';
 
@@ -20,9 +22,13 @@ import 'package:vault_ai_frontend/services/session_termination.dart'
 import 'package:vault_ai_frontend/services/vault_key_hierarchy.dart'
     as hierarchy;
 import 'package:vault_ai_frontend/services/zk_active_mvk.dart';
+import 'package:vault_ai_frontend/services/zk_active_sk_vault.dart';
 import 'package:vault_ai_frontend/ui/chat/chat_message_list.dart';
 
 class _App extends AppState {
+  @override
+  Future<bool> verifySavedItemAccess(String pin) async => pin == '123456';
+
   // Do not connect billing in this isolated saved-login fixture. Stats and
   // inventory use the real implementation and actual encrypted HTTP protocol.
   @override
@@ -42,7 +48,7 @@ class _Fixture {
 
   Future<void> unlock() async {
     app = _App()
-      ..sessionToken = 'synthetic-login-count-token'
+      ..sessionToken = syntheticReleaseOffer('synthetic-login-count-token')['session_token'] as String
       ..vaultId = 'synthetic-login-count-vault'
       ..vaultName = 'Synthetic login count'
       ..vaultHandle = 'synthetic-login-count-handle'
@@ -51,24 +57,40 @@ class _Fixture {
       ..billingLoadState = BillingLoadState.loaded
       ..billingIncludedBytes = kVaultStorageLimitBytes
       ..billingEffectiveLimitBytes = kVaultStorageLimitBytes;
-    final requestedPlatform = debugDefaultTargetPlatformOverride;
-    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
-    try {
-      // Software PBKDF2 only seeds this Mac VM fixture; the requested platform
-      // is restored before widget rendering. This is not a store-device test.
-      await deriveAndInstallCryptoContext(
+    if (kPrivateOnlyUnlockEnabled) {
+      sessions.SessionTermination.instance.bindSession(app.sessionToken!);
+      ZkPinFreeFileSession.instance.bind(sessionToken: app.sessionToken!,
+          listOffered: true, downloadOffered: true);
+      installZkPrivateOnlyUnlockKeys(
+        app: app,
+        origin: ZkPrivateUnlockOrigin.login,
+        sessionToken: app.sessionToken!,
         vaultId: app.vaultId!,
         vaultName: app.vaultName!,
-        pin: '123456',
-        pinSaltBase64: base64Encode(List<int>.filled(16, 9)),
-        iterations: 1,
-        source: 'login-dashboard-regression-fixture',
+        vaultHandle: app.vaultHandle!,
+        mvk: mvk,
+        skVault: SecretKey(List.filled(32, 61)),
       );
-    } finally {
-      debugDefaultTargetPlatformOverride = requestedPlatform;
+    } else {
+      final requestedPlatform = debugDefaultTargetPlatformOverride;
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      try {
+        // Software PBKDF2 only seeds this Mac VM fixture; the requested platform
+        // is restored before widget rendering. This is not a store-device test.
+        await deriveAndInstallCryptoContext(
+          vaultId: app.vaultId!,
+          vaultName: app.vaultName!,
+          pin: '123456',
+          pinSaltBase64: base64Encode(List<int>.filled(16, 9)),
+          iterations: 1,
+          source: 'login-dashboard-regression-fixture',
+        );
+      } finally {
+        debugDefaultTargetPlatformOverride = requestedPlatform;
+      }
+      ZkActiveMvk.set(
+          mvk: mvk, vaultId: app.vaultId!, vaultHandle: app.vaultHandle!);
     }
-    ZkActiveMvk.set(
-        mvk: mvk, vaultId: app.vaultId!, vaultHandle: app.vaultHandle!);
     app.unlocked = true;
     setApiClientDeviceId('synthetic-login-count-device');
   }
@@ -79,14 +101,11 @@ class _Fixture {
     Future<String> wrap(String text) async => hierarchy
         .b64urlEncode(await hierarchy.aesGcmWrap(key, utf8.encode(text)));
     rows.add({
-      'item_id': id,
+      'item_id': id, 'title_revision': 1, 'title_indexed': true,
       'item_type_ciphertext': await wrap(type),
       'service_ciphertext': await wrap(title),
       'payload_ciphertext': await wrap(jsonEncode({
-        'fields': {
-          'username': username,
-          'password': 'synthetic-secret'
-        },
+        'fields': {'username': username, 'password': 'synthetic-secret'},
       })),
     });
   }
@@ -96,13 +115,32 @@ class _Fixture {
       throw StateError('External destinations are blocked in this fixture');
     }
     requests.add(request);
+    if (request.url.path == '/vault/memory/legacy-copy/generation') return http.Response('{"generation":"0"}', 200);
+    if (request.url.path == '/vault/memory/legacy-copy/list') return http.Response('{"copies":[],"unavailable_count":0,"has_more":false,"next_after_memory_id":0}', 200);
     final route = '${request.method} ${request.url.path}';
     Object result;
     switch (route) {
+      case 'GET /vault-stats/zk':
       case 'POST /vault-stats':
         // Ciphertext item types are unreadable on the server, so its legacy
         // login statistic remains zero even after a real encrypted save.
         result = {'login_count': 0, 'file_count': 2, 'storage_used_bytes': 40};
+        break;
+      case 'GET /vault/files/metadata':
+        result = {'records': [], 'has_more': false};
+        break;
+      case 'GET /vault/file-v2':
+        result = {'files': []};
+        break;
+      case 'GET /vault/items/metadata':
+        if (failInventory) return http.Response('{}', 503);
+        result = {
+          'records': [
+            for (final row in rows) {...row, 'is_legacy': false, 'has_v2_payload': true}..remove('payload_ciphertext'),
+            for (final row in legacyRows) {...row, 'item_id': row['id'], 'is_legacy': true},
+          ],
+          'has_more': false,
+        };
         break;
       case 'POST /list-files':
         result = {'files': []};
@@ -122,8 +160,8 @@ class _Fixture {
         final body = Map<String, dynamic>.from(jsonDecode(request.body) as Map);
         final id = (body['item_id'] as num?)?.toInt() ?? nextId++;
         rows.removeWhere((row) => row['item_id'] == id);
-        rows.add({...body, 'item_id': id});
-        result = {'item_id': id, 'created': body['item_id'] == null};
+        rows.add({...body, 'item_id': id, 'title_revision': (body['expected_title_revision'] as int? ?? -1) + 1, 'title_indexed': true});
+        result = {'item_id': id, 'title_revision': 1, 'title_indexed': true, 'created': body['item_id'] == null};
         break;
       case 'POST /vault/ciphertext/vault-items/generated-drafts/finalize':
         final body = jsonDecode(request.body) as Map;
@@ -164,7 +202,7 @@ class _Fixture {
             request.url.path.startsWith('/vault/ciphertext/vault-items/')) {
           final id = int.parse(request.url.pathSegments.last);
           rows.removeWhere((row) => row['item_id'] == id);
-          result = {'deleted': true};
+          result = {'item_id': id, 'status': 'deleted'};
           break;
         }
         throw StateError('Unexpected isolated saved-login operation: $route');
@@ -180,6 +218,7 @@ class _Fixture {
     app.unlocked = false;
     app.dispose();
     ZkActiveMvk.clear();
+    ZkActiveSkVault.clear();
     VaultCryptoRegistry.clear(reason: 'saved-login-fixture-cleanup');
     setApiClientDeviceId('');
   }
@@ -197,6 +236,14 @@ Widget _dashboard(AppState app) => ChangeNotifierProvider<AppState>.value(
       ),
     );
 
+Future<void> _verifyIfPrompted(WidgetTester tester) async {
+  final field = find.byKey(const Key('zk_action_pin_field'));
+  if (field.evaluate().isEmpty) return;
+  await tester.enterText(field, '123456');
+  await tester.tap(find.text('Continue'));
+  await tester.pumpAndSettle();
+}
+
 Future<void> _send(WidgetTester tester, String text) async {
   await tester.pump(const Duration(seconds: 5));
   await tester.pumpAndSettle();
@@ -204,6 +251,7 @@ Future<void> _send(WidgetTester tester, String text) async {
   await tester.pump();
   await tester.tap(find.byKey(const Key('composer_send_button')));
   await tester.pumpAndSettle();
+    await _verifyIfPrompted(tester);
 }
 
 Future<void> _section(WidgetTester tester, String section) async {
@@ -301,8 +349,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(f.app.loginCount, 5);
         await _section(tester, 'dashboard');
-        final quickAction =
-            find.widgetWithText(OutlinedButton, 'Saved logins');
+        final quickAction = find.widgetWithText(OutlinedButton, 'Saved logins');
         await tester.ensureVisible(quickAction);
         await tester.pumpAndSettle();
         expect(quickAction.hitTestable(), findsOneWidget);
@@ -316,7 +363,8 @@ void main() {
         expect(page.logins.map((item) => item.itemId),
             unorderedEquals(['101', '102', '103', '104', '105']));
         for (var id = 101; id <= 105; id++) {
-          expect(find.byKey(ValueKey('secure_item_card_id_$id')), findsOneWidget);
+          expect(
+              find.byKey(ValueKey('secure_item_card_id_$id')), findsOneWidget);
           expect(find.text('Dashboard Service ${id - 100}'), findsOneWidget);
         }
         expect(find.text('No saved login matches "".'), findsNothing);
@@ -348,7 +396,6 @@ void main() {
       variant:
           TargetPlatformVariant({TargetPlatform.iOS, TargetPlatform.android}));
 
-
   testWidgets(
       'deleted specific login cannot retrieve or delete a shorter surviving title',
       (tester) async {
@@ -356,8 +403,7 @@ void main() {
     final f = _Fixture();
     await tester.runAsync(f.unlock);
     await tester.runAsync(() async {
-      await f.row(201, 'QA-TEST iPhone', 'login',
-          username: 'as-iPhone-edited');
+      await f.row(201, 'QA-TEST iPhone', 'login', username: 'as-iPhone-edited');
       await f.row(202, 'QA-TEST iPhone Final', 'login',
           username: 'final-specific-user');
       await f.row(203, 'NordVPN', 'login', username: 'nord-specific-user');
@@ -373,6 +419,7 @@ void main() {
       final card = chat().messages.last.payload!['card'] as Map;
       return (card['data'] as Map)['login'] as Map;
     }
+
     try {
       await f.run(() async {
         await tester.pumpWidget(_dashboard(f.app));
@@ -386,7 +433,8 @@ void main() {
             'Permanently delete the "QA-TEST iPhone Final" login? Reply yes or no.');
         await _send(tester, 'yes');
         expect(f.rows, originalSurvivors);
-        final deletes = f.requests.where((request) => request.method == 'DELETE');
+        final deletes =
+            f.requests.where((request) => request.method == 'DELETE');
         expect(deletes, hasLength(1));
         expect(deletes.single.url.path, '/vault/ciphertext/vault-items/202');
         for (final action in const ['Show', 'Delete']) {
@@ -506,6 +554,11 @@ void main() {
         final save =
             find.byKey(const Key('vault_chat_card_generated_login_save'));
         expect(save, findsOneWidget);
+        final data = (tester.widget<ChatMessageList>(find.byType(ChatMessageList))
+            .messages.last.payload!['card'] as Map)['data'] as Map;
+        final username = data['username'] as String;
+        final password = data['password'] as String;
+        expect(password.length, greaterThanOrEqualTo(24));
         f.pendingSave = Completer<void>();
         await tester.ensureVisible(save);
         await tester.pumpAndSettle();
@@ -539,8 +592,12 @@ void main() {
             findsNothing,
             reason: 'parent one-shot state survives section remount');
         await _send(tester, 'Show my Chat service login');
-        expect(find.text('synthetic-chat-user'), findsWidgets);
-        expect(f.requests.where((r) => r.url.path == '/chat'), hasLength(1),
+        expect(find.text(username), findsWidgets);
+        for (final request in f.requests) {
+          expect(request.body, isNot(contains(password)));
+          expect(request.body, isNot(contains(username)));
+        }
+        expect(f.requests.where((r) => r.url.path == '/chat'), isEmpty,
             reason:
                 'saved credential retrieval is local and does not resubmit draft');
         expect(tester.takeException(), isNull);
@@ -579,8 +636,8 @@ void main() {
                 r.method == 'POST' &&
                 r.url.path == '/vault/ciphertext/vault-items'),
             isEmpty);
-        expect(f.chatCalls, 2,
-            reason: 'one create and one draft cancellation only');
+        expect(f.chatCalls, 0,
+            reason: 'private draft creation and cancellation are local');
         expect(find.byKey(const Key('chat_composer_field')), findsOneWidget);
         expect(find.byKey(const Key('vault_chat_card_generated_login_save')),
             findsNothing);
@@ -630,6 +687,7 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(edit);
         await tester.pumpAndSettle();
+    await _verifyIfPrompted(tester);
         await tester.enterText(find.byKey(const Key('secure_item_edit_title')),
             'Manual service edited');
         await tester.tap(find.byKey(const Key('secure_item_edit_save')));
@@ -644,6 +702,7 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(remove);
         await tester.pumpAndSettle();
+    await _verifyIfPrompted(tester);
         expect(find.byKey(const Key('chat_composer_field')), findsOneWidget);
         await _send(tester, 'yes');
         expect(f.rows, isEmpty);

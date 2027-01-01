@@ -188,7 +188,8 @@ void main() {
       expect(src, contains('required String fileId'));
       expect(src, contains('required String pin'));
       expect(src, contains('required String authToken'));
-      expect(src, contains('/files/\$fileId/related'));
+      expect(src, isNot(contains('/files/\$fileId/related')));
+      expect(src, contains('private_content_guard.relatedFilesPrivateMessage'));
     });
 
     test('main.dart wires onShowRelated to a handler', () async {

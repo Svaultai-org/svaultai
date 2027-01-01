@@ -198,7 +198,7 @@ void main() {
   group('Privacy note — closed-set safe copy', () {
 
     testWidgets(
-        'privacy note explicitly disavows sending seed/spend/view keys',
+        'privacy note explains local view key use and spend key isolation',
         (tester) async {
       await tester.pumpWidget(_wrap(
         CryptoWalletEngineMoneroScannerCard(
@@ -209,8 +209,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(
         find.text(
-          'Svaultai does not send your seed, spend key, or view key '
-          'to a scanner.',
+          'When enabled, scanning uses your private view key on this device. Your spend key is not passed to the scanner.',
         ),
         findsOneWidget,
       );
@@ -363,8 +362,7 @@ void main() {
         'spend/view keys', () {
       expect(
         kMoneroScannerDaemonPrivacyNote,
-        'Svaultai does not send your seed, spend key, or view key '
-        'to a scanner.',
+        'When enabled, scanning uses your private view key on this device. Your spend key is not passed to the scanner.',
       );
     });
   });

@@ -22,6 +22,7 @@ class Fixture {
   final legacy = <Map<String, dynamic>>[];
   final writes = <http.Request>[];
   int finalizeFailures = 0;
+  bool inventoryUnavailable = false;
   bool lockDuringInventoryRead = false;
   bool rejectCiphertextWrite = false;
 
@@ -30,7 +31,7 @@ class Fixture {
     Future<String> wrap(String value) async => b64urlEncode(
         await aesGcmWrap(key, utf8.encode(value)));
     rows.add({
-      'item_id': id,
+      'item_id': id, 'title_revision': 1,
       'item_type_ciphertext': await wrap('login'),
       'service_ciphertext': await wrap(title),
       'payload_ciphertext': await wrap(jsonEncode({
@@ -45,13 +46,22 @@ class Fixture {
       throw StateError('Foreign destination blocked');
     }
     final path = request.url.path;
+    if (request.method == 'GET' && path == '/vault/files/metadata') {
+      return http.Response('{"records":[],"has_more":false}', 200);
+    }
+    if (request.method == 'GET' && path == '/vault/file-v2') {
+      return http.Response('{"files":[],"has_more":false}', 200);
+    }
     if (request.method == 'GET' && path == '/vault/ciphertext/vault-items') {
       return http.Response(jsonEncode(rows), 200);
     }
     if (request.method == 'GET' && path == '/vault/items/metadata') {
+      if (inventoryUnavailable) return http.Response('{}', 503);
       if (lockDuringInventoryRead) ZkActiveMvk.clear();
       return http.Response(jsonEncode({
-        'records': [for (final row in legacy) {
+        'records': [
+          for (final row in rows) {...row, 'has_v2_payload': true, 'is_legacy': false}..remove('payload_ciphertext'),
+          for (final row in legacy) {
           'item_id': row['id'], 'item_type': row['item_type'],
           'service': row['service'], 'is_legacy': true,
         }],
@@ -67,7 +77,7 @@ class Fixture {
       final body = jsonDecode(request.body) as Map<String, dynamic>;
       final id = body['item_id'] ?? 90;
       rows.removeWhere((row) => row['item_id'] == id);
-      rows.add({...body, 'item_id': id});
+      rows.add({...body, 'item_id': id, 'title_revision': (body['expected_title_revision'] as int? ?? 0) + 1});
       return http.Response(jsonEncode({'item_id': id, 'created': body['item_id'] == null}), 200);
     }
     if (path == '/vault/ciphertext/vault-items/generated-drafts/finalize') {
@@ -233,8 +243,11 @@ void main() {
   test('generated draft without private inventory stays retryable and never sends PIN', () async {
     final f = Fixture()..unlock();
     ZkPinFreeItemReadSession.instance.clear();
+    f.inventoryUnavailable = true;
     await expectLater(f.run(() => draft('not-saved')),
-        throwsA(isA<GeneratedLoginPrivateInventoryUnavailable>()));
+        kEnableKeylessSavedItemRead || kEnableZkPinFreeSavedItemIndex
+            ? throwsA(isA<Exception>().having((e) => e.toString(), 'metadata response', contains('503')))
+            : throwsA(isA<GeneratedLoginPrivateInventoryUnavailable>()));
     expect(f.writes, isEmpty);
     expect(f.rows, isEmpty);
   });
@@ -319,6 +332,10 @@ void main() {
     await f.run(() async {
       for (final type in ['wallet_account', 'crypto_note', 'crypto_sensitive_backup', 'private_note']) {
         for (final id in [null, 77]) {
+          if (id != null) {
+            f.rows.clear();
+            await f.row(id);
+          }
           await client.tryZkVaultItemCiphertextUpsert(
             baseUrl: client.baseUrl, authToken: 'synthetic',
             existingItemId: id, itemType: type, service: 'synthetic',

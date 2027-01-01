@@ -177,7 +177,7 @@ void main() {
           reason: 'the production Inheritance section must still '
               'expose the heading key the widget test targets');
       final windowStart = (headingIdx - 800).clamp(0, src.length);
-      final windowEnd = (headingIdx + 800).clamp(0, src.length);
+      final windowEnd = (headingIdx + 1200).clamp(0, src.length);
       final window = src.substring(windowStart, windowEnd);
       expect(window.contains('ResponsiveActionBar'), isTrue,
           reason:

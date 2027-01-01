@@ -21,6 +21,6 @@ void main() {
 
   test('new secure-item dialog does not fetch a nonexistent empty service', () {
     final source = File('lib/main.dart').readAsStringSync();
-    expect(source, contains('if (resolved.isEmpty && !createMode)'));
+    expect(source, matches(RegExp(r'if \(!createMode &&\s*\(resolved.isEmpty')));
   });
 }

@@ -480,7 +480,7 @@ void main() {
       final builder = page.$2;
       for (final d in kFullViewportMatrix) {
         testWidgets('$label @ ${d.name}', (tester) async {
-          final app = await _hydrated();
+          final app = (await tester.runAsync(_hydrated))!;
           await _pumpWithProvider(
               tester, builder(d.width < 600), app, d);
           expectNoOverflow(tester, context: '$label @ ${d.name}');

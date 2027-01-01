@@ -104,7 +104,7 @@ void main() {
 
   group('DevicePendingPage (default state)', () {
     _forEachPhone('renders without overflow', (tester, device) async {
-      final app = await _hydratedAppState();
+      final app = (await tester.runAsync(() => _hydratedAppState()))!;
       await _pumpWithState(
         tester,
         const DevicePendingPage(status: 'pending'),
@@ -118,7 +118,7 @@ void main() {
   group('DevicePendingPage (with long message)', () {
     _forEachPhone('renders long message without overflow',
         (tester, device) async {
-      final app = await _hydratedAppState();
+      final app = (await tester.runAsync(() => _hydratedAppState()))!;
       await _pumpWithState(
         tester,
         const DevicePendingPage(
@@ -139,7 +139,7 @@ void main() {
 
   group('MemoryPage (loading state)', () {
     _forEachPhone('renders without overflow', (tester, device) async {
-      final app = await _hydratedAppState();
+      final app = (await tester.runAsync(() => _hydratedAppState()))!;
       await _pumpWithState(
         tester,
         MemoryPage(
@@ -157,7 +157,7 @@ void main() {
 
   group('ExpiryPage (loading state)', () {
     _forEachPhone('renders without overflow', (tester, device) async {
-      final app = await _hydratedAppState();
+      final app = (await tester.runAsync(() => _hydratedAppState()))!;
       await _pumpWithState(
         tester,
         ExpiryPage(
@@ -175,7 +175,7 @@ void main() {
 
   group('ConciergePage (loading state)', () {
     _forEachPhone('renders without overflow', (tester, device) async {
-      final app = await _hydratedAppState();
+      final app = (await tester.runAsync(() => _hydratedAppState()))!;
       await _pumpWithState(
         tester,
         ConciergePage(

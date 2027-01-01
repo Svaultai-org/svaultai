@@ -9,7 +9,7 @@ import 'package:vault_ai_frontend/api_client.dart';
 import 'package:vault_ai_frontend/services/session_termination.dart' as st;
 import 'package:vault_ai_frontend/services/zk_active_mvk.dart' as zk;
 
-const token = 'synthetic-current-session';
+final token = base64UrlEncode(<int>[3, 39, ...List.filled(48, 7)]);
 final session = st.SessionTermination.instance;
 
 typedef Call = Future<Object?> Function(VaultAIClient client, bool Function() current);
@@ -29,9 +29,9 @@ final operations = <GuardedOperation>[
     (c, current) => c.getCryptoWalletAssetCatalog(authToken: token, responseIsCurrent: current)),
   GuardedOperation('features', 'GET', '/crypto/wallet/features',
     (c, current) => c.getCryptoWalletFeatures(authToken: token, responseIsCurrent: current)),
-  GuardedOperation('file delete', 'POST', '/manage/file/delete',
+  GuardedOperation('file delete', 'POST', '/manage/file/delete-proof',
     (c, current) => c.deleteVaultFile(vaultName: 'Synthetic', fileId: 'file',
-      pin: '000000', authToken: token, responseIsCurrent: current)),
+      zkProofToken: 'synthetic-proof', authToken: token, responseIsCurrent: current)),
   GuardedOperation('ciphertext rename', 'POST', '/vault/ciphertext/uploaded-files',
     (c, current) => c.nameVaultFile(vaultName: 'Synthetic', fileId: 'file',
       savedName: 'New name', pin: '000000', authToken: token,
@@ -47,7 +47,7 @@ final operations = <GuardedOperation>[
       data: {'title': 'Synthetic title', 'value': 'Synthetic value'}), needsKey: true),
   GuardedOperation('ciphertext saved item list', 'GET', '/vault/ciphertext/vault-items',
     (c, _) => c.listVaultSecureItems(vaultName: 'Synthetic', pin: '000000', authToken: token), needsKey: true),
-  GuardedOperation('saved item legacy inventory', 'POST', '/list-secure-items',
+  GuardedOperation('saved item legacy inventory', 'GET', '/vault/items/metadata',
     (c, _) => c.listVaultSecureItems(vaultName: 'Synthetic', pin: '000000', authToken: token), needsKey: true),
   GuardedOperation('generated draft private inventory', 'GET', '/vault/ciphertext/vault-items',
     (c, _) => c.saveGeneratedLoginDraftCiphertext(authToken: token,
@@ -83,7 +83,13 @@ void main() {
         final client = VaultAIClient(baseUrl: 'https://example.invalid',
           walletResponseIsCurrent: () => current,
           httpClient: MockClient((request) {
-            if (request.method == operation.method && request.url.path == operation.path) {
+            if (request.url.path == '/vault/memory/legacy-copy/generation') {
+                return Future.value(http.Response('{"generation":"0"}', 200));
+              }
+              if (request.url.path == '/vault/memory/legacy-copy/list') {
+                return Future.value(http.Response('{"copies":[],"unavailable_count":0,"has_more":false,"next_after_memory_id":0}', 200));
+              }
+              if (request.method == operation.method && request.url.path == operation.path) {
               started.complete();
               return response.future;
             }
@@ -94,7 +100,9 @@ void main() {
             throw StateError('Unexpected fixture request');
           }));
         final rejected = expectLater(operation.call(client, () => current), throwsStateError);
-        await started.future;
+        await started.future.timeout(const Duration(seconds: 3), onTimeout: () {
+          fail('No fixture request for ${operation.method} ${operation.path}');
+        });
         // The current bearer and session epoch stay unchanged. Only the
         // captured operation/key lease expires, as on lock or selection change.
         current = false;

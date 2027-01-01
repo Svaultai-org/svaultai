@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:vault_ai_frontend/api_client.dart';
+import 'package:vault_ai_frontend/services/zk_auth_service.dart' show kSignedBeneficiaryClientEnabled;
 import 'package:vault_ai_frontend/services/file_v2_writer.dart';
 import 'package:vault_ai_frontend/services/zk_action_proof_prompt.dart';
 import 'package:vault_ai_frontend/services/zk_active_mvk.dart';
@@ -78,7 +79,7 @@ void main() {
     expect(prompts, 1);
     expect(cacheReads, 0);
     expect(requests, hasLength(1));
-    expect(requests.single.url.path, '/beneficiary/list-mine');
+    expect(requests.single.url.path, kEnableZkPrivateOnlyUnlock || kSignedBeneficiaryClientEnabled ? '/beneficiary/proof/list-mine' : '/beneficiary/list-mine');
     expect(jsonDecode(requests.single.body), {
       'zk_proof_token': 'synthetic-opaque-proof',
     });

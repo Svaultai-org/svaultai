@@ -47,13 +47,18 @@ void main() {
           );
           await expectLater(
             client.authLogin(vaultName: 'synthetic-vault', pin: '654321'),
-            throwsA(isA<AuthServiceUnavailableException>()),
+            kPrivateOnlyTransportRejectPin ? throwsStateError : throwsA(isA<AuthServiceUnavailableException>()),
           );
         },
         zoneSpecification: ZoneSpecification(
           print: (_, __, ___, line) => lines.add(line),
         ),
       );
+      if (kPrivateOnlyTransportRejectPin) {
+        expect(sent, isNull);
+        expect(lines.join(), isNot(contains('654321')));
+        return;
+      }
       expect(sent, isNotNull);
       expect(sent!.url.path, '/auth/login');
       final body = jsonDecode(sent!.body) as Map<String, dynamic>;

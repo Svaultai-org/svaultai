@@ -1,3 +1,7 @@
+import 'package:vault_ai_frontend/services/zk_pin_free_file_session.dart';
+import 'synthetic_release_offer.dart';
+import 'package:vault_ai_frontend/services/session_termination.dart' as st;
+import 'package:vault_ai_frontend/services/zk_active_sk_vault.dart';
 import 'dart:convert';
 
 import 'package:cryptography/cryptography.dart';
@@ -59,13 +63,25 @@ class _DashboardNetwork {
     requests.add(request);
     if (request.url.host != Uri.parse(backendBaseUrl).host ||
         request.headers['Authorization'] !=
-            'Bearer material-boundary-synthetic-session' ||
+            "Bearer ${syntheticReleaseOffer('material-boundary-synthetic-session')['session_token']}" ||
         request.headers['X-Device-Id'] !=
             'material-boundary-synthetic-device') {
       throw StateError('Only the synthetic dashboard destination is allowed');
     }
     Object body;
     switch ('${request.method} ${request.url.path}') {
+      case 'GET /vault/files/metadata':
+      case 'GET /vault/items/metadata':
+        body = {'records': [], 'has_more': false};
+      case 'GET /vault/file-v2':
+        body = {'files': [], 'has_more': false};
+      case 'GET /vault/wallet-v2':
+        body = {'wallets': []};
+      case 'GET /vault/memory/legacy-copy/generation':
+        body = {'generation': '0'};
+      case 'GET /vault/memory/legacy-copy/list':
+        body = {'copies': [], 'unavailable_count': 0, 'has_more': false, 'next_after_memory_id': 0};
+      case 'GET /vault-stats/zk':
       case 'POST /vault-stats':
         body = {'login_count': 0, 'file_count': 0, 'storage_used_bytes': 0};
       case 'GET /billing/me':
@@ -116,7 +132,7 @@ class _DashboardNetwork {
 
 Future<AppState> _dashboardState() async {
   final app = AppState()
-    ..sessionToken = 'material-boundary-synthetic-session'
+    ..sessionToken = syntheticReleaseOffer('material-boundary-synthetic-session')['session_token'] as String
     ..vaultId = 'material-boundary-synthetic-vault'
     ..vaultName = 'Material boundary fixture'
     ..vaultHandle = 'material-boundary-synthetic-handle'
@@ -127,6 +143,17 @@ Future<AppState> _dashboardState() async {
     ..billingPurchasedBytes = 50 * kVaultStorageLimitBytes
     ..billingIncludedBytes = kVaultStorageLimitBytes
     ..billingEffectiveLimitBytes = 51 * kVaultStorageLimitBytes;
+  st.SessionTermination.instance.bindSession(app.sessionToken!);
+    ZkPinFreeFileSession.instance.bind(sessionToken: app.sessionToken!,
+        listOffered: true, downloadOffered: true);
+  if (kPrivateOnlyUnlockEnabled) {
+    installZkPrivateOnlyUnlockKeys(
+      app: app, origin: ZkPrivateUnlockOrigin.login, sessionToken: app.sessionToken!,
+      vaultId: app.vaultId!, vaultName: app.vaultName!, vaultHandle: app.vaultHandle!,
+      mvk: SecretKey(List.generate(32, (index) => index + 1)),
+      skVault: SecretKey(List.filled(32, 61)),
+    );
+  } else {
   await deriveAndInstallCryptoContext(
     vaultId: app.vaultId!,
     vaultName: app.vaultName!,
@@ -140,6 +167,7 @@ Future<AppState> _dashboardState() async {
     vaultId: app.vaultId!,
     vaultHandle: app.vaultHandle!,
   );
+  }
   setApiClientDeviceId('material-boundary-synthetic-device');
   app.unlocked = true;
   return app;
@@ -167,6 +195,7 @@ void main() {
   tearDown(() {
     AssetLiveStore.instance.clear();
     ZkActiveMvk.clear();
+    ZkActiveSkVault.clear();
     VaultCryptoRegistry.clear(reason: 'material-boundary-test-cleanup');
     setApiClientDeviceId('');
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
@@ -272,10 +301,10 @@ void main() {
       expect(network.unexpected, isEmpty);
       final chatRequests =
           network.requests.where((r) => r.url.path == '/chat').toList();
-      expect(chatRequests, hasLength(1),
-          reason: 'One chip tap must dispatch exactly one synthetic chat.');
-      expect(chatRequests.single.body, isNot(contains('Show my ETH balance')),
-          reason: 'The production send path must encrypt the prompt.');
+      expect(chatRequests, isEmpty, reason: 'Do not send private prompts to legacy chat');
+      for (final request in network.requests) {
+        expect(request.body, isNot(contains('Show my ETH balance')));
+      }
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump();

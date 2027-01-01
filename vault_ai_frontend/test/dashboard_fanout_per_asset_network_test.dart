@@ -224,14 +224,14 @@ void main() {
     test('_fanOutInitialLiveRefresh is Future<void> and awaits each '
         'refresh — parallel fire-and-forget is gone', () {
       final src = _readLib('ui/crypto_wallet_engine_page.dart');
-      final start = src.indexOf('_fanOutInitialLiveRefresh(');
+      final start = src.indexOf('Future<void> _fanOutInitialLiveRefresh(');
       expect(start, greaterThan(0));
 
 
       final scope = src.substring(start, start + 900);
 
       expect(
-        scope.contains('Future<void> _fanOutInitialLiveRefresh()'),
+        scope.contains('Future<void> _fanOutInitialLiveRefresh(int epoch)'),
         isTrue,
         reason: 'fan-out must be async so we can await per-asset — '
             'firing 4 receive calls in parallel slams a cold backend '

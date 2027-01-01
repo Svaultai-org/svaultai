@@ -136,18 +136,18 @@ void main() {
       final src = _readLib('main.dart');
       expect(src, contains("'/': (_) => const LandingPage()"));
       expect(src, contains("initialRoute: resolveInitialAppRoute(isWeb: kIsWeb)"));
-      expect(src, contains("'/login': (_) => const LoginPage()"));
-      expect(src, contains("'/signup': (_) => const SignupPage()"));
-      expect(src, contains("'/unlock': (_) => const UnlockPage()"));
-      expect(src, contains("'/pin': (_) => const PinGatePage()"));
-      expect(src, contains("'/storage': (_) => const StoragePage()"));
+      expect(src, contains("'/login': (_) => privateRoute(const LoginPage())"));
+      expect(src, contains("'/signup': (_) => privateRoute(const SignupPage())"));
+      expect(src, contains("'/unlock': (_) => privateRoute(const UnlockPage())"));
+      expect(src, contains("'/pin': (_) => privateRoute(const PinGatePage())"));
+      expect(src, contains("'/storage': (_) => privateRoute(const StoragePage())"));
     });
 
     test('"/auth" is kept as a back-compat alias of LoginPage', () {
       
       
       final src = _readLib('main.dart');
-      expect(src, contains("'/auth': (_) => const LoginPage()"));
+      expect(src, contains("'/auth': (_) => privateRoute(const LoginPage())"));
     });
 
     test('MaterialApp wires appRouteObserver into navigatorObservers',
@@ -155,7 +155,7 @@ void main() {
       final src = _readLib('main.dart');
       expect(
         src,
-        contains('navigatorObservers: [appRouteObserver]'),
+        contains('navigatorObservers: [\n        appRouteObserver,'),
         reason: 'appRouteObserver must be wired into MaterialApp '
                 'or didPopNext never fires',
       );

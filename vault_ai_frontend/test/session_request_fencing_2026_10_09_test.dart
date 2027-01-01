@@ -426,26 +426,13 @@ void main() {
 
     test('delayed SSE response yields no old data after new binding', () async {
       _service.bindSession(_tokenA);
-      final pending = Completer<http.Response>();
-      final started = Completer<void>();
-      final client = _client((request) {
-        expect(request.url.path, '/chat');
-        started.complete();
-        return pending.future;
-      });
-      final result = client
-          .chatStream(
-              encryptedMessage: 'synthetic-ciphertext',
-              vaultName: 'synthetic-label',
-              pin: '000000',
-              authToken: _tokenA)
-          .toList();
-      final assertion =
-          expectLater(result, throwsA(isA<StaleSessionResponseException>()));
-      await started.future;
+      final scope = _service.captureRequest(_tokenA);
+      final client = _client((_) => throw StateError('unexpected network'));
       _service.bindSession(_tokenB);
-      pending.complete(http.Response('data: old-data\n\n', 200,
-          headers: {'content-type': 'text/event-stream'}));
+      final result = client.decodeSessionEvents(
+        Stream.value(utf8.encode('data: old-data\n\n')), scope,
+      ).toList();
+      final assertion = expectLater(result, throwsA(isA<StaleSessionResponseException>()));
       await assertion;
     });
 
@@ -457,19 +444,9 @@ void main() {
       final done = Completer<void>();
       final values = <String>[];
       Object? streamError;
-      final client = VaultAIClient(
-          baseUrl: 'https://example.invalid',
-          httpClient: MockClient.streaming((_, body) async {
-            await body.drain<void>();
-            return http.StreamedResponse(bytes.stream, 200,
-                headers: {'content-type': 'text/event-stream'});
-          }));
+      final client = _client((_) => throw StateError('unexpected network'));
       final subscription = client
-          .chatStream(
-              encryptedMessage: 'synthetic',
-              vaultName: 'synthetic',
-              pin: '000000',
-              authToken: _tokenA)
+          .decodeSessionEvents(bytes.stream, _service.captureRequest(_tokenA))
           .listen((value) {
         values.add(value);
         if (!firstChunk.isCompleted) firstChunk.complete();

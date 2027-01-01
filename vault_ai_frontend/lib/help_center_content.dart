@@ -47,7 +47,7 @@ class FaqEntry {
 // existing IDs stable; these entries are rendered and searched locally.
 const kFrontendCapabilityFaqIds = <String>{
   'what-is-memory', 'how-inheritance-works', 'what-is-concierge',
-  'concierge-password-checks', 'gold-and-silver-tokens', 'assets-coming-soon',
+  'concierge-password-checks', 'gold-and-silver-tokens', 'assets-coming-soon', 'what-is-support-id',
 };
 
 // Reviewed release coverage takes precedence over older generated translations.
@@ -425,7 +425,7 @@ const List<FaqEntry> kFaqEntries = <FaqEntry>[
         'Ethereum tokens. For enabled assets, view your balance, network, '
         'receive address and transaction history, or prepare a send you '
         'confirm and sign on your device. Assets is non-custodial and is '
-        'not a marketplace, bank or exchange. Categories marked Coming soon '
+        'not a marketplace, bank or exchange. Categories marked Currently unavailable '
         'do not yet have a working wallet integration.',
   ),
   FaqEntry(
@@ -439,7 +439,7 @@ const List<FaqEntry> kFaqEntries = <FaqEntry>[
         'ERC20 token, both on Ethereum mainnet. Only the actions enabled '
         'for that asset and network are available. Network, provider and '
         'issuer restrictions can make transfers unavailable. Other '
-        'categories remain Coming soon, not live holdings integrations.',
+        'categories remain Currently unavailable, not live holdings integrations.',
   ),
   FaqEntry(
     id: 'is-crypto-custodial',
@@ -511,11 +511,11 @@ const List<FaqEntry> kFaqEntries = <FaqEntry>[
   FaqEntry(
     id: 'assets-coming-soon',
     category: 'crypto',
-    question: 'What does Coming soon mean in Assets?',
+    question: 'What does Currently unavailable mean in Assets?',
     answer: 'Tokenized Real Estate, Diamonds and Gemstones, Artwork, Watches '
         'and Collectibles, Vehicles and Equipment, Inventory and Supply '
         'Chain Goods, and Securities and Equities do not yet have verified '
-        'wallet integrations in this release. Their Coming soon pages do '
+        'wallet integrations in this release. Their Currently unavailable pages do '
         'not show a balance, receive address, send action or transaction '
         'history. Saving a photo, document or certificate in Files does not '
         'create ownership of a tokenized asset.',

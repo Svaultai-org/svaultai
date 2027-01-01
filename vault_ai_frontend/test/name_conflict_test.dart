@@ -1,3 +1,5 @@
+import 'package:cryptography/cryptography.dart' show SecretKey;
+import 'package:vault_ai_frontend/services/file_v2_writer.dart';
 
 
 import 'dart:io';
@@ -510,16 +512,16 @@ void main() {
     });
   });
 
-  group('Source guard: api_client.dart parses 409 name_conflict', () {
-    test('throws NameConflictUploadException for code=name_conflict',
-        () {
-      final file = File('lib/api_client.dart');
-      expect(file.existsSync(), isTrue);
-      final src = file.readAsStringSync();
-      expect(src, contains('class NameConflictUploadException'));
-      expect(src, contains("'name_conflict'"));
-      expect(src, contains('throw NameConflictUploadException('));
-    });
+  test('two private files with the same name keep distinct IDs and hide the name', () async {
+    final writer = FileV2Writer(SecretKey(List.filled(32, 3)));
+    final files = [for (var i = 0; i < 2; i++) await writer.prepare(
+      fileId: FileV2Writer.newFileId(), fileName: 'QA-TEST-same.txt',
+      bytes: Uint8List.fromList([i]))];
+    expect(files.first.fileId, isNot(files.last.fileId));
+    for (final file in files) {
+      expect(file.toManifestBody().toString(), isNot(contains('QA-TEST-same.txt')));
+      expect(file.toManifestBody()['file_id'], file.fileId);
+    }
   });
 
   group('Source guard: main.dart wires the resolver + dialog', () {

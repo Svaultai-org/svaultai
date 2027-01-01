@@ -400,7 +400,7 @@ void main() {
 
       final scope = src.substring(
         clearSessionStart,
-        (clearSessionStart + 2000).clamp(0, src.length),
+        src.indexOf('\n  }\n', clearSessionStart),
       );
       final hooksIdx = scope.indexOf('_runShutdownHooks();');
       final tokenIdx = scope.indexOf('sessionToken = null;');

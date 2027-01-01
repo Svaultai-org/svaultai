@@ -497,7 +497,7 @@ void main() {
     expect(find.text('Trade'), findsNothing);
   });
   testWidgets(
-      'unsupported inventory and securities say Coming soon and have no wallet actions',
+      'unsupported inventory and securities say Currently unavailable and have no wallet actions',
       (tester) async {
     final client = _Client();
     await tester.pumpWidget(_app(AssetsPage(
@@ -515,7 +515,7 @@ void main() {
               of: find.byType(AssetsPage), matching: find.byType(Scrollable)));
       await tester.tap(find.byKey(Key('assets_category_${category.id}')));
       await tester.pumpAndSettle();
-      expect(find.text('Coming soon'), findsOneWidget);
+      expect(find.text('Currently unavailable'), findsOneWidget);
       expect(find.text('Receive'), findsNothing);
       expect(find.text('Send'), findsNothing);
       await tester.pageBack();

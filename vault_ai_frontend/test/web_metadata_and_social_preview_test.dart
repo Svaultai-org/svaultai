@@ -3,18 +3,15 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
-
-
-
-
-
-
 File _webFile(String relative) {
   return File('web/$relative');
 }
 
 void main() {
   group('web/index.html metadata', () {
+    const title = 'SVaultAI — Encrypted Digital Vault';
+    const description =
+        'An encrypted digital vault for files, photos, logins, memories, digital assets and crypto. AI chat and optional beneficiary access. Free base vault.';
     late String html;
 
     setUpAll(() async {
@@ -24,18 +21,15 @@ void main() {
       html = await f.readAsString();
     });
 
-    test('title is Svaultai', () {
-
-      expect(html, contains('<title>Svaultai</title>'));
+    test('title is SVaultAI', () {
+      expect(html, contains('<title>$title</title>'));
     });
 
-    test('meta description is the Svaultai copy', () {
+    test('meta description is the SVaultAI copy', () {
       expect(
         html,
         contains(
-          'Svaultai is a private digital vault for securely storing '
-          'and managing passwords, documents, IDs, files, secure '
-          'notes, and crypto wallet records.',
+          'name="description" content="$description"',
         ),
       );
     });
@@ -43,20 +37,20 @@ void main() {
     test('canonical URL points at svaultai.com', () {
       expect(
         html,
-        contains('<link rel="canonical" href="https://svaultai.com">'),
+        contains('<link rel="canonical" href="https://app.svaultai.com/">'),
       );
     });
 
-    test('theme-color is the Svaultai brand accent #10A37F', () {
+    test('theme-color is the SVaultAI brand canvas #0F1115', () {
       expect(
         html,
-        contains('<meta name="theme-color" content="#10A37F">'),
+        contains('<meta name="theme-color" content="#0F1115">'),
       );
     });
 
     group('Open Graph tags', () {
-      test('og:title = Svaultai', () {
-        expect(html, contains('property="og:title" content="Svaultai"'));
+      test('og:title = SVaultAI', () {
+        expect(html, contains('property="og:title" content="$title"'));
       });
 
       test('og:description = tagline', () {
@@ -64,7 +58,7 @@ void main() {
           html,
           contains(
             'property="og:description" '
-            'content="Your private AI-powered digital vault."',
+            'content="$description"',
           ),
         );
       });
@@ -73,19 +67,19 @@ void main() {
         expect(html, contains('property="og:type" content="website"'));
       });
 
-      test('og:url = https://svaultai.com', () {
+      test('og:url = https://app.svaultai.com/', () {
         expect(
           html,
-          contains('property="og:url" content="https://svaultai.com"'),
+          contains('property="og:url" content="https://app.svaultai.com/"'),
         );
       });
 
-      test('og:image = https://svaultai.com/og-image.png', () {
+      test('og:image = https://app.svaultai.com/og-image.png', () {
         expect(
           html,
           contains(
             'property="og:image" '
-            'content="https://svaultai.com/og-image.png"',
+            'content="https://app.svaultai.com/og-image.png"',
           ),
         );
       });
@@ -95,8 +89,8 @@ void main() {
         expect(html, contains('property="og:image:height" content="630"'));
       });
 
-      test('og:site_name = Svaultai', () {
-        expect(html, contains('property="og:site_name" content="Svaultai"'));
+      test('og:site_name = SVaultAI', () {
+        expect(html, contains('property="og:site_name" content="SVaultAI"'));
       });
     });
 
@@ -108,8 +102,8 @@ void main() {
         );
       });
 
-      test('twitter:title = Svaultai', () {
-        expect(html, contains('name="twitter:title" content="Svaultai"'));
+      test('twitter:title = SVaultAI', () {
+        expect(html, contains('name="twitter:title" content="$title"'));
       });
 
       test('twitter:description = tagline', () {
@@ -117,50 +111,53 @@ void main() {
           html,
           contains(
             'name="twitter:description" '
-            'content="Your private AI-powered digital vault."',
+            'content="$description"',
           ),
         );
       });
 
-      test('twitter:image = https://svaultai.com/og-image.png', () {
+      test('twitter:image = https://app.svaultai.com/og-image.png', () {
         expect(
           html,
           contains(
             'name="twitter:image" '
-            'content="https://svaultai.com/og-image.png"',
+            'content="https://app.svaultai.com/og-image.png"',
           ),
         );
       });
     });
 
     group('Apple / PWA tags', () {
-      test('apple-mobile-web-app-title = Svaultai', () {
+      test('apple-mobile-web-app-title = SVaultAI', () {
         expect(
           html,
           contains(
-            'name="apple-mobile-web-app-title" content="Svaultai"',
+            'name="apple-mobile-web-app-title" content="SVaultAI"',
           ),
         );
       });
 
-      test('application-name = Svaultai', () {
+      test('application-name = SVaultAI', () {
         expect(
           html,
-          contains('name="application-name" content="Svaultai"'),
+          contains('name="application-name" content="SVaultAI"'),
         );
       });
 
-      test('apple-touch-icon points at the 192px PWA icon', () {
+      test('apple-touch-icon points at the 180px Apple icon', () {
         expect(
           html,
           contains(
-            'rel="apple-touch-icon" href="icons/Icon-192.png"',
+            'rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png"',
           ),
         );
       });
 
-      test('favicon.png is referenced (Svaultai-branded)', () {
-        expect(html, contains('rel="icon" type="image/png" href="favicon.png"'));
+      test('favicon-32x32.png is referenced (SVaultAI-branded)', () {
+        expect(
+            html,
+            contains(
+                'rel="icon" type="image/png" sizes="32x32" href="favicon-32x32.png"'));
       });
 
       test('manifest.json is linked', () {
@@ -192,16 +189,17 @@ void main() {
       manifest = jsonDecode(await f.readAsString()) as Map<String, dynamic>;
     });
 
-    test('name = Svaultai', () {
-      expect(manifest['name'], 'Svaultai');
+    test('name = SVaultAI', () {
+      expect(manifest['name'], 'SVaultAI');
     });
 
-    test('short_name = Svaultai', () {
-      expect(manifest['short_name'], 'Svaultai');
+    test('short_name = SVaultAI', () {
+      expect(manifest['short_name'], 'SVaultAI');
     });
 
-    test('description is the Svaultai copy', () {
-      expect(manifest['description'], 'Svaultai private digital vault');
+    test('description is the SVaultAI copy', () {
+      expect(manifest['description'],
+          'SVaultAI: your private Digital Vault, supported non-custodial Assets and optional Concierge password checks.');
     });
 
     test('start_url = /', () {
@@ -212,8 +210,8 @@ void main() {
       expect(manifest['display'], 'standalone');
     });
 
-    test('theme_color matches the brand accent #10A37F', () {
-      expect(manifest['theme_color'], '#10A37F');
+    test('theme_color matches the brand canvas #0F1115', () {
+      expect(manifest['theme_color'], '#0F1115');
     });
 
     test('background_color matches the brand canvas #0F1115', () {
@@ -226,7 +224,8 @@ void main() {
       expect(asJson, isNot(contains('a new flutter project')));
     });
 
-    test('icons list includes both 192 and 512 and their maskable variants', () {
+    test('icons list includes both 192 and 512 and their maskable variants',
+        () {
       final icons = manifest['icons'] as List;
       final sources = icons.map((e) => (e as Map)['src']).toSet();
       expect(sources, contains('icons/Icon-192.png'));
@@ -243,7 +242,6 @@ void main() {
       final bytes = await f.readAsBytes();
       expect(bytes.isNotEmpty, isTrue);
 
-
       expect(bytes.length, greaterThan(120));
     });
 
@@ -251,13 +249,11 @@ void main() {
       final f = _webFile('og-image.png');
       expect(await f.exists(), isTrue,
           reason:
-              'og-image.png must exist so link unfurls show the Svaultai card '
+              'og-image.png must exist so link unfurls show the SVaultAI card '
               'on iMessage, WhatsApp, Slack, Discord, Facebook, LinkedIn, X.');
       final bytes = await f.readAsBytes();
       expect(bytes.length, greaterThan(2000),
           reason: 'og-image.png must be a real branded image, not a stub');
-
-
 
       final w = bytes[16] << 24 | bytes[17] << 16 | bytes[18] << 8 | bytes[19];
       final h = bytes[20] << 24 | bytes[21] << 16 | bytes[22] << 8 | bytes[23];
@@ -275,19 +271,18 @@ void main() {
         final f = _webFile(name);
         expect(await f.exists(), isTrue, reason: '$name must exist');
         final bytes = await f.readAsBytes();
-        expect(bytes.length, greaterThan(500), reason: '$name must not be a stub');
+        expect(bytes.length, greaterThan(500),
+            reason: '$name must not be a stub');
       }
     });
 
     test('favicon and PWA icons are branded (heuristic size check)', () async {
-
       final favicon = await _webFile('favicon.png').readAsBytes();
       expect(favicon.length, greaterThan(200));
 
-
       final icon512 = await _webFile('icons/Icon-512.png').readAsBytes();
       expect(icon512.length, greaterThan(2000),
-          reason: 'Icon-512.png should be a proper Svaultai mark, not a stub');
+          reason: 'Icon-512.png should be a proper SVaultAI mark, not a stub');
     });
   });
 }

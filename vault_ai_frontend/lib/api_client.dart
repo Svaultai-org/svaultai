@@ -2449,8 +2449,15 @@ class VaultAIClient {
       ));
     }
 
-    final lineStream =
-        response.stream.transform(utf8.decoder).transform(const LineSplitter());
+    yield* decodeSessionEvents(response.stream, requestScope);
+  }
+
+  Stream<String> decodeSessionEvents(
+    Stream<List<int>> bytes,
+    st.SessionRequestScope? requestScope,
+  ) async* {
+    _assertCurrentRequest(requestScope);
+    final lineStream = bytes.transform(utf8.decoder).transform(const LineSplitter());
 
     await for (final line in lineStream) {
       _assertCurrentRequest(requestScope);
@@ -3858,7 +3865,7 @@ class VaultAIClient {
     return jsonDecode(response.body) as Map<String, dynamic>;
   }
 
-  // Inheritance release flow (Phase 2).
+  // Inheritance release flow.
   //
   // All endpoints require a session token; state transitions are
   // authoritative on the server. The server never returns decrypted
@@ -8786,16 +8793,17 @@ class VaultAIClient {
 
 
 class PrivateUploadWriteQueue {
-  Future<void> _tail = Future<void>.value();
+  Future<void>? _tail;
 
   Future<T> run<T>(Future<T> Function() operation) async {
     final previous = _tail;
     final done = Completer<void>();
     _tail = done.future;
     try {
-      await previous;
+      if (previous != null) await previous;
       return await operation();
     } finally {
+      if (identical(_tail, done.future)) _tail = null;
       done.complete();
     }
   }

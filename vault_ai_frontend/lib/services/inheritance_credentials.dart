@@ -187,9 +187,6 @@ Future<InheritanceCredentialPackage> encryptInheritanceCredentials({
 /// `services/inheritance_rewrap.dart`) so the owner and beneficiary
 /// paths use the exact same info-label + envelope layout.
 ///
-/// This is exposed for round-trip testing today. Phase 2 will call
-/// it from the beneficiary reveal path once the release endpoints
-/// exist.
 class DecryptedInheritanceCredentials {
   final int version;
   final String username;

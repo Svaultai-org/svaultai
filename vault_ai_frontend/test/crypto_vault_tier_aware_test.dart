@@ -51,10 +51,10 @@ void main() {
   
   
   group('Operator-pinned constants', () {
-    test('Active status + Open Crypto Vault button label are present',
+    test('Active status + Open Assets button label are present',
         () {
       expect(kCryptoVaultActiveStatus, 'Active');
-      expect(kCryptoVaultOpenCryptoVaultLabel, 'Open Crypto Vault');
+      expect(kCryptoVaultOpenCryptoVaultLabel, 'Open Assets');
       expect(kActionOpenCryptoVault, 'crypto_vault_open');
     });
 
@@ -96,7 +96,7 @@ void main() {
       );
 
       expect(find.text('Active'), findsNothing);
-      expect(find.text('Open Crypto Vault'), findsNothing);
+      expect(find.text('Open Assets'), findsNothing);
       // Legacy stale copy must be absent.
       expect(find.text('Available with upgrade'), findsNothing);
     });
@@ -139,7 +139,7 @@ void main() {
 
       expect(find.byKey(const Key('crypto_vault_open_button')),
           findsOneWidget);
-      expect(find.text('Open Crypto Vault'), findsOneWidget);
+      expect(find.text('Open Assets'), findsOneWidget);
 
       // Legacy + non-upgraded copy must both be absent.
       expect(find.text('Available with upgrade'), findsNothing);
@@ -164,13 +164,13 @@ void main() {
         ),
       ));
       expect(find.text('Active'), findsOneWidget);
-      expect(find.text('Open Crypto Vault'), findsOneWidget);
+      expect(find.text('Open Assets'), findsOneWidget);
     });
   });
 
   
   group('onOpenCryptoVault wiring', () {
-    testWidgets('tapping Open Crypto Vault calls the callback',
+    testWidgets('tapping Open Assets calls the callback',
         (tester) async {
       var fired = false;
       await tester.pumpWidget(_wrap(
@@ -185,7 +185,7 @@ void main() {
       await tester.pump();
       expect(
         fired, isTrue,
-        reason: 'tapping Open Crypto Vault must invoke '
+        reason: 'tapping Open Assets must invoke '
             'onOpenCryptoVault, not navigate to /storage',
       );
     });
@@ -212,25 +212,15 @@ void main() {
       
       
       expect(
-        mainSrc,
-        contains(
-          '(app.billingBlockCount > 0\n'
-          '                            && app.billingPurchasedBytes > 0)\n'
-          '                        ? kTierUpgradedLabel\n'
-          '                        : kTierFreeLabel',
-        ),
+        mainSrc.replaceAll(RegExp(r"\s+"), " "),
+        contains("(app.billingBlockCount > 0 && app.billingPurchasedBytes > 0) ? kTierUpgradedLabel : kTierFreeLabel"),
         reason: 'Settings call site must pass the resolved tier '
             'derived from AppState.billingBlockCount + '
             'billingPurchasedBytes inside the isBillingLoaded gate.',
       );
       expect(
-        mainSrc,
-        contains(
-          'onOpenCryptoVault: () {\n'
-          '                  setState(() =>\n'
-          '                      selectedSection = _DashboardSection.cryptoVault);\n'
-          '                },',
-        ),
+        mainSrc.replaceAll(RegExp(r'\s+'), ''),
+        contains('onOpenCryptoVault:(){setState(()=>selectedSection=_DashboardSection.cryptoVault);},'),
         reason: 'Settings call site must wire onOpenCryptoVault to a '
             'sidebar section switch — never to the /storage route.',
       );

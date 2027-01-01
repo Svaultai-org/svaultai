@@ -294,7 +294,7 @@ void main() {
       // Bumped 15k → 20k for the 2026-07-22 crypto-context refactor
       // which added the ZK-path PBKDF2 derive + install to the
       // UnlockPage submit body.
-      final window = _windowAfter(src, 'class UnlockPage', length: 20000);
+      final window = src.substring(src.indexOf('class UnlockPage'), src.indexOf('class PinGatePage'));
       expect(
         window.contains('Use another vault') ||
             window.contains('authUseAnotherVault'),
@@ -313,7 +313,7 @@ void main() {
       final src = _readLib('main.dart');
       // 15k covers the UnlockPage class + submit body + build body
       // after the 2026-07-21 diagnostic instrumentation.
-      final window = _windowAfter(src, 'class UnlockPage', length: 15000);
+      final window = src.substring(src.indexOf('class UnlockPage'), src.indexOf('class PinGatePage'));
       expect(window, contains('RateLimitedException'));
       expect(window, contains('new_device_trusted'));
       expect(window, contains('_notifyNewDeviceTrustedIfNeeded'));
@@ -600,7 +600,7 @@ void main() {
 
     test('UnlockPage reads display_username from the auth response', () {
       final src = _readLib('main.dart');
-      final window = _windowAfter(src, 'class UnlockPage', length: 15000);
+      final window = src.substring(src.indexOf('class UnlockPage'), src.indexOf('class PinGatePage'));
       expect(window, contains("result['display_username']"));
       expect(window, contains('displayNameValue:'));
     });

@@ -405,7 +405,7 @@ void main() {
   });
 
   testWidgets(
-      'ten categories preserve Cryptocurrency and Coming soon categories have no actions',
+      'ten categories preserve Cryptocurrency and Currently unavailable categories have no actions',
       (tester) async {
     final client = _Client();
     await tester.pumpWidget(_app(_page(client)));
@@ -420,7 +420,7 @@ void main() {
         .ensureVisible(find.byKey(const Key('assets_category_digital_silver')));
     await tester.tap(find.byKey(const Key('assets_category_digital_silver')));
     await tester.pumpAndSettle();
-    expect(find.text('Coming soon'), findsOneWidget);
+    expect(find.text('Currently unavailable'), findsOneWidget);
     expect(find.text('Receive'), findsNothing);
     expect(find.text('Send'), findsNothing);
     expect(client.receiveCalls, 0);
@@ -435,7 +435,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('assets_category_digital_gold')));
     await tester.pumpAndSettle();
-    expect(find.text('Coming soon'), findsOneWidget);
+    expect(find.text('Currently unavailable'), findsOneWidget);
     expect(client.receiveCalls, 0);
     expect(find.text('0 PAXG'), findsNothing);
   });
@@ -490,7 +490,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('assets_category_digital_gold')));
     await tester.pumpAndSettle();
-    expect(find.text('Coming soon'), findsOneWidget);
+    expect(find.text('Currently unavailable'), findsOneWidget);
   });
 
   testWidgets(
@@ -699,7 +699,7 @@ void main() {
         expect(find.byType(AssetsPage), findsOneWidget);
         await tester.tap(find.byKey(const Key('assets_category_digital_gold')));
         await tester.pumpAndSettle();
-        expect(find.text('Coming soon'), findsOneWidget);
+        expect(find.text('Currently unavailable'), findsOneWidget);
         expect(tester.takeException(), isNull);
       },
           () => MockClient((request) async {

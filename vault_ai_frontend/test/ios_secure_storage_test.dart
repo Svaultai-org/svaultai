@@ -107,10 +107,14 @@ void main() {
       source.indexOf('Future<void> hydrate()'),
       source.indexOf('Future<void> setSession'),
     );
-    expect(hydrate, contains('await client.authMe(authToken: sessionToken!)'));
-    expect(hydrate, contains("deleteString('session_token')"));
-    expect(hydrate.indexOf('sessionToken = null'),
-        lessThan(hydrate.indexOf("deleteString('session_token')")));
+    expect(hydrate, contains('await validateCurrentSession()'));
+    expect(source, contains('authMe(authToken: token)'));
+    expect(source, contains('await _sessionValidator(token)'));
+    expect(source, contains('handle(error.code, request: scope)'));
+    final clear = source.substring(source.indexOf('Future<void> clearSession('));
+    final reset = clear.indexOf('sessionToken = null');
+    expect(reset, greaterThanOrEqualTo(0));
+    expect(clear.indexOf("deleteString('session_token')"), greaterThan(reset));
   });
 
   test('startup guard runs before device and session reads', () {

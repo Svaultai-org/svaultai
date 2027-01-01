@@ -157,10 +157,10 @@ void main() {
   });
 
   group('api_client.dart', () {
-    test('exposes authSignup / authLogin / authMe / authLogout', () {
+    test('uses OPAQUE registration and exposes authLogin / authMe / authLogout', () {
       final src = File('lib/api_client.dart').readAsStringSync();
+      expect(File('lib/services/zk_auth_service.dart').readAsStringSync(), contains('Future<RegisterResult> registerVault('));
       for (final method in [
-        'authSignup',
         'authLogin',
         'authMe',
         'authLogout',

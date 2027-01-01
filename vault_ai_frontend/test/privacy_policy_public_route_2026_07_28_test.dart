@@ -22,8 +22,7 @@ void main() {
       final html = _read('web/privacy/index.html');
 
       for (final required in [
-        'Svaultai',
-        'Svaultai',
+        'SVaultAI Privacy Policy',
         'Effective date: July 28, 2026',
         'vaultai@svaultai.com',
         'Account information',

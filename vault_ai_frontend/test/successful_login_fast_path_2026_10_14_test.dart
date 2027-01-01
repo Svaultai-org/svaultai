@@ -1,3 +1,4 @@
+import 'synthetic_release_offer.dart';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -113,7 +114,7 @@ Future<Map<String, dynamic>> _finalize() async {
   return {
     'vault_id': _vaultId,
     'vault_handle': vaultHandleToDisplay(Uint8List(15)),
-    'session_token': 'synthetic-session',
+    ...syntheticReleaseOffer('synthetic-session'),
     'wrapped_mvk': vaultHandleB64Url(await _wrap(kek, mvk)),
     'wrapped_sk_vault':
         vaultHandleB64Url(await _wrap(kek, List<int>.filled(32, 2))),

@@ -207,7 +207,7 @@ class _AssetsPageState extends State<AssetsPage> {
                 ? '${asset.name} · ${asset.symbol} · Ethereum Mainnet'
                     '${asset.id == kKagAssetId && !asset.receiveEnabled ? ' · Transfers unavailable' : ''}'
                 : 'Your existing cryptocurrency wallets')
-            : 'Coming soon';
+            : 'Currently unavailable';
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
       child: Container(
@@ -288,7 +288,7 @@ class _UnavailableAssetCategoryPage extends StatelessWidget {
             children: [
               Icon(_categoryIcon(category), size: 48, color: kWalletTextMuted),
               const SizedBox(height: 16),
-              const Text('Coming soon', style: kWalletHeadingStyle),
+              const Text('Currently unavailable', style: kWalletHeadingStyle),
               const SizedBox(height: 12),
               Text(
                   '${category.label} is not connected to a supported token '

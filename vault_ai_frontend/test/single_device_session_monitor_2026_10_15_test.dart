@@ -1,3 +1,5 @@
+import 'package:cryptography/cryptography.dart' show SecretKey;
+import 'package:vault_ai_frontend/services/zk_active_sk_vault.dart';
 import 'dart:async';
 import 'dart:convert';
 
@@ -39,8 +41,18 @@ VaultAIClient clientWith(
     VaultAIClient(
         baseUrl: 'https://example.invalid', httpClient: MockClient(respond));
 
-Future<VaultCryptoContext?> installContext(int saltByte, String source,
+Future<Object?> installContext(AppState app, int saltByte, String source,
     {String vault = vaultA}) async {
+  if (kPrivateOnlyUnlockEnabled) {
+    final key = SecretKey(List.filled(32, saltByte));
+    app.vaultHandle = 'fixture-handle-$saltByte';
+    installZkPrivateOnlyUnlockKeys(
+      app: app, origin: ZkPrivateUnlockOrigin.login, sessionToken: app.sessionToken!,
+      vaultId: vault, vaultName: 'Test vault', vaultHandle: app.vaultHandle!,
+      mvk: key, skVault: SecretKey(List.filled(32, 61)),
+    );
+    return key;
+  }
   final previous = debugDefaultTargetPlatformOverride;
   debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
   try {
@@ -92,6 +104,7 @@ void main() {
     NativeSecureStore.useSharedPreferencesForTesting = false;
     VaultCryptoRegistry.clear(reason: 'session monitor test teardown');
     mvk_store.ZkActiveMvk.clear();
+    ZkActiveSkVault.clear();
   });
 
   testWidgets('idle foreground detects second-device login within 15 seconds',
@@ -143,7 +156,7 @@ void main() {
     });
     await signIn(app);
     final context = await tester
-        .runAsync(() => installContext(1, 'session monitor fixture'));
+        .runAsync(() => installContext(app, 1, 'session monitor fixture'));
     app.unlocked = true;
     expect(app.unlocked, isTrue);
     app.startSessionMonitoring();
@@ -153,7 +166,7 @@ void main() {
     expect(requests, 0);
     expect(app.unlocked, isTrue,
         reason: 'Ordinary resume does not require another PIN.');
-    expect(identical(VaultCryptoRegistry.current, context), isTrue);
+    expect(identical(kPrivateOnlyUnlockEnabled ? mvk_store.ZkActiveMvk.current() : VaultCryptoRegistry.current, context), isTrue);
     app.sessionLifecycleChanged(AppLifecycleState.resumed);
     await tester.pump();
     expect(requests, 1);
@@ -163,7 +176,7 @@ void main() {
     await tester.pump();
     expect(app.sessionVerificationBlocked, isFalse);
     expect(app.unlocked, isTrue);
-    expect(identical(VaultCryptoRegistry.current, context), isTrue);
+    expect(identical(kPrivateOnlyUnlockEnabled ? mvk_store.ZkActiveMvk.current() : VaultCryptoRegistry.current, context), isTrue);
     app.unlocked = false;
     expect(find.text('Private content'), findsOneWidget);
     app.stopSessionMonitoring();
@@ -303,7 +316,7 @@ void main() {
     });
     await signIn(app);
     final context = await tester
-        .runAsync(() => installContext(2, 'picker session fixture'));
+        .runAsync(() => installContext(app, 2, 'picker session fixture'));
     app.unlocked = true;
     final result = app.runWithNativePickerKeepAlive(() => picked.future);
     app.sessionLifecycleChanged(AppLifecycleState.paused);
@@ -311,7 +324,7 @@ void main() {
     await tester.pump();
     expect(requests, 0);
     expect(app.unlocked, isTrue);
-    expect(identical(VaultCryptoRegistry.current, context), isTrue);
+    expect(identical(kPrivateOnlyUnlockEnabled ? mvk_store.ZkActiveMvk.current() : VaultCryptoRegistry.current, context), isTrue);
     picked.complete('selected-file');
     expect(await result, 'selected-file');
     await tester.pump();
@@ -346,7 +359,7 @@ void main() {
         final logout = app.signOutEverywhere();
         await started.future;
         await signIn(app, token: tokenB, vault: vaultB);
-        final currentContext = await installContext(4, 'replacement logout fixture', vault: vaultB);
+        final currentContext = await installContext(app, 4, 'replacement logout fixture', vault: vaultB);
         app.unlocked = true;
         app.applyBillingPayload({'block_count': 3, 'effective_limit_bytes': 9000});
         response.complete(http.Response(status == 401
@@ -356,7 +369,7 @@ void main() {
         expect(app.vaultId, vaultB);
         expect(app.authed, isTrue);
         expect(app.unlocked, isTrue);
-        expect(VaultCryptoRegistry.current, same(currentContext));
+        expect(kPrivateOnlyUnlockEnabled ? mvk_store.ZkActiveMvk.current() : VaultCryptoRegistry.current, same(currentContext));
         expect(app.billingBlockCount, 3);
         expect(app.billingEffectiveLimitBytes, 9000);
         expect((await SharedPreferences.getInstance()).getString('session_token'), tokenB);
@@ -487,7 +500,7 @@ void main() {
       () async {
     final app = appWith((_) async => {'vault_id': vaultA});
     await signIn(app);
-    await installContext(3, 'takeover fixture');
+    await installContext(app, 3, 'takeover fixture');
     await service.handle(st.SessionTerminationCode.superseded,
         request: service.captureRequest(tokenA));
     expect(app.sessionToken, isNull);

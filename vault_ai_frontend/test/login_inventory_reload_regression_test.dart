@@ -37,7 +37,7 @@ void main() {
     expect(start, greaterThanOrEqualTo(0));
     expect(end, greaterThan(start));
     final body = source.substring(start, end);
-    expect(body, contains('_listLegacyVaultSecureItems('));
+    expect(body, contains('_listZkItemMetadata(authToken: authToken, mvk: mvk)'));
     expect(body, contains("item['storage_engine'] = 'legacy_compatibility'"));
     expect(body, contains("'ciphertext_with_legacy_compatibility'"));
   });

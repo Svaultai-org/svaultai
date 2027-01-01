@@ -93,7 +93,7 @@ void main() {
   group('CryptoVaultLockedCard — default operator strings', () {
     testWidgets('title is Crypto Vault', (tester) async {
       await _pump(tester);
-      expect(find.text('Crypto Vault'), findsOneWidget);
+      expect(find.text('Assets'), findsOneWidget);
       expect(
         find.byKey(const Key('crypto_vault_title')), findsOneWidget,
       );
@@ -248,7 +248,7 @@ void main() {
       for (final fragment in [
         'non-custodial wallet',
         'upgrade',
-        'open crypto vault',
+        'open assets',
         'receive',
         'send',
         'balance',

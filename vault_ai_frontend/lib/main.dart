@@ -1684,6 +1684,9 @@ bool shouldRotateLegacyVaultKdfAfterUnlock(String? vaultHandle) =>
     vaultHandle == null || vaultHandle.isEmpty;
 
 class AppState extends ChangeNotifier {
+  Future<String> verifyFileDeletion(String token, String pin) =>
+      _zkActionProof(this, token, pin);
+
   Future<bool> verifySavedItemAccess(String pin) =>
       verifyCurrentVaultPinForWallet(this, pin);
 
@@ -2073,13 +2076,7 @@ class AppState extends ChangeNotifier {
     return 'en';
   }
 
-  String get chatReplyLanguageCode {
-    final manual = _appLocale?.languageCode;
-    if (manual != null && isSupportedLanguageCode(manual)) {
-      return manual;
-    }
-    return 'en';
-  }
+  String get chatReplyLanguageCode => effectiveLanguageCode;
 
   Future<void> setAppLocale(Locale? value) async {
     if (value != null && !isSupportedLanguageCode(value.languageCode)) {
@@ -13332,7 +13329,7 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
     return diff == 0;
   }
 
-// Phase 2 — release-flow helpers (approve / reject / request /
+// Release-flow helpers (approve / reject / request /
 // cancel / claim / reveal).
 //
 // Each helper wraps a single API call, refreshes the two dashboard
@@ -14726,7 +14723,7 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
                         final credentialsSaved = b['credentials_saved'] == true;
                         final credentialUpdatedAt =
                             b['credential_updated_at']?.toString();
-                        // Phase 2 release-flow state — authoritative
+                        // release-flow state — authoritative
                         // source is beneficiary_links.pairing_state
                         // from the server. The legacy transfer flow
                         // is hidden once the new escrow has produced
@@ -15159,7 +15156,7 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
                                     ?.isBefore(DateTime.now()) ==
                                 true;
 
-                        // Phase 2 escrow-flow state — authoritative
+                        // escrow-flow state — authoritative
                         // source is the server's ``pairing_state``.
                         final pairingState =
                             (i['pairing_state'] ?? 'paired_no_credentials')
@@ -21986,6 +21983,11 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
           candidate.remove('action_state');
         } else {
           candidate['action_state'] = actionState;
+          if (actionState == 'cancelled' &&
+              '${candidate['draft_id']}'.startsWith('local_')) {
+            candidate.remove('username');
+            candidate.remove('password');
+          }
         }
       }
 
@@ -22189,6 +22191,10 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
       _generatedLoginDraftActionsInFlight.add(actionKey);
       _resolvedGeneratedLoginDrafts.add(actionKey);
       _setGeneratedLoginDraftActionState(msg, data, 'cancelled');
+      if (actionKey.startsWith('draft:local_')) {
+        _generatedLoginDraftActionsInFlight.remove(actionKey);
+        return;
+      }
       final draftId = (data?['draft_id'] as String?)?.trim() ?? '';
       final service = (data?['service'] as String?)?.trim() ?? '';
       if (draftId.isNotEmpty) {
@@ -23028,7 +23034,7 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
               context, 'Confirm file deletion',
             );
             if (entered == null || !currentFileAccess()) return true;
-            proofToken = await _zkActionProof(app, token, entered);
+            proofToken = await app.verifyFileDeletion(token, entered);
           } else {
             pin = await _VaultCrypto.currentPinOrThrow();
           }
@@ -23625,7 +23631,9 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
       }
       return;
     }
-    if (!safeBridgeOnly && parseSavedFileRenameCommand(text) != null) {
+    final privateRename = kPrivateOnlyUnlockEnabled && kEnableZkFileV2Rename &&
+        signedFileMutationOfferedForToken(token) && currentAccess();
+    if ((!safeBridgeOnly || privateRename) && parseSavedFileRenameCommand(text) != null) {
       final handled = await _trySavedFileRenameCommand(
         text, accessIsCurrent: currentAccess,
       );
@@ -24173,6 +24181,40 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
     return true;
   }
 
+  bool _tryCreatePrivateLoginDraft(String text) {
+    final create = RegExp(
+      r'^(?:create|generate) (?:a |an )?([a-z0-9][a-z0-9 ._-]{0,79}) login$',
+      caseSensitive: false,
+    ).firstMatch(text);
+    if (create == null) return false;
+    final service = create.group(1)!.trim();
+    final random = Random.secure();
+    String nonce(int bytes) => base64UrlEncode(
+      List<int>.generate(bytes, (_) => random.nextInt(256)),
+    ).replaceAll('=', '');
+    _appendLocalVaultReply(text, '', structured: _Msg(
+      'assistant', 'Review this draft before saving it to your vault.',
+      kind: 'vault_chat_card',
+      payload: <String, dynamic>{
+        'intent': 'vault_generated_login_create_draft',
+        'card': <String, dynamic>{
+          'schema': 'vault_chat_router_v1',
+          'cardType': 'vault_generated_login_card',
+          'view': 'create_draft',
+          'data': <String, dynamic>{
+            'view': 'create_draft',
+            'service': service,
+            'username': 'user_${nonce(9)}',
+            'password': nonce(24),
+            'draft_id': 'local_${nonce(18)}',
+            'actions': ['save', 'cancel'],
+          },
+        },
+      },
+    ));
+    return true;
+  }
+
   Future<void> _sendOnce() async {
     final text = input.text.trim();
     if ((text.isEmpty && attachments.isEmpty) || sending) return;
@@ -24202,6 +24244,11 @@ class _ChatDashboardPageState extends State<ChatDashboardPage> {
     if (attachments.isEmpty &&
         _pendingClientSecureItemDeleteService != null &&
         await _tryResolveClientSecureItemDelete(text)) {
+      return;
+    }
+    if (attachments.isEmpty && _pendingLocalDelete == null &&
+        _privateZkSavedItemSession(app) && zkChatMvk != null &&
+        _tryCreatePrivateLoginDraft(text)) {
       return;
     }
     final localCommand = attachments.isEmpty

@@ -83,7 +83,7 @@ void main() {
 
     test('_openPdfPreviewDialog is declared with an HtmlElementView '
         'render path', () {
-      final idx = mainSrc.indexOf('Future<void> _openPdfPreviewDialog');
+      final idx = mainSrc.indexOf('Future<bool> _openPdfPreviewDialog');
       expect(idx, greaterThan(-1),
           reason: 'main.dart must declare the in-app PDF preview '
               'dialog');

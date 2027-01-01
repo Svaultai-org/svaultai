@@ -1,15 +1,3 @@
-// Frontend-side contract locks that go with the 2026-07-20 backend
-// legacy-login case-insensitive fix.
-//
-// Neither of these tests requires the backend fix to pass — they lock
-// down the client-side invariants the fix RELIES on. If a future
-// change silently lowercases vault_name client-side, or removes the
-// return-false path in PinGatePage._submit, the PIN-loop failure
-// mode returns without the backend seeing anything different.
-//
-// Backend counterpart:
-//   vault_ai_backend/test_auth_login_case_insensitive_2026_07_20.py
-
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -17,41 +5,14 @@ import 'package:flutter_test/flutter_test.dart';
 String _lib(String path) => File('lib/$path').readAsStringSync();
 
 void main() {
-  group('api_client.authLogin sends vault_name verbatim (no client lowercase)', () {
-    // The backend fix uses LOWER(vault_name) = LOWER($1) with an
-    // exact-case precedence branch. That precedence branch can only
-    // fire if the client sends the vault_name the user actually
-    // typed. A well-meaning `.toLowerCase()` on the client would
-    // silently break case-collision selection and re-introduce the
-    // production bug for any case-preserved row.
-    test('authLogin request body uses vaultName as-provided', () {
-      final src = _lib('api_client.dart');
-      final idx = src.indexOf('Future<Map<String, dynamic>> authLogin(');
-      expect(idx, greaterThan(-1));
-      final window = src.substring(idx, (idx + 800).clamp(0, src.length));
-      // The jsonEncode body must reference vaultName directly (not
-      // vaultName.toLowerCase() / .trim().toLowerCase() / any
-      // .toLowerCase() variant on the vault_name value).
-      expect(
-        window.contains("'vault_name': vaultName"),
-        isTrue,
-        reason: 'authLogin body must contain `vault_name: vaultName` — '
-                'client-side lowercasing would break the case-insensitive '
-                'lookup\'s exact-match precedence branch',
-      );
-      // Explicit belt: no toLowerCase call between the function
-      // signature and the http.post call.
-      final postIdx = window.indexOf('http.post(uri');
-      expect(postIdx, greaterThan(-1));
-      final preBody = window.substring(0, postIdx);
-      expect(
-        preBody.contains('.toLowerCase()'),
-        isFalse,
-        reason: 'authLogin must NOT normalize vaultName to lowercase '
-                'before sending — collision-safe case selection lives '
-                'entirely on the backend',
-      );
-    });
+  test('authLogin derives a lookup and refuses legacy PINs in private mode', () {
+    final src = _lib('api_client.dart');
+    final idx = src.indexOf('Future<Map<String, dynamic>> authLogin(');
+    expect(idx, greaterThan(-1));
+    final body = src.substring(idx, src.indexOf('    _vlog(', idx));
+    expect(body, contains('vault_handle.deriveUsernameLookupV1(vaultName)'));
+    expect(body, isNot(contains("'vault_name'")));
+    expect(body, contains('if (kPrivateOnlyTransportRejectPin) {\n      throw StateError'));
   });
 
   group('PinGatePage handles verifyPin false without crash or loop', () {

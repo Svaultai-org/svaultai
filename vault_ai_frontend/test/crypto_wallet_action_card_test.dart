@@ -126,7 +126,7 @@ void main() {
       expect(find.text('Send review'), findsOneWidget);
     });
 
-    testWidgets('C3d: show_wallet renders the "Crypto Vault" header',
+    testWidgets('C3d: show_wallet renders the "Assets" header',
         (tester) async {
       await tester.pumpWidget(
         MaterialApp(
@@ -138,7 +138,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.text('Crypto Vault'), findsOneWidget);
+      expect(find.text('Assets'), findsOneWidget);
     });
 
     testWidgets('C3e: show_transactions renders the "Transactions" header',

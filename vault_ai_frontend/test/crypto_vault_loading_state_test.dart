@@ -31,7 +31,7 @@ void main() {
     test('loading status + body are operator-pinned', () {
       expect(kCryptoVaultLoadingStatus, 'Checking access…');
       expect(kCryptoVaultLoadingBody,
-          'Loading your Crypto Vault access.');
+          'Loading your Assets access.');
     });
   });
 
@@ -59,7 +59,7 @@ void main() {
           findsNothing);
       
       expect(find.text('Checking access…'), findsOneWidget);
-      expect(find.text('Loading your Crypto Vault access.'),
+      expect(find.text('Loading your Assets access.'),
           findsOneWidget);
     });
 
@@ -77,7 +77,7 @@ void main() {
       
       expect(find.byKey(const Key('crypto_vault_open_button')),
           findsNothing);
-      expect(find.text('Open Crypto Vault'), findsNothing);
+      expect(find.text('Open Assets'), findsNothing);
     });
 
     testWidgets('tier=loading shows disabled "Checking…" button',
@@ -102,7 +102,7 @@ void main() {
       expect(find.text('Available with upgrade'), findsNothing);
       expect(find.text('Upgrade required'), findsNothing);
       expect(find.text('Active'), findsNothing);
-      expect(find.text('Open Crypto Vault'), findsNothing);
+      expect(find.text('Open Assets'), findsNothing);
     });
   });
 
@@ -122,7 +122,7 @@ void main() {
         const CryptoVaultLockedCard(tier: kTierUpgradedLabel),
       ));
       expect(find.text('Active'), findsOneWidget);
-      expect(find.text('Open Crypto Vault'), findsOneWidget);
+      expect(find.text('Open Assets'), findsOneWidget);
       
       expect(find.text('Upgrade required'), findsNothing);
       expect(find.text('Available with upgrade'), findsNothing);
@@ -134,11 +134,8 @@ void main() {
     test('Settings card site reads !app.isBillingLoaded first', () {
       final src = _readLib('main.dart');
       expect(
-        src,
-        contains(
-          'tier: !app.isBillingLoaded\n'
-          '                    ? kTierLoadingLabel',
-        ),
+        src.replaceAll(RegExp(r"\s+"), " "),
+        contains("tier: !app.isBillingLoaded ? kTierLoadingLabel"),
         reason: 'Settings call site MUST gate the tier resolution on '
             '!app.isBillingLoaded so an upgraded user never sees the '
             'upgrade flicker.',

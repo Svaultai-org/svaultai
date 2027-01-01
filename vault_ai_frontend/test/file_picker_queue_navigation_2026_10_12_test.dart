@@ -1,3 +1,5 @@
+import 'package:vault_ai_frontend/services/zk_pin_free_file_session.dart';
+import 'synthetic_release_offer.dart';
 import 'dart:async';
 import 'dart:convert';
 
@@ -75,7 +77,7 @@ FilePickerResult _selectedTwo() => FilePickerResult([
 
 Future<AppState> _fixture() async {
   final app = _FixtureApp()
-    ..sessionToken = 'synthetic-picker-token'
+    ..sessionToken = syntheticReleaseOffer('synthetic-picker-token')['session_token'] as String
     ..vaultId = 'synthetic-picker-vault'
     ..vaultName = 'Synthetic picker vault'
     ..vaultHandle = 'synthetic-picker-handle'
@@ -86,6 +88,8 @@ Future<AppState> _fixture() async {
     ..billingEffectiveLimitBytes = kVaultStorageLimitBytes;
   if (kPrivateOnlyUnlockEnabled) {
     st.SessionTermination.instance.bindSession(app.sessionToken!);
+    ZkPinFreeFileSession.instance.bind(sessionToken: app.sessionToken!,
+        listOffered: true, downloadOffered: true);
     installZkPrivateOnlyUnlockKeys(
       app: app,
       origin: ZkPrivateUnlockOrigin.login,
@@ -180,20 +184,36 @@ Future<void> _withDashboard(WidgetTester tester,
   }
   FilePicker.platform = picker;
   final requests = <String>[];
+  var loadingDashboard = true;
   setApiClientDeviceId('synthetic-picker-device');
   try {
     await http.runWithClient(() async {
       await tester.pumpWidget(_dashboard(app));
       await tester.pumpAndSettle();
       expect(find.text('Synthetic PIN route'), findsNothing);
+      loadingDashboard = false;
       await action(app, picker, requests);
       expect(tester.takeException(), isNull);
     },
         () => MockClient((request) async {
               requests.add('${request.method} ${request.url.path}');
-              if (respond != null) return respond(request);
+              if (request.url.path == '/vault/memory/legacy-copy/generation') {
+                return http.Response('{"generation":"0"}', 200);
+              }
+              if (request.url.path == '/vault/memory/legacy-copy/list') {
+                return http.Response('{"copies":[],"unavailable_count":0,"has_more":false,"next_after_memory_id":0}', 200);
+              }
+              if (!loadingDashboard && respond != null) return respond(request);
               final Object body;
               switch ('${request.method} ${request.url.path}') {
+                case 'GET /vault-stats/zk':
+                  body = {'login_count': 0, 'file_count': 0, 'storage_used_bytes': 0};
+                  break;
+                case 'GET /vault/items/metadata':
+                case 'GET /vault/files/metadata':
+                  body = {'records': [], 'has_more': false};
+                  break;
+                case 'GET /vault/file-v2':
                 case 'POST /list-files':
                   body = {'files': []};
                   break;
@@ -402,7 +422,11 @@ void main() {
       await _createFile(tester);
       // The live MVK is sufficient to choose V2 even if a transient UI state
       // no longer has the handle string. It must never choose PIN follow-ups.
+      final handle = app.vaultHandle;
       app.vaultHandle = null;
+      expect(app.unlocked, isFalse);
+      app.vaultHandle = handle;
+      expect(app.unlocked, isTrue);
       final statsBeforeSend = (app as _FixtureApp).statsRefreshCalls;
       await tester.enterText(
         find.byKey(const Key('chat_composer_field')),
@@ -417,9 +441,9 @@ void main() {
       expect(send.onTap, isNotNull);
       send.onTap!();
       await tester.pumpAndSettle();
-      expect(find.textContaining('File saved privately.'), findsWidgets);
+      expect(find.textContaining('1 file saved privately'), findsWidgets);
       expect(publishCalls, 1);
-      expect(app.statsRefreshCalls, statsBeforeSend);
+      expect(app.statsRefreshCalls, statsBeforeSend + 1);
       expect(requests, contains('POST /vault/file-v2/manifest'));
       expect(requests, contains('PUT /vault/file-v2/chunk'));
       expect(requests, contains('GET /vault/files/metadata'));
@@ -583,7 +607,7 @@ void main() {
       await send();
       expect(server.publishCalls, 1,
           reason: 'a changed session cannot resume the previous V2 job');
-      app.sessionToken = 'synthetic-picker-token';
+      app.sessionToken = syntheticReleaseOffer('synthetic-picker-token')['session_token'] as String;
       await send();
       expect(find.textContaining('1 file saved privately'), findsWidgets);
       expect(find.text('1 attachment(s) ready'), findsNothing);
@@ -741,7 +765,7 @@ void main() {
           kEnableNewFileV2Upload),
       variant: TargetPlatformVariant.only(TargetPlatform.iOS));
 
-  testWidgets('private chat refuses to rename an unretired legacy file',
+  testWidgets('private chat only renames an older file with encrypted metadata',
       (tester) async {
     await _withDashboard(tester, (app, picker, requests) async {
       await tester.enterText(find.byKey(const Key('chat_composer_field')),
@@ -753,7 +777,10 @@ void main() {
       ));
       button.onTap!();
       await tester.pumpAndSettle();
-      expect(find.textContaining('private file upgrade'), findsWidgets);
+      expect(find.textContaining(kEnableZkLegacyFileRename
+          ? 'Renamed the file to' : 'private file upgrade'), findsWidgets);
+      expect(requests.where((r) => r == 'POST /vault/ciphertext/uploaded-files'),
+          hasLength(kEnableZkLegacyFileRename ? 1 : 0));
       expect(find.byKey(const Key('zk_action_pin_field')), findsNothing);
       expect(requests.any((r) => r.contains('/rename') ||
           r.contains('/name-file') || r.contains('/chat')), isFalse);
@@ -775,6 +802,15 @@ void main() {
       }
       if (request.method == 'GET' && path == '/folders') {
         return http.Response('{"path":"","folders":[],"files":[]}', 200);
+      }
+      if (request.method == 'POST' && path == '/vault/ciphertext/uploaded-files') {
+        final payload = jsonDecode(request.body) as Map;
+        expectSync(payload.keys.toSet(), {'file_id', 'saved_name_ciphertext'});
+        expectSync(payload['file_id'], 'synthetic-legacy-file');
+        expectSync(payload['saved_name_ciphertext'], isNotEmpty);
+        return http.Response(jsonEncode({
+          'file_id': payload['file_id'], 'updated_columns': ['saved_name_ciphertext'],
+        }), 200);
       }
       fail('Unexpected private legacy request ${request.method} $path');
     });
