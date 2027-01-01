@@ -84,11 +84,11 @@ fn py_err<E: std::fmt::Display>(e: E) -> PyErr {
 /// master key). Should be called ONCE per deployment and the returned
 /// bytes stored as a secret (env var or KMS-wrapped in DB).
 #[pyfunction]
-fn server_setup_new(py: Python<'_>) -> PyResult<PyObject> {
+fn server_setup_new(py: Python<'_>) -> PyResult<Py<PyBytes>> {
     let mut rng = OsRng;
     let setup: ServerSetup<VaultAiSuite> = ServerSetup::new(&mut rng);
     let bytes = setup.serialize();
-    Ok(PyBytes::new_bound(py, bytes.as_slice()).into())
+    Ok(PyBytes::new(py, bytes.as_slice()).unbind())
 }
 
 /// Server-side registration step 1: consume client's RegistrationRequest,
@@ -104,7 +104,7 @@ fn server_registration_start(
     setup_bytes: &[u8],
     ke1_msg: &[u8],
     credential_id: &[u8],
-) -> PyResult<PyObject> {
+) -> PyResult<Py<PyBytes>> {
     let setup: ServerSetup<VaultAiSuite> =
         ServerSetup::deserialize(setup_bytes).map_err(py_err)?;
     let request: RegistrationRequest<VaultAiSuite> =
@@ -112,7 +112,7 @@ fn server_registration_start(
     let result: ServerRegistrationStartResult<VaultAiSuite> =
         ServerRegistration::start(&setup, request, credential_id).map_err(py_err)?;
     let response_bytes = result.message.serialize();
-    Ok(PyBytes::new_bound(py, response_bytes.as_slice()).into())
+    Ok(PyBytes::new(py, response_bytes.as_slice()).unbind())
 }
 
 /// Server-side registration step 2: consume client's RegistrationUpload,
@@ -121,13 +121,13 @@ fn server_registration_start(
 fn server_registration_finish(
     py: Python<'_>,
     ke3_msg: &[u8],
-) -> PyResult<PyObject> {
+) -> PyResult<Py<PyBytes>> {
     let upload: RegistrationUpload<VaultAiSuite> =
         RegistrationUpload::deserialize(ke3_msg).map_err(py_err)?;
     let record: ServerRegistration<VaultAiSuite> =
         ServerRegistration::finish(upload);
     let record_bytes = record.serialize();
-    Ok(PyBytes::new_bound(py, record_bytes.as_slice()).into())
+    Ok(PyBytes::new(py, record_bytes.as_slice()).unbind())
 }
 
 /// Server-side login step 1: consume client's CredentialRequest (KE1),
@@ -144,7 +144,7 @@ fn server_login_start(
     record_bytes: &[u8],
     ke1_msg: &[u8],
     credential_id: &[u8],
-) -> PyResult<PyObject> {
+) -> PyResult<(Py<PyBytes>, Py<PyBytes>)> {
     let setup: ServerSetup<VaultAiSuite> =
         ServerSetup::deserialize(setup_bytes).map_err(py_err)?;
     let record: ServerRegistration<VaultAiSuite> =
@@ -170,11 +170,10 @@ fn server_login_start(
 
     let ke2 = start.message.serialize();
     let state = start.state.serialize();
-    let tuple = (
-        PyBytes::new_bound(py, ke2.as_slice()),
-        PyBytes::new_bound(py, state.as_slice()),
-    );
-    Ok(tuple.into_py(py))
+    Ok((
+        PyBytes::new(py, ke2.as_slice()).unbind(),
+        PyBytes::new(py, state.as_slice()).unbind(),
+    ))
 }
 
 /// Server-side login step 2: consume client's KE3 (CredentialFinalization)
@@ -187,7 +186,7 @@ fn server_login_finish(
     py: Python<'_>,
     server_state_bytes: &[u8],
     ke3_msg: &[u8],
-) -> PyResult<PyObject> {
+) -> PyResult<Py<PyBytes>> {
     let state: ServerLogin<VaultAiSuite> =
         ServerLogin::deserialize(server_state_bytes).map_err(py_err)?;
     let finalization: CredentialFinalization<VaultAiSuite> =
@@ -195,7 +194,7 @@ fn server_login_finish(
     let result = state
         .finish(finalization, ServerLoginParameters::default())
         .map_err(py_err)?;
-    Ok(PyBytes::new_bound(py, result.session_key.as_slice()).into())
+    Ok(PyBytes::new(py, result.session_key.as_slice()).unbind())
 }
 
 #[pymodule]

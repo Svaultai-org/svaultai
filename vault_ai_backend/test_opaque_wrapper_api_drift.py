@@ -122,6 +122,17 @@ class TestCargoLockAgreesWithManifest(unittest.TestCase):
     regenerate the lockfile.
     """
 
+    def test_pyo3_security_floor(self) -> None:
+        # The closure and iterator fixes both landed in PyO3 0.29.0.
+        import tomllib
+
+        packages = tomllib.loads(_read(_CARGO_LOCK))["package"]
+        versions = [pkg["version"] for pkg in packages if pkg["name"] == "pyo3"]
+        self.assertTrue(versions)
+        for version in versions:
+            self.assertRegex(version, r"^\d+\.\d+\.\d+$")
+            self.assertGreaterEqual(tuple(map(int, version.split("."))), (0, 29, 0))
+
     def test_lockfile_lists_sha2_as_direct_dependency(self) -> None:
         src = _read(_CARGO_LOCK)
         m = re.search(
