@@ -3,7 +3,7 @@ name = "vaultai_opaque_server"
 version = "0.1.0"
 edition = "2021"
 publish = false
-description = "pyo3 wrapper around Meta's audited opaque-ke (RFC 9807) for VaultAI's backend."
+description = "pyo3 wrapper around opaque-ke (RFC 9807) for VaultAI's backend."
 
 [lib]
 name = "vaultai_opaque_server"
@@ -11,15 +11,7 @@ crate-type = ["cdylib"]
 
 [dependencies]
 pyo3 = { version = "0.29.0", features = ["extension-module"] }
-opaque-ke = { version = "4.0", features = ["argon2"] }
-argon2 = "0.5"
-rand = "0.8"
-rand_chacha = "0.3"
-generic-array = "0.14"
-# opaque-ke 4.x's TripleDh key-exchange takes explicit generic
-# parameters TripleDh<G, H>. H is the hash function used inside the
-# 3DH KDF. For Ristretto255-SHA-512 wire compatibility with the
-# @serenity-kit/opaque WASM client (same upstream opaque-ke crate),
-# H MUST be sha2::Sha512. Do not change this without a matched
-# client-side change.
-sha2 = "0.10"
+opaque-ke = { version = "=5.0.0-pre.1", features = ["argon2"] }
+argon2 = "0.6"
+rand = { version = "0.10", features = ["sys_rng"] }
+sha2 = "0.11"

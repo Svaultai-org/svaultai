@@ -12,9 +12,10 @@ use opaque_ke::{
     ClientRegistrationFinishParameters, CredentialResponse, Identifiers, RegistrationResponse,
     Ristretto255,
 };
-use rand::rngs::OsRng;
+use rand::{rand_core::UnwrapErr, rngs::SysRng};
 use serde_json::json;
-use sha2::{Sha256, Sha512};
+use sha2::Sha512;
+use sha2_legacy::Sha256;
 use zeroize::{Zeroize, Zeroizing};
 
 #[derive(Default)]
@@ -22,7 +23,7 @@ struct VaultAiSuite;
 
 impl CipherSuite for VaultAiSuite {
     type OprfCs = Ristretto255;
-    type KeyExchange = opaque_ke::key_exchange::tripledh::TripleDh<Ristretto255, Sha512>;
+    type KeyExchange = opaque_ke::TripleDh<Ristretto255, Sha512>;
     type Ksf = argon2::Argon2<'static>;
 }
 
@@ -103,7 +104,7 @@ pub unsafe extern "C" fn vaultai_opaque_client_start_registration(
         Ok(value) => value,
         Err(_) => return err("bad_input"),
     };
-    let mut rng = OsRng;
+    let mut rng = UnwrapErr(SysRng);
     match ClientRegistration::<VaultAiSuite>::start(&mut rng, password.as_bytes()) {
         Ok(result) => ok(json!({
             "ok": true,
@@ -162,7 +163,7 @@ pub unsafe extern "C" fn vaultai_opaque_client_finish_registration(
         },
         Some(&ksf),
     );
-    let mut rng = OsRng;
+    let mut rng = UnwrapErr(SysRng);
     match state.finish(&mut rng, password.as_bytes(), response, params) {
         Ok(result) => ok(json!({
             "ok": true,
@@ -180,7 +181,7 @@ pub unsafe extern "C" fn vaultai_opaque_client_start_login(password: *const c_ch
         Ok(value) => value,
         Err(_) => return err("bad_input"),
     };
-    let mut rng = OsRng;
+    let mut rng = UnwrapErr(SysRng);
     match ClientLogin::<VaultAiSuite>::start(&mut rng, password.as_bytes()) {
         Ok(result) => ok(json!({
             "ok": true,
@@ -240,7 +241,7 @@ pub unsafe extern "C" fn vaultai_opaque_client_finish_login(
         },
         Some(&ksf),
     );
-    let mut rng = OsRng;
+    let mut rng = UnwrapErr(SysRng);
     match state.finish(&mut rng, password.as_bytes(), response, params) {
         Ok(result) => ok(json!({
             "ok": true,
@@ -317,7 +318,7 @@ mod tests {
         password: &[u8],
         credential_id: &[u8],
     ) -> Vec<u8> {
-        let mut rng = OsRng;
+        let mut rng = UnwrapErr(SysRng);
         let client_start = ClientRegistration::<VaultAiSuite>::start(&mut rng, password).unwrap();
         let server_start =
             ServerRegistration::start(setup, client_start.message, credential_id).unwrap();
@@ -349,7 +350,7 @@ mod tests {
         credential_id: &[u8],
         ksf: Option<&argon2::Argon2<'static>>,
     ) -> bool {
-        let mut rng = OsRng;
+        let mut rng = UnwrapErr(SysRng);
         let client_start = ClientLogin::<VaultAiSuite>::start(&mut rng, password).unwrap();
         let record = ServerRegistration::<VaultAiSuite>::deserialize(record_bytes).unwrap();
         let server_start = ServerLogin::start(
@@ -388,7 +389,7 @@ mod tests {
 
     #[test]
     fn web_compatible_ksf_is_required_for_android_login() {
-        let mut rng = OsRng;
+        let mut rng = UnwrapErr(SysRng);
         let setup = ServerSetup::<VaultAiSuite>::new(&mut rng);
         let credential_id = b"test-credential-id";
         let password = b"test-pin";
